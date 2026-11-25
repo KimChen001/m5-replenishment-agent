@@ -230,7 +230,12 @@ def page_upload():
         with st.spinner("Planning and drafting emails…"):
             rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
                                      use_llm=llm.available(), mapping_stats=stats)
-        st.success(f"Run {rid} is ready. Open **Plan & alerts**, then **Review drafts**.")
+        mm = store.messages(run_id=rid)
+        n_auto = int((mm.submitted_by == "agent").sum())
+        n_wait = int(mm.status.isin(["draft"]).sum())
+        st.success(f"Run {rid} is done. I sent or approved {n_auto} routine messages on my own; {n_wait} wait for "
+                   "a person. The Home page has the briefing.")
+        st.button("Open the briefing", on_click=go, args=("Home",), type="primary", icon=":material/home:")
 
 
 # ---------------- plan & alerts ----------------
@@ -501,86 +506,92 @@ def page_home():
         home()
 
 
+def autonomy_text(st_: dict) -> str:
+    parts = []
+    if st_.get("auto_store_notices"):
+        parts.append("store notices")
+    if st_.get("auto_internal"):
+        parts.append("notes to the line manager")
+    lim = min(float(st_.get("auto_po_limit") or 0), float(st_["approval_threshold"]))
+    if lim > 0:
+        parts.append(f"purchase orders up to {money(lim)}")
+    if not parts:
+        return "I send nothing on my own: every email waits for a person."
+    return ("I send " + ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+            + " on my own. Everything else waits for a person.")
+
+
 def home():
     from datetime import datetime
+    from agent import brief
     h = datetime.now().hour
     greet = "Good morning" if h < 12 else "Good afternoon" if h < 18 else "Good evening"
     name = str(user["display_name"]).split(" (")[0].split()[0]
-    m, runs, r = _all, _runs, store.replies()
-    to_review = to_review_all
-    rid = int(runs.iloc[0].id) if len(runs) else None
-    pos = store.run_table(rid, "positions") if rid else pd.DataFrame()
-    pos_ = store.run_table(rid, "purchase_orders") if rid else pd.DataFrame()
-    st.markdown(f"<div class='greet'>{greet}, {name}</div><div class='greet-sub'>"
-                f"{'Here is what the agent found in the latest run.' if rid else 'Upload a workbook to start.'}</div>",
-                unsafe_allow_html=True)
-
-    row = st.columns([2, 1], gap="medium")
-    with row[0], st.container(key="card_today"):
-        ui.card_title("clock-and-home", f"Latest run · stock as of {runs.iloc[0].snapshot_date}" if rid else "Latest run")
-        ui.tiles([("g", "Run out before delivery", int((pos.status == "CRITICAL").sum()) if len(pos) else "–",
-                   "item-store positions"),
-                  ("l", "Sales at risk", money(pos.lost_sales_risk.sum()) if len(pos) else "–", "before new stock arrives"),
-                  ("m", "Purchase orders", f"{len(pos_)} · {money(pos_.total.sum())}" if len(pos_) else "–",
-                   "orders · total value")])
-    with row[1], st.container(key="card_queue"):
-        ui.card_title("box-check", "Waiting for you")
-        st.markdown(f"<div class='bigq'>{mine}</div><div class='greet-sub'>"
-                    + {"operator": "drafts to review", "line_manager": "items to approve",
-                       "admin": f"{to_review} drafts · {waiting} approvals"}[role] + "</div>", unsafe_allow_html=True)
-        if role in ("operator", "admin"):
-            st.button("Review drafts", on_click=go, args=("Review drafts",), type="primary", width="stretch",
-                      icon=":material/edit_note:")
-        if role in ("line_manager", "admin"):
-            st.button("Open approvals", on_click=go, args=("Approvals",), type="primary", width="stretch",
-                      icon=":material/task_alt:")
+    st.markdown(f"<div class='greet'>{greet}, {name}</div>", unsafe_allow_html=True)
+    if not len(_runs):
+        ui.say("No run yet. Upload the stock workbook and I will check every item and store, plan orders and "
+               "transfers, and draft the emails.")
         if role in workflow.CAN["run"]:
-            st.button("Upload workbook", on_click=go, args=("Upload & match",), width="stretch",
+            st.button("Upload workbook", on_click=go, args=("Upload & match",), type="primary",
                       icon=":material/upload_file:")
+        return
+    rid = int(_runs.iloc[0].id)
+    sm = brief.summary(rid)
+    cards = brief.decide(role, rid)
+    n = len(cards)
+    ui.say(f"I checked <b>{sm['positions']}</b> item-store positions (stock as of {_runs.iloc[0].snapshot_date}). "
+           f"<b>{sm['critical']}</b> will run out before a delivery can arrive. I planned <b>{sm['pos']}</b> purchase "
+           f"orders ({money(sm['po_total'])}) and <b>{sm['transfers']}</b> transfers, and sent <b>{sm['auto']}</b> "
+           f"messages myself. <b>{n}</b> {'thing needs' if n == 1 else 'things need'} you.")
 
-    row = st.columns([2, 1], gap="medium")
-    with row[0], st.container(key="card_attention"):
-        ui.card_title("bell", "Needs attention")
-        if len(pos):
-            a = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False).head(6).copy()
-            a["plan"] = [" + ".join(x for x in [f"transfer {int(t)}" if t > 0 else "", f"order {int(o)}" if o > 0 else ""]
-                                    if x) or "–" for t, o in zip(a.transfer_in, a.order_units)]
-            a["stockout_date"] = a.stockout_date.astype("string").str[:10]
-            st.dataframe(a[["item_id", "store_id", "stockout_date", "days_of_supply", "lost_sales_risk", "plan"]],
-                         hide_index=True, width="stretch", column_config={
-                             "item_id": "Item", "store_id": "Store", "stockout_date": "Runs out",
-                             "days_of_supply": st.column_config.NumberColumn("Days of supply", format="%.1f"),
-                             "lost_sales_risk": st.column_config.ProgressColumn(
-                                 "Sales at risk", format="$%.0f", min_value=0,
-                                 max_value=float(max(a.lost_sales_risk.max(), 1))),
-                             "plan": "Agent's plan"})
-            st.button("Open plan & alerts →", on_click=go, args=("Plan & alerts",), type="tertiary")
-        else:
-            st.caption("Upload a workbook and run the agent to see alerts here.")
-    with row[1], st.container(key="card_deliveries"):
-        ui.card_title("truck", "Deliveries")
-        rows = []
-        if len(pos_):
-            po_msg = m[(m.run_id == rid) & (m.kind == "supplier_po")].set_index("ref").status.to_dict() if len(m) else {}
-            pill = {"sent": ("Sent", "sent"), "pending_manager": ("Manager", "wait"), "returned": ("Returned", "wait"),
-                    "rejected": ("Rejected", "bad"), "send_failed": ("Failed", "bad")}
-            for po in pos_.sort_values("delivery_date").itertuples():
-                stt, cls = pill.get(po_msg.get(po.po_id), ("Draft", "draft"))
-                rows.append({"date": po.delivery_date, "supplier": po.supplier_name, "status": stt, "pill": cls,
-                             "note": f"{int(po.units)} units · {money(po.total)}"})
-        ui.deliveries(rows)
+    left, right = st.columns([3, 2], gap="medium")
+    with left, st.container(key="card_decide"):
+        ui.card_title("box-check", f"Needs your decision ({n})")
+        if not n:
+            st.caption("Nothing is waiting for you in this run.")
+        for c in cards[:6]:
+            ui.decision(c)
+            b = st.columns([1.4, 0.8, 3])
+            if c["kind"] == "supplier_answer":
+                b[0].button("Write answer", key=f"wa{c['id']}", on_click=go, args=("Review drafts",), type="primary")
+            elif c["status"] == "pending_manager":
+                if b[0].button("Approve & send", key=f"ma{c['id']}", type="primary"):
+                    try:
+                        res = workflow.manager_approve(user, c["id"])
+                        st.toast(f"{c['title']}: {STATUS_LABEL.get(res, res)}")
+                        st.rerun()
+                    except NotAllowed as e:
+                        st.error(str(e))
+                b[1].button("Open", key=f"mo{c['id']}", on_click=go, args=("Approvals",))
+            else:
+                if b[0].button("Approve → manager" if c["needs_manager"] else "Approve & send", key=f"oa{c['id']}",
+                               type="primary"):
+                    try:
+                        res = workflow.operator_approve(user, c["id"])
+                        st.toast(f"{c['title']}: {STATUS_LABEL.get(res, res)}")
+                        st.rerun()
+                    except NotAllowed as e:
+                        st.error(str(e))
+                b[1].button("Open", key=f"oo{c['id']}", on_click=go, args=("Review drafts",))
+        if n > 6:
+            st.caption(f"{n - 6} more on the Review drafts and Approvals pages.")
+        older = _all[(_all.run_id != rid) & _all.status.isin(["draft", "returned", "pending_manager"])]
+        if len(older):
+            st.caption(f"{len(older)} older items from earlier runs are on the Review drafts and Approvals pages.")
+    with right, st.container(key="card_did"):
+        ui.card_title("truck", "What I did on my own")
+        ui.did_list(brief.did(rid))
+        st.caption(autonomy_text(store.settings()) + (" Change this in Users & settings." if role == "admin" else ""))
 
-    row = st.columns([2, 1], gap="medium")
-    with row[0], st.container(key="card_health"):
-        ui.card_title("package-up", "Stock health across item-store positions")
-        if len(pos):
-            ui.status_bars(pos.status.value_counts().to_dict())
-        else:
-            st.caption("No run yet.")
-    with row[1], st.container(key="card_activity"):
+    left, right = st.columns([3, 2], gap="medium")
+    with left, st.container(key="card_noticed"):
+        ui.card_title("bell", "I noticed")
+        ui.seen_list(brief.noticed(rid))
+        st.button("See the full plan →", on_click=go, args=("Plan & alerts",), type="tertiary")
+    with right, st.container(key="card_activity"):
         ui.card_title("chat", "Recent activity")
         au = store.audit(60)
-        ui.feed(au[~au.action.isin(["signed in", "signed out"])].head(6).to_dict("records"))
+        ui.feed(au[~au.action.isin(["signed in", "signed out"])].head(5).to_dict("records"))
         st.button("Full activity log →", on_click=go, args=("Activity",), type="tertiary")
 
 
@@ -634,6 +645,24 @@ def page_admin():
                                                      f"sheet '{pr.set_index('id').loc[i, 'sheet_name']}'")
             if st.form_submit_button("Delete"):
                 store.delete_profile(int(pid)); store.log(user, "deleted saved mapping", detail=str(pid)); st.rerun()
+    st.subheader("What the agent may send on its own")
+    s = store.settings()
+    with st.form("autonomy"):
+        c = st.columns(3)
+        a1 = c[0].checkbox("Store delivery notices and date changes", bool(s["auto_store_notices"]))
+        a2 = c[1].checkbox("Run summary and supplier-issue notes to the line manager", bool(s["auto_internal"]))
+        a3 = c[2].number_input("Purchase orders up to ($, 0 = never)", 0, 100000, int(s["auto_po_limit"]), 100,
+                               help="Capped at the approval threshold: larger orders always go to the line manager.")
+        st.caption("Transfers, the overstock plan and answers to suppliers always wait for a person.")
+        if st.form_submit_button("Save autonomy rules"):
+            for k, v in {"auto_store_notices": int(a1), "auto_internal": int(a2), "auto_po_limit": a3}.items():
+                store.save_setting(k, v)
+            store.log(user, "changed autonomy rules", detail=json.dumps({"store": a1, "internal": a2, "po_limit": a3}))
+            st.success("Saved. New runs and replies follow these rules.")
+    if st.button("Apply the rules to drafts waiting in the latest run"):
+        r = store.runs()
+        done = workflow.autopilot(run_id=int(r.iloc[0].id)) if len(r) else []
+        st.success(f"The agent sent or approved {len(done)} drafts.")
     st.subheader("Planning and approval settings")
     s = store.settings()
     with st.form("settings"):

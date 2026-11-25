@@ -2,7 +2,7 @@
 
 **15.071 Project 2 · Generative and agentic AI · December 8, 2026**
 
-A web platform that reads a store team's stock workbook, flags items that will run out or are overstocked, plans purchase orders and store-to-store transfers, and drafts the emails to suppliers, stores, merchandising and the line manager. **Nothing is sent without a person's approval**: an operator reviews every draft, a line manager approves purchase orders above $1,000, transfers and the overstock plan, and supplier replies come back into the platform as status updates and new drafts. Data: Kaggle M5 (Walmart) and the 28-day XGBoost forecast from [Project 1](https://github.com/KimChen001/m5-walmart-sales-forecasting).
+A web platform that reads a store team's stock workbook, flags items that will run out or are overstocked, plans purchase orders and store-to-store transfers, and drafts the emails to suppliers, stores, merchandising and the line manager. **The agent handles the routine and people handle the exceptions**: within rules an admin sets, it sends store notices, notes to the line manager and purchase orders up to a dollar limit on its own; everything else (larger orders, transfers, the overstock plan, answers to suppliers) waits for an operator and, above $1,000, the line manager. Supplier replies come back as status updates and follow-ups; when a supplier ships less, the agent looks for a store with spare stock and drafts a transfer. Data: Kaggle M5 (Walmart) and the 28-day XGBoost forecast from [Project 1](https://github.com/KimChen001/m5-walmart-sales-forecasting).
 
 ## How it works
 
@@ -12,15 +12,17 @@ flowchart LR
   B -->|unsure fields| R1[Operator confirms]
   B --> C[Planning engine<br/>deterministic]
   C --> D[Email drafts<br/>tables by code, wording by LLM,<br/>number check]
-  D --> E{Operator review}
+  D --> P{Autonomy rules<br/>set by admin}
+  P -->|store notices, notes to manager,<br/>PO ≤ auto limit| S
+  P -->|everything else| E{Operator review}
   E -->|reject| X[Closed]
-  E -->|PO ≤ $1,000, store notices| S[Send]
+  E -->|PO ≤ $1,000| S[Send]
   E -->|PO > $1,000, transfers, overstock| F{Line manager}
   F -->|return with comment| E
   F -->|approve| S
   S --> G[Supplier replies<br/>IMAP]
   G --> H[Reply reader<br/>LLM + checks]
-  H -->|status + follow-up drafts| E
+  H -->|status, follow-ups,<br/>transfer to cover a shortfall| P
 ```
 
 | Step | What decides | Why |
@@ -28,7 +30,9 @@ flowchart LR
 | Field matching | A saved mapping if this file layout was confirmed before; otherwise rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent; a layout is confirmed once, then reused |
 | Stock-outs, reorders, overstock, order sizes, transfers, costs | Code (`agent/engine.py`): stock projection, safety stock = z × forecast-error SD × √lead time, order-up-to with MOQ and case rounding, 6 weeks of supply as the overstock line | Every number in an email is reproducible |
 | Email wording | The LLM writes subject, opening and closing; code writes the tables; any number not in the plan sends the draft back to the template | The LLM cannot change a quantity or a date |
-| Supplier replies | The LLM extracts the intent, a new date, quantity changes and any question; code checks the date and that items are on the order | One reply can carry several things: each gets its own draft (store update, note to the manager, answer for a person to write) |
+| Supplier replies | The LLM extracts the intent, a new date, quantity changes and any question; code checks the date and that items are on the order | One reply can carry several things: each gets its own follow-up (store update, note to the manager, answer for a person to write) |
+| What goes out without a person | Admin rules (`auto_reason` in `agent/workflow.py`): store notices, notes to the line manager, purchase orders up to a limit capped at the approval threshold; every automatic send is logged with the rule that allowed it | Routine messages do not wait; money and commitments still need a person |
+| Supplier ships less | Code finds the store with the most stock above the healthy weeks of supply for that item and drafts a transfer, which needs approval | The agent proposes the fix, a person decides |
 
 ## Roles
 
@@ -36,13 +40,13 @@ flowchart LR
 |---|---|---|
 | Operator | Upload, confirm fields, run the agent, reword drafts, approve or reject, answer suppliers | Send anything over the threshold; change a number in a plan draft; approve at the manager step |
 | Line manager | Approve and send, or return with a comment | Edit quantities; approve an item they submitted |
-| Admin | Users, roles, service level, review period, weeks of supply, approval threshold | — |
+| Admin | Users, roles, service level, review period, weeks of supply, approval threshold, what the agent may send on its own | — |
 
 Store delivery notices wait until their purchase order has been sent. Every action is in the audit log. Users sign in with their email or username and can change their own password; admins can deactivate accounts.
 
-**Home.** Each role lands on a home page: the latest run's stock-outs and sales at risk, the items that need attention with the agent's plan for each, what is waiting for a person, and recent activity.
+**Home is the agent's briefing.** One paragraph on what it checked and found; *Needs your decision* lists only the items waiting for this role, each in one line with its amount, the reason and an approve button; *What I did on my own* lists the automatic sends with the rule behind each; *I noticed* lists exceptions (unavoidable stock-outs, supplier changes, overstock, minimum-order rounding) and what the agent did about each.
 
-**Operations dashboard.** Straight-through rate (drafts approved exactly as written), drafts edited, rejected or returned, median operator and manager decision times, supplier reply times and intents, how many fields each upload matched automatically, and an estimate of hours saved from editable minutes-per-task assumptions.
+**Operations dashboard.** Messages sent by the agent, straight-through rate (sent by the agent or approved exactly as written), drafts edited, rejected or returned, median operator and manager decision times, supplier reply times and intents, how many fields each upload matched automatically, and an estimate of hours saved from editable minutes-per-task assumptions.
 
 ## Run locally
 

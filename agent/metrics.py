@@ -36,8 +36,11 @@ def compute(manual=None, review=None) -> dict:
     d.loc[d.id.isin(edited), "outcome"] = "approved after edits"
     d.loc[d.id.isin(returned), "outcome"] = "returned by manager"
     d.loc[d.status == "rejected", "outcome"] = "rejected"
+    d.loc[d.submitted_by == "agent", "outcome"] = "sent by the agent"
     out["outcomes"] = d.outcome.value_counts()
-    out["straight_through"] = float((d.outcome == "approved as drafted").mean()) if len(d) else None
+    out["auto"] = int((d.outcome == "sent by the agent").sum())
+    out["straight_through"] = (float(d.outcome.isin(["approved as drafted", "sent by the agent"]).mean())
+                               if len(d) else None)
     out["decided"], out["drafts"] = len(d), len(m)
     out["waiting"] = int(m.status.isin(["draft", "returned"]).sum())
     out["waiting_manager"] = int((m.status == "pending_manager").sum())
@@ -74,7 +77,8 @@ def compute(manual=None, review=None) -> dict:
     kinds = m[m.status == "sent"].kind.value_counts().to_dict()
     n_runs, n_replies = len(runs), len(r)
     manual_min = n_runs * manual["upload"] + sum(manual.get(k, 5) * v for k, v in kinds.items()) + n_replies * manual["reply"]
-    review_min = n_runs * review["upload"] + len(d) * review["draft"] + n_replies * review["reply"]
+    human = int((d.outcome != "sent by the agent").sum())          # drafts the agent sent cost no review time
+    review_min = n_runs * review["upload"] + human * review["draft"] + n_replies * review["reply"]
     out["manual_minutes"], out["review_minutes"] = manual_min, review_min
     out["hours_saved"] = (manual_min - review_min) / 60
     return out

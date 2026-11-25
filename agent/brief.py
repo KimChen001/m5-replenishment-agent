@@ -1,0 +1,161 @@
+"""The agent's briefing for the home page: what it did on its own, what needs a person, what it noticed.
+
+Every sentence is built by code from the plan and the message records, so the numbers are the plan's numbers.
+"""
+import json
+
+import pandas as pd
+
+from . import store
+
+
+def money(x) -> str:
+    return f"${float(x):,.0f}"
+
+
+def _f(m) -> dict:
+    try:
+        return json.loads(m["facts"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+
+
+def summary(run_id: int) -> dict:
+    pos = store.run_table(run_id, "positions")
+    pos_ = store.run_table(run_id, "purchase_orders")
+    tr = store.run_table(run_id, "transfers")
+    m = store.messages(run_id=run_id)
+    crit = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False)
+    return {"positions": len(pos), "critical": len(crit), "risk": float(crit.lost_sales_risk.sum()),
+            "top": crit.iloc[0].to_dict() if len(crit) else None, "pos": len(pos_),
+            "po_total": float(pos_.total.sum()) if len(pos_) else 0.0, "transfers": int(tr.from_store.nunique()) if len(tr) else 0,
+            "auto": int((m.submitted_by == "agent").sum()) if len(m) else 0}
+
+
+def did(run_id: int) -> list[dict]:
+    """What the agent sent (or approved) without a person, grouped into a few lines."""
+    m = store.messages(run_id=run_id)
+    a = m[m.submitted_by == "agent"] if len(m) else m
+    out = []
+    for r in a[a.kind == "supplier_po"].itertuples():
+        f = _f(r._asdict())
+        out.append({"icon": "truck", "why": r.auto_reason,
+                    "text": f"Sent purchase order {r.ref} to {f.get('supplier')}: {f.get('units')} units, "
+                            f"{money(f.get('total', 0))}" if r.status == "sent" else f"Could not send {r.ref}: {r.comment}"})
+    sa = a[a.kind == "store_arrival"]
+    if len(sa):
+        stores = sorted({_f(x).get("store") for x in sa.to_dict("records")})
+        n_sent, n_wait = int((sa.status == "sent").sum()), int((sa.status == "approved_waiting").sum())
+        text = f"Told {', '.join(stores)} about {n_sent} incoming deliveries" if n_sent else "Prepared the store delivery notices"
+        if n_wait:
+            text += f"; {n_wait} more go out as soon as their purchase order is approved"
+        out.append({"icon": "mail", "text": text, "why": sa.iloc[0].auto_reason})
+    su = a[a.kind == "store_update"]
+    if len(su):
+        f = _f(su.iloc[0].to_dict())
+        out.append({"icon": "clock-and-home", "why": su.iloc[0].auto_reason,
+                    "text": f"Told {len(su)} stores that {f.get('supplier')} now delivers {f.get('po_id')} on {f.get('new_date')}"})
+    for r in a[a.kind == "supplier_issue"].itertuples():
+        f = _f(r._asdict())
+        out.append({"icon": "chat", "why": r.auto_reason,
+                    "text": f"Told the line manager that {f.get('supplier')} changed {f.get('po_id')}"})
+    if len(a[a.kind == "escalation"]):
+        out.append({"icon": "bell", "why": a[a.kind == "escalation"].iloc[0].auto_reason,
+                    "text": "Sent the line manager the summary of this run"})
+    return out
+
+
+def _po_reason(run_id, f) -> str:
+    po = store.run_table(run_id, "purchase_orders")
+    lines = store.run_table(run_id, "order_lines")
+    sid = po.loc[po.po_id == f.get("po_id"), "supplier_id"]
+    g = lines[lines.supplier_id == sid.iloc[0]] if len(sid) else lines.iloc[0:0]
+    g = g.sort_values("lost_sales_risk", ascending=False)
+    if len(g) and g.iloc[0].lost_sales_risk > 0:
+        t = g.iloc[0]
+        return (f"{t.item_id} at {t.store_id} runs out on {str(t.stockout_date)[:10]}: "
+                f"{money(t.lost_sales_risk)} of sales at risk.")
+    return f"Keeps {len(g)} item-store positions above safety stock."
+
+
+def decide(role: str, run_id: int) -> list[dict]:
+    """Items waiting for this role in the run, as one-line decisions, most urgent first."""
+    statuses = {"operator": ["draft", "returned"], "line_manager": ["pending_manager"],
+                "admin": ["draft", "returned", "pending_manager"]}[role]
+    m = store.messages(run_id=run_id)
+    q = m[m.status.isin(statuses)] if len(m) else m
+    s = store.settings()
+    cards = []
+    for r in q.to_dict("records"):
+        f, k = _f(r), r["kind"]
+        c = {"id": int(r["id"]), "kind": k, "status": r["status"], "needs_manager": bool(r["needs_manager"]),
+             "value": "", "rank": 0, "icon": "mail", "title": r["subject"], "why": ""}
+        if k == "supplier_po":
+            c.update(icon="truck", title=f"Order {f.get('units')} units from {f.get('supplier')}",
+                     value=money(f.get("total", 0)), rank=float(f.get("total", 0)), why=_po_reason(run_id, f)
+                     + (f" Over the {money(s['approval_threshold'])} limit, so the line manager signs off."
+                        if r["needs_manager"] else ""))
+        elif k == "transfer":
+            dest = ", ".join(f.get("to_stores", []))
+            c.update(icon="package-up", title=f"Move {f.get('units')} units from {f.get('from_store')} to {dest}",
+                     value=money(f.get("value", 0)), rank=float(f.get("value", 0)) + 1,
+                     why=(f"{f['reason']}; {f.get('from_store')} has spare stock." if f.get("reason") else
+                          f"{f.get('from_store')} holds more than {s['healthy_weeks']} weeks of these items, "
+                          "so no new order is needed."))
+        elif k == "overstock_plan":
+            c.update(icon="money", title=f"Ask merchandising to clear {f.get('rows')} overstocked positions",
+                     value=money(f.get("excess_value", 0)), rank=float(f.get("excess_value", 0)) / 10,
+                     why=f"Stock above {f.get('weeks')} weeks of supply ties up this much at cost.")
+        elif k == "supplier_answer":
+            c.update(icon="chat", title=f"Answer {f.get('supplier')} about {f.get('po_id')}", rank=1e9,
+                     why=f"They asked: “{f.get('question', '')[:160]}”. I don't answer for the company: "
+                         "write the answer and I will send it.")
+        else:
+            c.update(why="Automatic sending is off for this kind of message.")
+        if r["status"] == "returned":
+            c["why"] = f"Returned by the line manager: {r.get('comment') or ''}"
+            c["rank"] += 1e8
+        cards.append(c)
+    return sorted(cards, key=lambda c: -c["rank"])
+
+
+def noticed(run_id: int) -> list[dict]:
+    """Exceptions worth knowing about, with what the agent did about each."""
+    out = []
+    sm = summary(run_id)
+    if sm["critical"]:
+        t = sm["top"]
+        out.append({"icon": "bell", "text": f"{sm['critical']} item-store positions run out before any delivery can "
+                                            f"arrive: {money(sm['risk'])} of sales at risk. The biggest is "
+                                            f"{t['item_id']} at {t['store_id']} ({money(t['lost_sales_risk'])}).",
+                    "done": "Ordered or moved stock for each; the gap before delivery cannot be closed."})
+    m = store.messages(run_id=run_id)
+    r = store.replies()
+    if len(r) and len(m):
+        r = r[r.matched_message.isin(m.id) & r.intent.isin(["delay", "quantity_change", "cannot_supply", "question"])]
+        for x in r.head(4).to_dict("records"):
+            kinds = [store.message(i)["kind"] for i in json.loads(x.get("actions") or "[]")]
+            did_ = []
+            if "store_update" in kinds:
+                did_.append(f"told {kinds.count('store_update')} stores")
+            if "transfer" in kinds:
+                did_.append("drafted a transfer from a store with spare stock")
+            if "supplier_issue" in kinds:
+                did_.append("told the line manager")
+            if "supplier_answer" in kinds:
+                did_.append("drafted a reply for you to finish")
+            out.append({"icon": "chat", "text": f"Supplier reply: {x.get('summary')}",
+                        "done": ("I " + ", ".join(did_) + ".") if did_ else ""})
+    ov = m[m.kind == "overstock_plan"] if len(m) else m
+    if len(ov):
+        f = _f(ov.iloc[0].to_dict())
+        out.append({"icon": "package-up", "text": f"{f.get('rows')} positions hold more than {f.get('weeks')} weeks "
+                                                  f"of supply ({money(f.get('excess_value', 0))} at cost).",
+                    "done": "Drafted a plan for merchandising."})
+    lines = store.run_table(run_id, "order_lines")
+    moq = lines[lines.moq_note.fillna("").astype(str).str.len() > 0] if "moq_note" in lines else lines.iloc[0:0]
+    if len(moq):
+        out.append({"icon": "box-check", "text": f"{len(moq)} order lines are rounded up to the supplier's minimum "
+                                                 "order, which adds stock beyond what the forecast needs.",
+                    "done": "Kept the minimum; worth raising with the supplier."})
+    return out

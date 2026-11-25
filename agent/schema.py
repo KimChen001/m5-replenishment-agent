@@ -93,4 +93,8 @@ DEFAULTS = {
     "healthy_weeks": 6,         # above this many weeks of supply = overstock
     "horizon_days": 28,         # forecast horizon from Project 1
     "approval_threshold": 1000,  # purchase orders above this many dollars need line-manager approval
+    # what the agent may send without a person (admin setting)
+    "auto_store_notices": 1,     # store delivery notices and delivery-date updates
+    "auto_internal": 1,          # the run summary and supplier-issue notes to the line manager
+    "auto_po_limit": 700,        # purchase orders up to this many dollars (0 = never); capped at the approval threshold
 }

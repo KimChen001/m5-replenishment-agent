@@ -38,7 +38,7 @@ create table if not exists replies (id integer primary key autoincrement, receiv
 """
 # columns added after the first release; added in place on older databases
 MIGRATIONS = {"messages": {"email_message_id": "text", "supplier_status": "text", "supplier_note": "text",
-                           "parent_message": "integer"}}
+                           "parent_message": "integer", "auto_reason": "text"}}
 
 
 def now() -> str:

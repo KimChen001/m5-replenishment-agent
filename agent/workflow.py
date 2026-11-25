@@ -1,4 +1,7 @@
-"""Approval workflow with role checks. Nothing leaves the platform without a human approval.
+"""Approval workflow with role checks.
+
+The agent sends routine messages itself, within limits an admin sets (autopilot below): store notices,
+internal notes to the line manager, and purchase orders up to a dollar limit. Everything else waits for a person.
 
     draft --operator approves--> pending_manager --line manager approves--> sent
                          \\--> (no manager step needed) -----------------> sent
@@ -27,6 +30,9 @@ CAN = {
 
 class NotAllowed(Exception):
     pass
+
+
+AGENT = {"username": "agent", "role": "agent", "display_name": "Agent"}
 
 
 def require(user: dict, action: str):
@@ -59,6 +65,7 @@ def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: d
                           depends_on=d.get("depends_on"), status="draft", drafted_by="agent",
                           llm_used=int(d.get("llm_used", 0)), check_note=d.get("check_note", "template"))
     store.log(user, "run agent", run_id=rid, detail=json.dumps(summary))
+    autopilot(run_id=rid)
     return rid
 
 
@@ -79,6 +86,47 @@ def _send(user, mid):
         for wid in waiting[waiting.depends_on == m["ref"]].id:
             _send(user, int(wid))
     return ok, note
+
+
+def auto_reason(m: dict, s: dict) -> str | None:
+    """Why the agent may send this message without a person, or None."""
+    k = m["kind"]
+    if k in ("store_arrival", "store_update") and s.get("auto_store_notices"):
+        return "store notices go out automatically"
+    if k in ("escalation", "supplier_issue") and s.get("auto_internal"):
+        return "notes to the line manager go out automatically"
+    if k == "supplier_po" and not m["needs_manager"]:
+        limit = min(float(s.get("auto_po_limit") or 0), float(s["approval_threshold"]))
+        if limit > 0 and float(json.loads(m["facts"]).get("total", 1e18)) <= limit:
+            return f"orders up to ${limit:,.0f} go out automatically"
+    return None
+
+
+def autopilot(run_id=None, ids=None) -> list[dict]:
+    """Approve and send the drafts the admin's rules allow; everything else stays for a person."""
+    s = store.settings()
+    m = store.messages(run_id=run_id, status="draft")
+    if ids is not None:
+        m = m[m.id.isin(list(ids))]
+    m = m.assign(_o=(m.kind != "supplier_po").astype(int)).sort_values(["_o", "id"])   # orders first
+    done = []
+    for mid in m.id.astype(int):
+        msg = store.message(mid)
+        why = auto_reason(msg, s) if msg["status"] == "draft" else None
+        if not why or "[ANSWER" in (msg["opening"] or "") or not msg["to_addr"]:
+            continue
+        store.update_message(mid, submitted_by=AGENT["username"], auto_reason=why)
+        if msg["depends_on"] and not _po_sent(msg["run_id"], msg["depends_on"]):
+            store.update_message(mid, status="approved_waiting")
+            store.log(AGENT, "approved automatically; waits for its purchase order", message_id=mid,
+                      run_id=msg["run_id"], detail=why)
+            done.append({"id": mid, "kind": msg["kind"], "outcome": "waiting", "why": why})
+            continue
+        store.update_message(mid, approved_by=AGENT["username"])
+        store.log(AGENT, "approved automatically", message_id=mid, run_id=msg["run_id"], detail=why)
+        ok, _ = _send(AGENT, mid)
+        done.append({"id": mid, "kind": msg["kind"], "outcome": "sent" if ok else "failed", "why": why})
+    return done
 
 
 def operator_approve(user, mid, edits: dict | None = None):
@@ -220,6 +268,10 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                 opening=(f"Hi {name},\n\n{supplier} now expects to deliver {m['ref']} on {cls['new_date']} instead "
                          f"of {facts['delivery_by']}. Please adjust receiving for the {f['units']} units below."),
                 closing="Thanks,\nReplenishment team"), use_llm))
+    covers = _cover_shortfall(run_id, int(m["id"]), m["ref"], supplier, lines, can_ship, contacts, use_llm)
+    cover_text = "; ".join(f"{json.loads(store.message(i)['facts'])['units']} units of "
+                           f"{json.loads(store.message(i)['facts'])['item']} from "
+                           f"{json.loads(store.message(i)['facts'])['from_store']}" for i in covers)
     if cls["intent"] in ("delay", "quantity_change", "cannot_supply"):
         addr, name = emails.find_contact(contacts, "manager")
         ordered = lines.groupby("item_id").order_units.sum()
@@ -238,8 +290,11 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
             subject=f"{m['ref']}: {supplier} {STATUS_TEXT[cls['intent']]}",
             opening=(f"Hi {name},\n\n{supplier} replied to {m['ref']}: {cls['summary']}"
                      + (f" The new delivery date is {cls['new_date']}." if cls["new_date"] else "")
-                     + " The affected items are below. The operator will re-plan the gap in the next agent run."),
+                     + " The affected items are below."
+                     + (f" To cover the gap I drafted a store-to-store transfer ({cover_text}); it waits for your "
+                        f"approval." if covers else " No other store has spare stock; the next agent run re-plans the gap.")),
             closing="Replenishment agent"), use_llm))
+    actions += covers
     if cls["intent"] == "question" or cls.get("question"):
         q = cls.get("question") or reply["body"][:300]
         f = {"po_id": m["ref"], "supplier": supplier, "question": q,
@@ -251,6 +306,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
             opening=(f"Dear {m['to_name']},\n\nThank you for your reply about {m['ref']}. You asked: \"{q}\"\n\n"
                      "[ANSWER: the planner writes the answer here]"),
             closing="Kind regards,\nReplenishment team"), use_llm))
+    auto = autopilot(ids=actions)
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                           body=reply.get("body"), email_message_id=reply.get("email_message_id"),
                           matched_message=int(m["id"]), intent=cls["intent"], new_date=cls["new_date"],
@@ -258,7 +314,56 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                           actions=json.dumps(actions))
     store.log(user, f"supplier reply: {cls['intent']}", message_id=int(m["id"]), run_id=run_id,
               detail=f"reply {rid}; drafts {actions}")
-    return {"reply_id": rid, "po": m["ref"], **cls, "method": method, "actions": actions}
+    return {"reply_id": rid, "po": m["ref"], **cls, "method": method, "actions": actions, "auto": auto}
+
+
+def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, contacts, use_llm) -> list[int]:
+    """When a supplier ships less, look for another store holding spare stock of the item and draft a transfer."""
+    if not can_ship:
+        return []
+    params = json.loads(store.runs().set_index("id").loc[run_id, "params"])
+    healthy = float(params.get("healthy_weeks", 6)) * 7
+    pos = store.run_table(run_id, "positions")
+    planned = store.run_table(run_id, "transfers")
+    out = []
+    for item, ships in can_ship.items():
+        need = lines[lines.item_id == item].sort_values("stockout_date")
+        short = int(need.order_units.sum()) - int(ships)
+        if short < 2 or need.empty:
+            continue
+        dest = need.iloc[0].store_id
+        p = pos[(pos.item_id == item) & (pos.store_id != dest)].copy()
+        if p.empty:
+            continue
+        sent_out = planned[planned.item_id == item].groupby("from_store").units.sum() if len(planned) else pd.Series(dtype=float)
+        p["spare"] = (p.on_hand + p.on_order - p.avg_daily_forecast * healthy
+                      - p.store_id.map(sent_out).fillna(0)).clip(lower=0).astype(int)
+        src = p.sort_values("spare", ascending=False).iloc[0]
+        qty = int(min(short, src.spare))
+        if qty < 2:
+            continue
+        addr, name = emails.find_contact(contacts, "store_team", src.store_id)
+        value = round(qty * float(src.unit_cost), 2)
+        h, t = emails.table(pd.DataFrame({"Item": [item], "Send to": [dest], "Units": [qty],
+                                          "Value": [f"${value:,.2f}"]}))
+        f = {"from_store": src.store_id, "to_stores": [dest], "units": qty, "value": value, "lines": 1, "item": item,
+             "po_id": po_ref, "supplier": supplier, "ordered": int(need.order_units.sum()), "can_ship": int(ships),
+             "reason": f"{supplier} can ship only {int(ships)} of {int(need.order_units.sum())} units of {item}"}
+        d = dict(kind="transfer", ref=f"{po_ref}/cover/{item}", recipient_role="store_team", to_addr=addr,
+                 to_name=name, facts=f, table_html=h, table_text=t,
+                 subject=f"{src.store_id}: please send {qty} units of {item} to {dest}",
+                 opening=(f"Hi {name},\n\n{f['reason']} on {po_ref}. {src.store_id} holds more than "
+                          f"{int(healthy // 7)} weeks of it, so please send {qty} units to {dest}."),
+                 closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team")
+        if use_llm:
+            d = emails.polish(d)
+        out.append(store.add_message(run_id=run_id, kind="transfer", ref=d["ref"], recipient_role="store_team",
+                                     to_addr=addr, to_name=name, subject=d["subject"], opening=d["opening"],
+                                     table_html=h, table_text=t, closing=d["closing"],
+                                     facts=json.dumps(f, default=str), needs_manager=1, status="draft",
+                                     drafted_by="agent (reply)", llm_used=int(d.get("llm_used", 0)),
+                                     check_note=d.get("check_note", "template"), parent_message=parent_id))
+    return out
 
 
 def check_mailbox(user) -> list[dict]:

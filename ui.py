@@ -169,6 +169,20 @@ h1, h2, h3 {{ letter-spacing: -0.01em; }}
 .pill.wait {{ background: #fdf0d5; color: #7a5410; }}
 .pill.draft {{ background: #eef2ef; color: {p['muted']}; }}
 .pill.bad {{ background: #fbe1dc; color: #8a2c1c; }}
+.agent-say {{ display: flex; gap: 14px; align-items: flex-start; background: #fff; border: 1px solid {p['border']};
+  border-radius: 16px; padding: 14px 18px; font-size: 1.05rem; line-height: 1.55; margin: 8px 0 16px 0; }}
+.agent-say b {{ color: {p['accent']}; }}
+.dec {{ display: flex; gap: 12px; padding: 12px 0 6px 0; border-top: 1px solid {p['border']}; }}
+.dec .ic {{ background: {p['panel']}; border-radius: 10px; padding: 7px; height: fit-content; display: flex; }}
+.dec .t {{ font-weight: 600; display: flex; justify-content: space-between; gap: 10px; }}
+.dec .t .val {{ color: {p['accent']}; font-weight: 700; white-space: nowrap; }}
+.dec .w {{ color: {p['muted']}; font-size: 0.88rem; line-height: 1.45; margin-top: 2px; }}
+.dec .tag {{ display: inline-block; margin-top: 5px; font-size: 0.72rem; padding: 2px 8px; border-radius: 999px;
+  background: #fdf0d5; color: #7a5410; }}
+.did, .seen {{ display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid {p['border']}; }}
+.did:last-child, .seen:last-child {{ border-bottom: none; }}
+.did .x, .seen .x {{ font-size: 0.82rem; color: {p['muted']}; margin-top: 2px; }}
+.seen .x {{ color: {p['accent']}; }}
 </style>""", unsafe_allow_html=True)
 
 
@@ -259,6 +273,29 @@ def deliveries(rows):
                    f"{html.escape(str(r['supplier']))}<small>{html.escape(str(r['note']))}</small></div>"
                    f"<span class='pill {r['pill']}'>{html.escape(str(r['status']))}</span></div>")
     st.markdown("".join(out) or "<div class='dl'>No purchase orders yet.</div>", unsafe_allow_html=True)
+
+
+def say(text_html: str):
+    st.markdown(f"<div class='agent-say'>{icon('truck', 34)}<div>{text_html}</div></div>", unsafe_allow_html=True)
+
+
+def decision(c: dict):
+    tag = "<span class='tag'>needs line-manager approval</span>" if c["needs_manager"] and c["status"] != "pending_manager" else ""
+    st.markdown(f"<div class='dec'><div class='ic'>{icon(c['icon'], 24)}</div><div style='flex:1'><div class='t'>"
+                f"<span>{html.escape(c['title'])}</span><span class='val'>{html.escape(c['value'])}</span></div>"
+                f"<div class='w'>{html.escape(c['why'])}</div>{tag}</div></div>", unsafe_allow_html=True)
+
+
+def did_list(items):
+    st.markdown("".join(f"<div class='did'>{icon(i['icon'], 22)}<div>{html.escape(i['text'])}"
+                        f"<div class='x'>✓ {html.escape(str(i.get('why') or ''))}</div></div></div>" for i in items)
+                or "<div class='did'>Nothing sent automatically in this run.</div>", unsafe_allow_html=True)
+
+
+def seen_list(items):
+    st.markdown("".join(f"<div class='seen'>{icon(i['icon'], 22)}<div>{html.escape(i['text'])}"
+                        + (f"<div class='x'>→ {html.escape(i['done'])}</div>" if i.get("done") else "") + "</div></div>"
+                        for i in items) or "<div class='seen'>Nothing unusual.</div>", unsafe_allow_html=True)
 
 
 def ago(ts: str) -> str:
