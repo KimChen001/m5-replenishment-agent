@@ -17,7 +17,8 @@ NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 KIND_LABEL = {"supplier_po": "Purchase order to supplier", "store_arrival": "Delivery notice to store",
               "transfer": "Store-to-store transfer", "overstock_plan": "Overstock plan to merchandising",
               "escalation": "Escalation summary to manager", "store_update": "Delivery change to store",
-              "supplier_issue": "Supplier issue to manager", "supplier_answer": "Answer to supplier"}
+              "supplier_issue": "Supplier issue to manager", "supplier_answer": "Answer to supplier",
+              "doc_request": "Request for a confirmation document"}
 
 
 def find_contact(contacts: pd.DataFrame, role: str, store_id=None) -> tuple[str, str]:

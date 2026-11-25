@@ -37,6 +37,9 @@ create table if not exists replies (id integer primary key autoincrement, receiv
     new_date text, changes text, summary text, method text, actions text);
 create table if not exists trace (id integer primary key autoincrement, run_id integer, agent text, step text,
     detail text, status text, ms integer, at text, actor text);
+create table if not exists files (id integer primary key autoincrement, created_at text, direction text, kind text,
+    name text, mime text, size integer, sha256 text, path text, po_message_id integer, message_id integer,
+    reply_id integer, read_note text);
 """
 # columns added after the first release; added in place on older databases
 MIGRATIONS = {"messages": {"email_message_id": "text", "supplier_status": "text", "supplier_note": "text",

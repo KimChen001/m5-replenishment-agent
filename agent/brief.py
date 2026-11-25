@@ -123,6 +123,9 @@ def describe(r: dict, s: dict | None = None) -> dict:
                                       f", arriving {f.get('arrival', '')}"))
     elif k == "supplier_issue":
         c.update(icon="alert", why=str(f.get("summary", "")))
+    elif k == "doc_request":
+        c.update(icon="mail", title=f"Ask {f.get('supplier')} for the confirmation document",
+                 why=f"They confirmed {f.get('po_id')} ({money(f.get('total', 0))}) without a file.")
     elif k == "escalation":
         c.update(icon="mail", why=f"{f.get('critical', 0)} stock-outs before delivery, {f.get('pos', 0)} orders "
                                   f"({money(f.get('po_total', 0))})")

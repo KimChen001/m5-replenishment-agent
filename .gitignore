@@ -8,3 +8,4 @@ eval/run.log
 data/.app_secret
 web/scripts/__pycache__/
 data/.mail.json
+data/files/

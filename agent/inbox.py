@@ -56,9 +56,12 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
             body = part.get_content() if part else ""
             if part is not None and part.get_content_type() == "text/html":
                 body = re.sub(r"<[^>]+>", " ", body)
+            atts = [(a.get_filename() or "attachment", a.get_content_type(), a.get_payload(decode=True) or b"")
+                    for a in msg.iter_attachments()]
             out.append({"from_addr": email.utils.parseaddr(msg.get("From", ""))[1], "subject": msg.get("Subject", ""),
                         "body": strip_quoted(body), "email_message_id": mid,
-                        "in_reply_to": f"{msg.get('In-Reply-To', '')} {msg.get('References', '')}"})
+                        "in_reply_to": f"{msg.get('In-Reply-To', '')} {msg.get('References', '')}",
+                        "raw": data[0][1], "attachments": atts})
     return out
 
 

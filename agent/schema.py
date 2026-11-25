@@ -97,4 +97,9 @@ DEFAULTS = {
     "auto_store_notices": 1,     # store delivery notices and delivery-date updates
     "auto_internal": 1,          # the run summary and supplier-issue notes to the line manager
     "auto_po_limit": 700,        # purchase orders up to this many dollars (0 = never); capped at the approval threshold
+    # original files (emails and attachments, sent and received)
+    "keep_months": 24,           # how long originals are kept
+    "read_attachments": 1,       # read Excel, CSV and text PDFs attached to supplier replies (no OCR)
+    "ask_for_document": 1,       # a confirmation without a document gets an automatic request for one
+    "ask_document_over": 500,    # ... on orders above this many dollars
 }

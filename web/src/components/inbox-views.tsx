@@ -1,11 +1,11 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowUpRight, Check, Quote } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Paperclip, Quote } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
-import { agoText, fetcher, post } from "@/lib/api";
-import { BrandIcon } from "./brand-icon";
+import { agoText, api, fetcher, post } from "@/lib/api";
+import { FilesCard, type FileCard } from "./files";
 import { Button, Card, Modal, Pill, STATUS_TONE, Spinner } from "./ui";
 
 export type InCard = {
@@ -13,20 +13,22 @@ export type InCard = {
   po_message_id: number | null; intent: string; intent_label: string; summary: string; new_date?: string | null;
   status: "needs" | "handled" | "unmatched"; status_label: string; follow_ups: number; open: number;
 };
-export type ThreadCard = {
-  po_message_id: number; po: string; run_id: number; supplier: string; value: string; units: number; status: string;
-  status_label: string; supplier_status?: string | null; replies: number; messages: number; open: number; last: string;
+type FollowUp = { id: number; kind: string; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string };
+type ReplyDetail = InCard & {
+  subject: string; body: string; method: string; changes: { item_id: string; units: number }[]; follow: FollowUp[];
+  files: FileCard[]; po_value: string | null; po_supplier_status: string | null;
 };
-type FollowUp = { id: number; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string; kind: string };
-type ReplyDetail = InCard & { subject: string; body: string; method: string; changes: { item_id: string; units: number }[]; follow: FollowUp[] };
 type Ev = { at: string; direction: "in" | "out"; label: string; id?: number; reply_id?: number; title: string; why?: string; body?: string;
   to: string; status: string; status_label: string; by_agent?: boolean; intent_label?: string; value?: string };
-type Thread = { po: string; supplier: string; value: string; delivery_by: string; supplier_status?: string; supplier_note?: string; status_label: string; events: Ev[] };
+type Thread = { po: string; supplier: string; value: string; delivery_by: string; supplier_status?: string; supplier_note?: string;
+  status_label: string; events: Ev[]; files: FileCard[] };
+type Msg = { id: number; opening: string; subject: string; closing: string; status: string; actions: string[] };
 
 export const INTENT_TONE: Record<string, "amber" | "red" | "blue" | "green" | "gray"> = {
   delay: "amber", quantity_change: "amber", cannot_supply: "red", question: "blue", confirmed: "green", other: "gray", unmatched: "red",
 };
-const SOURCE: Record<string, string> = { imap: "by email", pasted: "pasted in", simulated: "simulated" };
+const SOURCE: Record<string, string> = { imap: "by email", pasted: "added by hand", simulated: "simulated" };
+const OPEN = ["draft", "returned", "pending_manager"];
 
 export function Direction({ dir }: { dir: "in" | "out" }) {
   return dir === "in"
@@ -34,59 +36,109 @@ export function Direction({ dir }: { dir: "in" | "out" }) {
     : <span className="size-6 rounded-full bg-brand-50 text-brand-700 grid place-items-center shrink-0" title="We send"><ArrowUpRight className="size-3.5" /></span>;
 }
 
-export function ReplyView({ id, openMessage, openThread }: { id: number; openMessage: (id: number) => void; openThread: (po: number) => void }) {
-  const { data: d } = useSWR<ReplyDetail>(`/replies/${id}`, fetcher);
+function Step({ tone, children }: { tone: "green" | "blue" | "amber" | "gray"; children: React.ReactNode }) {
+  const c = { green: "bg-brand-50 text-brand-700", blue: "bg-info-50 text-info-700", amber: "bg-warn-50 text-warn-700 font-medium", gray: "bg-canvas text-mute" }[tone];
+  return <span className={clsx("px-2.5 py-1 rounded-lg", c)}>{children}</span>;
+}
+
+/** The supplier asked something: the person writes one line, it goes into the drafted reply, and it is sent. */
+function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onDone: () => void }) {
+  const { data: m, mutate } = useSWR<Msg>(`/messages/${id}`, fetcher);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (!m) return null;
+  if (!m.actions.includes("approve")) return null;
+  async function send() {
+    if (!m) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const opening = m.opening.replace(/\[ANSWER[^\]]*\]/, text.trim());
+      const r = await post<{ label?: string }>(`/messages/${id}/approve`, { subject: m.subject, opening, closing: m.closing });
+      setMsg({ ok: true, text: r.label ?? "Sent" });
+      mutate();
+      onDone();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="mt-4 px-5 py-4 border-2 border-brand-200">
+      <div className="text-[14px] font-medium">Your answer to {supplier}</div>
+      <div className="text-[12.5px] text-mute">I don&apos;t answer for the company. Your words go into a reply that quotes their question.</div>
+      {msg?.ok ? (
+        <div className="mt-3 text-[13.5px] text-brand-700 flex items-center gap-1.5"><Check className="size-4" />{msg.text}</div>
+      ) : (
+        <>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="e.g. Yes, ship the 48 now and the rest on 5 April."
+            className="mt-2 w-full rounded-xl border border-line px-4 py-3 text-[14px] outline-none focus:border-brand-500" />
+          {msg && <div className="text-[13px] text-risk-700 mt-1">{msg.text}</div>}
+          <div className="flex items-center gap-2 mt-2">
+            <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={send}>Send</Button>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+export function ReplyView({ id, openMessage, openThread, onChanged }: {
+  id: number; openMessage: (id: number) => void; openThread: (po: number) => void; onChanged: () => void;
+}) {
+  const { data: d, mutate } = useSWR<ReplyDetail>(`/replies/${id}`, fetcher);
   if (!d) return <Spinner />;
+  const answer = d.follow.find((f) => f.kind === "supplier_answer" && OPEN.includes(f.status));
+  const sent = d.follow.filter((f) => f.status === "sent").length;
+  const others = d.follow.filter((f) => f !== answer);
   return (
     <div className="max-w-[760px] mx-auto px-8 py-7">
-      <div className="flex items-center gap-2 mb-1.5">
-        <Pill tone="blue"><ArrowDownLeft className="size-3" />From a supplier</Pill>
-        <Pill tone={INTENT_TONE[d.intent] ?? "gray"}>{d.intent_label}</Pill>
-        <span className="text-[12px] text-mute">{SOURCE[d.source] ?? d.source} · {agoText(d.received_at)}</span>
+      <div className="flex items-center gap-2 text-[12px]">
+        <Pill tone="blue"><ArrowDownLeft className="size-3" />From {d.supplier}</Pill>
+        <span className="text-mute">about {d.po ?? "no order found"} · {SOURCE[d.source] ?? d.source} · {agoText(d.received_at)}</span>
       </div>
-      <div className="flex items-start gap-3">
-        <div className="size-[52px] rounded-xl bg-info-50 grid place-items-center shrink-0"><BrandIcon name="chat" size={34} tone="blue" /></div>
-        <div className="flex-1 min-w-0">
-          <div className="text-[22px] font-semibold leading-tight">{d.supplier}</div>
-          <div className="text-[13px] text-mute mt-0.5">{d.from} · about {d.po ?? "no order found"}</div>
+      <div className="text-[22px] font-semibold leading-tight mt-2">{d.supplier} · {d.intent_label}</div>
+      <div className="text-[14px] text-ink/80 mt-1.5 leading-6">{d.summary}</div>
+
+      {d.po && (
+        <div className="mt-4 flex items-center gap-2 text-[12.5px] flex-wrap">
+          <Step tone="green">Order sent{d.po_value ? ` · ${d.po_value}` : ""}</Step><ChevronRight className="size-4 text-mute" />
+          <Step tone="blue">{d.intent_label}</Step>
+          {!!sent && <><ChevronRight className="size-4 text-mute" /><Step tone="green">{sent} follow-up{sent > 1 ? "s" : ""} sent</Step></>}
+          {answer && <><ChevronRight className="size-4 text-mute" /><Step tone="amber">Your answer</Step></>}
+          {!answer && d.status === "needs" && <><ChevronRight className="size-4 text-mute" /><Step tone="amber">Waiting for approval</Step></>}
+          {d.po_message_id && <button onClick={() => openThread(d.po_message_id!)} className="ml-auto text-brand-700 font-medium">Whole order</button>}
         </div>
-      </div>
+      )}
 
-      <div className="mt-5 text-[12px] font-semibold text-mute uppercase tracking-wide">What they wrote</div>
-      <Card className="mt-2 px-5 py-4 text-[14px] leading-6 relative">
+      <Card className="mt-5 px-5 py-4 text-[14px] leading-6 relative">
         <Quote className="size-4 text-line absolute right-4 top-4" />
-        <div className="text-[12px] text-mute mb-1.5">{d.subject}</div>
-        <div className="whitespace-pre-wrap">{d.body}</div>
-      </Card>
-
-      <div className="mt-5 text-[12px] font-semibold text-mute uppercase tracking-wide">What I read</div>
-      <Card className="mt-2 px-5 py-4 text-[13.5px]">
-        <div>{d.summary}</div>
-        <div className="flex flex-wrap gap-2 mt-3 text-[12.5px]">
-          <span className="px-2 py-1 rounded-md bg-canvas">Meaning: <b className="font-medium">{d.intent_label}</b></span>
+        <div className="text-[12px] text-mute mb-1.5">What they wrote · {d.from}</div>
+        <div className="whitespace-pre-wrap italic">{d.body || "(no text; see the attached file)"}</div>
+        <div className="flex flex-wrap gap-2 mt-3 text-[12px]">
           {d.new_date && <span className="px-2 py-1 rounded-md bg-canvas">New delivery date: <b className="font-medium">{d.new_date}</b></span>}
           {d.changes.map((c) => <span key={c.item_id} className="px-2 py-1 rounded-md bg-warn-50 text-warn-700">{c.item_id}: can ship {c.units}</span>)}
-          <span className="px-2 py-1 rounded-md bg-canvas text-mute">Read by: {d.method === "llm" ? "LLM, checked by code" : d.method}</span>
+          <span className="px-2 py-1 rounded-md bg-canvas text-mute">Read by {d.method === "llm" ? "the LLM, checked by code" : d.method === "-" ? "nobody: no order matched" : d.method}</span>
         </div>
       </Card>
 
-      <div className="mt-5 text-[12px] font-semibold text-mute uppercase tracking-wide">What I did about it</div>
-      <Card className="mt-2 divide-y divide-line">
-        {!d.follow.length && <div className="px-5 py-4 text-[13.5px] text-mute">Updated the order's status; nothing else was needed.</div>}
-        {d.follow.map((f) => (
-          <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left px-5 py-3 flex items-center gap-3 hover:bg-canvas">
-            <Direction dir="out" />
-            <div className="flex-1 min-w-0">
-              <div className="text-[13.5px] font-medium truncate">{f.title}</div>
-              <div className="text-[12px] text-mute truncate">To {f.counterpart} · {f.why}</div>
-            </div>
+      {!!d.files.length && <div className="mt-4"><FilesCard files={d.files} poId={d.po_message_id} poRef={d.po} /></div>}
+
+      <Card className="mt-4 px-5 py-4 text-[13.5px]">
+        <div className="text-[12px] text-mute mb-2">What I did</div>
+        {!others.length && <div className="text-mute">Updated the order&apos;s status; nothing else was needed.</div>}
+        {others.map((f) => (
+          <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left flex items-center gap-2 py-1 hover:text-brand-700">
+            {f.status === "sent" ? <Check className="size-4 text-brand-600 shrink-0" /> : <span className="size-4 rounded-full border-2 border-warn-700/50 shrink-0" />}
+            <span className="flex-1 min-w-0 truncate">{f.title} <span className="text-mute">· {f.counterpart}</span></span>
             <Pill tone={STATUS_TONE[f.status] ?? "gray"}>{f.status_label}</Pill>
           </button>
         ))}
       </Card>
-      {d.po_message_id && (
-        <Button className="mt-4" onClick={() => openThread(d.po_message_id!)}>Open the whole order: {d.po}</Button>
-      )}
+
+      {answer && <AnswerBox id={answer.id} supplier={d.supplier} onDone={() => { mutate(); onChanged(); }} />}
     </div>
   );
 }
@@ -96,13 +148,10 @@ export function ThreadView({ id, openMessage, openReply }: { id: number; openMes
   if (!t) return <Spinner />;
   return (
     <div className="max-w-[780px] mx-auto px-8 py-7">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <div className="text-[12px] text-mute">Order thread</div>
-          <div className="text-[22px] font-semibold leading-tight">{t.supplier} · {t.po}</div>
-          <div className="text-[13px] text-mute mt-1">{t.value} · due {t.delivery_by} · {t.status_label}{t.supplier_status ? ` · supplier: ${t.supplier_status}` : ""}</div>
-        </div>
-      </div>
+      <div className="text-[12px] text-mute">Whole order</div>
+      <div className="text-[22px] font-semibold leading-tight">{t.supplier} · {t.po}</div>
+      <div className="text-[13px] text-mute mt-1">{t.value} · due {t.delivery_by} · {t.status_label}{t.supplier_status ? ` · supplier: ${t.supplier_status}` : ""}</div>
+      {!!t.files.length && <div className="mt-5"><FilesCard files={t.files} poId={id} poRef={t.po} /></div>}
       <ol className="mt-6 relative">
         <span className="absolute left-[11px] top-2 bottom-2 w-px bg-line" />
         {t.events.map((e, i) => (
@@ -134,6 +183,7 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
   const { data: orders } = useSWR<{ ref: string; to_name: string; sent_at: string }[]>(open ? "/orders/sent" : null, fetcher);
   const [po, setPo] = useState("");
   const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const refs = [...new Set((orders ?? []).map((o) => o.ref))];
@@ -141,8 +191,13 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
     setBusy(true);
     setMsg("");
     try {
-      const r = await post<{ reply_id: number; intent: string; actions: number[]; auto?: unknown[] }>("/replies", { po: po || refs[0], text });
+      const form = new FormData();
+      form.append("po", po || refs[0]);
+      form.append("text", text);
+      if (file) form.append("file", file);
+      const r = await api<{ reply_id: number }>("/replies", { method: "POST", body: form });
       setText("");
+      setFile(null);
       onDone(r.reply_id);
       onClose();
     } catch (e) {
@@ -154,8 +209,8 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
   return (
     <Modal open={open} onClose={onClose} title="Add a supplier message">
       <div className="text-[13px] text-mute leading-relaxed">
-        {live ? "Replies to the agent's mailbox are read automatically every minute. Use this for messages that came another way, like a phone call or another inbox."
-          : "Email is in test mode, so supplier replies can't arrive by email yet. Paste what the supplier said (by email, phone or chat) and I'll read it like a reply."}
+        {live ? "Replies to the agent's mailbox arrive on their own. Use this for messages that came another way, like a phone call or another inbox."
+          : "Email is in test mode, so supplier replies can't arrive by email yet. Paste what the supplier said and attach their file if there is one."}
       </div>
       <label className="block text-[13px] font-medium mt-4">Which order is it about?</label>
       <select value={po || refs[0] || ""} onChange={(e) => setPo(e.target.value)}
@@ -163,14 +218,20 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
         {refs.map((r) => <option key={r} value={r}>{r}</option>)}
       </select>
       <label className="block text-[13px] font-medium mt-3">What did the supplier say?</label>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4}
         placeholder="e.g. We can only ship 24 of the 48 FOODS_1_036; everything else arrives two days late, on 5 April."
         className="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500" />
+      <label className="mt-3 flex items-center gap-2 text-[13px] cursor-pointer w-fit">
+        <span className="px-3 py-1.5 rounded-lg border border-line flex items-center gap-1.5 hover:bg-canvas"><Paperclip className="size-3.5" />{file ? "Change file" : "Attach their file"}</span>
+        <span className="text-mute truncate max-w-[260px]">{file ? file.name : "PDF, Excel, CSV or a photo; kept as the original"}</span>
+        <input type="file" className="hidden" accept=".pdf,.xlsx,.xls,.csv,.txt,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+      </label>
       {msg && <div className="text-[13px] text-risk-700 mt-2">{msg}</div>}
       <div className="flex gap-2 mt-4">
-        <Button variant="primary" loading={busy} disabled={!text.trim() || !refs.length} onClick={send}><Check className="size-4" />Read it</Button>
+        <Button variant="primary" loading={busy} disabled={(!text.trim() && !file) || !refs.length} onClick={send}><Check className="size-4" />Read it</Button>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
       </div>
     </Modal>
   );
 }
+

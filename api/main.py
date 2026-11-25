@@ -14,16 +14,17 @@ import secrets
 import threading
 import time
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from agent import brief, chat as chat_agent, llm, mailer, metrics, store, trace, workflow
+from agent import brief, chat as chat_agent, files, llm, mailer, metrics, store, trace, workflow
 from agent.emails import KIND_LABEL
 from agent.mapping import map_workbook, summary as map_summary
 from agent.workflow import NotAllowed
@@ -73,7 +74,11 @@ def mailbox_info() -> dict:
 @asynccontextmanager
 async def lifespan(_app):
     async def loop():
+        last_purge = 0.0
         while True:
+            if time.time() - last_purge > 86400:
+                last_purge = time.time()
+                await asyncio.to_thread(files.purge, int(store.settings().get("keep_months") or 0))
             if not mailer.dry_run():
                 await asyncio.to_thread(poll_mailbox)
             await asyncio.sleep(int(os.getenv("MAIL_POLL_SECONDS", "60")))
@@ -161,8 +166,7 @@ def login(body: Login):
 
 @app.get("/api/me")
 def me(user=Depends(current_user)):
-    m = store.messages()
-    needs = int(m.status.isin(brief.NEEDS[user["role"]]).sum()) if len(m) else 0
+    needs = inbox_items(user)[1]["needs"]
     s = store.settings()
     return {"user": user, "needs_you": needs, "autonomy": autonomy_text(s),
             "mail": "dry run" if mailer.dry_run() else "live", "llm": llm.model_name() if llm.available() else None}
@@ -183,6 +187,33 @@ def autonomy_text(s: dict) -> str:
 
 
 # ---------------- agent (conversation) ----------------
+def _with_reply(cards: list[dict], r: pd.DataFrame) -> list[dict]:
+    """A follow-up drafted from a supplier reply links to that reply, where the person answers it."""
+    owner = {int(i): int(x["id"]) for x in (r.to_dict("records") if len(r) else []) for i in json.loads(x.get("actions") or "[]")}
+    return [{**c, "reply_id": owner.get(int(c["id"]))} for c in cards]
+
+
+def _n(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def done_counts(m: pd.DataFrame) -> list[dict]:
+    """What the agent sent on its own in this run, grouped the way a person would say it."""
+    a = m[(m.submitted_by == "agent")] if len(m) else m
+    if not len(a):
+        return []
+    sent = a[a.status == "sent"]
+    k = lambda *ks: int(sent.kind.isin(ks).sum())   # noqa: E731
+    po_val = sum(json.loads(f).get("total", 0) for f in sent[sent.kind == "supplier_po"].facts)
+    rows = [(k("supplier_po"), "purchase order", "purchase orders", brief.money(po_val)),
+            (k("store_arrival"), "delivery notice to a store", "delivery notices to stores", ""),
+            (k("store_update"), "delivery change after a supplier replied", "delivery changes after supplier replies", ""),
+            (k("escalation", "supplier_issue"), "note to the line manager", "notes to the line manager", ""),
+            (k("doc_request"), "request for a confirmation document", "requests for confirmation documents", ""),
+            (int((a.status == "approved_waiting").sum()), "notice waits for its order", "notices wait for their order", "")]
+    return [{"n": n, "text": (one if n == 1 else many), "extra": extra} for n, one, many, extra in rows if n]
+
+
 @app.get("/api/agent")
 def agent_home(user=Depends(current_user)):
     rid = latest_run()
@@ -199,8 +230,8 @@ def agent_home(user=Depends(current_user)):
             events.append({"at": x["received_at"], "text": f"{x.get('summary') or 'Supplier replied.'}",
                            "intent": x.get("intent"), "actions": json.loads(x.get("actions") or "[]")})
     return clean({"run": {"id": rid, "snapshot": run.snapshot_date, "source": run.source_name, "at": run.created_at},
-                  "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"],
-                  "did": brief.did(rid), "decide": brief.decide(user["role"], rid), "noticed": brief.noticed(rid),
+                  "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"], "done": done_counts(m),
+                  "did": brief.did(rid), "decide": _with_reply(brief.decide(user["role"], rid), r), "noticed": brief.noticed(rid),
                   "events": events, "autonomy": autonomy_text(store.settings()),
                   "pipeline": {k: v for k, v in trace.pipeline(rid).items() if k != "events"}})
 
@@ -423,6 +454,46 @@ def mailbox_disconnect(user=Depends(current_user)):
     return clean(mailbox_info())
 
 
+def inbox_items(user) -> tuple[list[dict], dict]:
+    m, r = store.messages(), store.replies()
+    s = store.settings()
+    needs = brief.NEEDS[user["role"]]
+    owned = {}
+    for x in (r.to_dict("records") if len(r) else []):
+        for i in json.loads(x.get("actions") or "[]"):
+            owned[int(i)] = int(x["id"])
+    items = []
+    for row in (m.to_dict("records") if len(m) else []):
+        if int(row["id"]) in owned:
+            continue                                       # shown inside the supplier reply it answers
+        st = row["status"]
+        tab = "needs" if st in needs else "waiting" if st in ("draft", "returned", *TABS["waiting"]) else "done"
+        items.append({**brief.describe(row, s), "type": "message", "tab": tab,
+                      "at": row.get("updated_at") or row.get("created_at"),
+                      "status_label": STATUS.get(st, st), "counterpart": counterpart(row),
+                      "by_agent": row.get("submitted_by") == "agent"})
+    for x in (r.to_dict("records") if len(r) else []):
+        c = _reply_card(x, m)
+        fu = [i for i, rid in owned.items() if rid == c["id"]]
+        mine = int(m[m.id.isin(fu) & m.status.isin(needs)].shape[0]) if len(m) else 0
+        tab = "needs" if (c["status"] == "unmatched" and "draft" in needs) or mine else \
+              "waiting" if c["status"] == "needs" else "done"
+        items.append({**c, "type": "reply", "tab": tab, "at": c["received_at"], "open_for_me": mine})
+    counts = {t: sum(i["tab"] == t for i in items) for t in ("needs", "waiting", "done")}
+    return items, counts
+
+
+@app.get("/api/inbox/all")
+def inbox_all(tab: str = "needs", user=Depends(current_user)):
+    items, counts = inbox_items(user)
+    sel = [i for i in items if i["tab"] == tab]
+    sel.sort(key=lambda i: str(i.get("at") or ""), reverse=True)
+    if tab == "needs":                                     # supplier replies first, then by value
+        sel.sort(key=lambda i: (i["type"] != "reply", -float(i.get("rank") or 0)))
+    return clean({"items": sel[:200], "counts": counts, "mail": "dry run" if mailer.dry_run() else "live",
+                  "mailbox": mailbox_info()})
+
+
 @app.get("/api/replies/{rid}")
 def reply_detail(rid: int, user=Depends(current_user)):
     r = store.replies()
@@ -437,8 +508,13 @@ def reply_detail(rid: int, user=Depends(current_user)):
     follow = [{**brief.describe(r_, s), "status_label": STATUS.get(r_["status"], r_["status"]),
                "counterpart": counterpart(r_), "by_agent": r_.get("submitted_by") == "agent"}
               for r_ in m[m.id.isin(ids)].to_dict("records")]
+    po_files = files.for_order(card["po_message_id"]) if card["po_message_id"] else files.for_reply(rid)
+    po_row = m[m.id == card["po_message_id"]].iloc[0].to_dict() if card["po_message_id"] else None
+    card["po_value"] = brief.money(json.loads(po_row["facts"]).get("total", 0)) if po_row else None
+    card["po_supplier_status"] = po_row.get("supplier_status") if po_row else None
     return clean({**card, "subject": x.get("subject"), "body": x.get("body"), "method": x.get("method"),
-                  "changes": json.loads(x.get("changes") or "[]"), "follow": follow})
+                  "changes": json.loads(x.get("changes") or "[]"), "follow": follow,
+                  "files": [files.card(f) for f in po_files]})
 
 
 @app.get("/api/threads")
@@ -489,7 +565,8 @@ def thread(po_id: int, user=Depends(current_user)):
     for x in m[(m.run_id == po["run_id"]) & (m.depends_on == po["ref"])].to_dict("records"):
         out_ev(x, "Delivery notice")
     labels = {"store_update": "Delivery change to store", "supplier_issue": "Note to line manager",
-              "supplier_answer": "Answer to supplier", "transfer": "Cover transfer"}
+              "supplier_answer": "Answer to supplier", "transfer": "Cover transfer",
+              "doc_request": "Asked for the document"}
     placed = set()
     rs = r[r.matched_message == po_id].sort_values("id") if len(r) else r
     for x in (rs.to_dict("records") if len(rs) else []):
@@ -507,7 +584,7 @@ def thread(po_id: int, user=Depends(current_user)):
     return clean({"po": po["ref"], "supplier": f.get("supplier"), "value": brief.money(f.get("total", 0)),
                   "delivery_by": f.get("delivery_by"), "supplier_status": po.get("supplier_status"),
                   "supplier_note": po.get("supplier_note"), "status_label": STATUS.get(po["status"], po["status"]),
-                  "events": ev})
+                  "events": ev, "files": [files.card(f) for f in files.for_order(po_id)]})
 
 
 @app.get("/api/messages/{mid}")
@@ -529,7 +606,9 @@ def message(mid: int, user=Depends(current_user)):
                   "comment": r.get("comment"), "check_note": r.get("check_note"), "llm_used": bool(r.get("llm_used")),
                   "submitted_by": r.get("submitted_by"), "approved_by": r.get("approved_by"), "sent_at": r.get("sent_at"),
                   "explain": brief.explain(mid), "actions": actions,
-                  "needs_answer": "[ANSWER" in (r["opening"] or "")})
+                  "needs_answer": "[ANSWER" in (r["opening"] or ""), "po_message_id": workflow._po_of(r),
+                  "files": [files.card(f) for f in (files.for_order(workflow._po_of(r)) if workflow._po_of(r)
+                                                     else [])]})
 
 
 class Decision(BaseModel):
@@ -651,18 +730,63 @@ def simulate_reply(body: SimReply, user=Depends(current_user)):
 
 
 @app.post("/api/replies")
-def add_supplier_message(body: SimReply, user=Depends(current_user)):
-    """A supplier message that reached us another way (phone, another inbox): pasted in and read like any reply."""
+async def add_supplier_message(po: str = Form(...), text: str = Form(""), file: UploadFile | None = File(None),
+                               user=Depends(current_user)):
+    """A supplier message that reached us another way (phone, another inbox): pasted in, with its original file
+    if there is one, and read like any reply."""
     m = store.messages(status="sent")
-    po = m[(m.kind == "supplier_po") & (m.ref == body.po)]
-    if po.empty:
+    row = m[(m.kind == "supplier_po") & (m.ref == po)]
+    if row.empty:
         raise HTTPException(400, "That order has not been sent.")
+    atts = []
+    if file is not None and file.filename:
+        data = await file.read()
+        if len(data) > 15 * 1024 * 1024:
+            raise HTTPException(400, "That file is over 15 MB.")
+        atts = [(file.filename, file.content_type or "application/octet-stream", data)]
+    if not text.strip() and not atts:
+        raise HTTPException(400, "Paste what the supplier said or attach their file.")
     try:
-        out = workflow.process_reply(user, {"subject": f"Re: {body.po}", "body": body.text,
-                                            "from_addr": po.iloc[-1].to_addr}, "pasted", use_llm=llm.available())
+        out = workflow.process_reply(user, {"subject": f"Re: {po}", "body": text, "attachments": atts,
+                                            "from_addr": row.iloc[-1].to_addr}, "pasted", use_llm=llm.available())
     except NotAllowed as e:
         raise HTTPException(400, str(e))
     return clean(out)
+
+
+@app.get("/api/files/{fid}")
+def file_download(fid: int, user=Depends(current_user)):
+    got = files.get(fid)
+    if not got:
+        raise HTTPException(404, "File not found")
+    row, data = got
+    return Response(data, media_type=row["mime"] or "application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{row["name"]}"',
+                             "X-Unchanged": "yes" if files.unchanged(row, data) else "no"})
+
+
+@app.get("/api/orders/{po_id}/files.zip")
+def order_files_zip(po_id: int, user=Depends(current_user)):
+    rows = files.for_order(po_id)
+    if not rows:
+        raise HTTPException(404, "No files on this order yet")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        lines = ["file,direction,received_or_sent,sha256,unchanged"]
+        for r in rows:
+            got = files.get(r["id"])
+            if not got:
+                continue
+            row, data = got
+            name = f"{row['id']:04d}_{row['direction']}_{row['name']}"
+            z.writestr(name, data)
+            lines.append(f"{name},{row['direction']},{row['created_at']},{row['sha256']},{files.unchanged(row, data)}")
+        z.writestr("fingerprints.csv", "\n".join(lines))
+    ref = store.messages()
+    ref = ref.loc[ref.id == po_id, "ref"]
+    name = (ref.iloc[0] if len(ref) else f"order-{po_id}") + "_originals.zip"
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.get("/api/orders/sent")
@@ -752,6 +876,10 @@ class Rules(BaseModel):
     review_days: int | None = None
     healthy_weeks: float | None = None
     approval_threshold: float | None = None
+    keep_months: int | None = None
+    read_attachments: int | None = None
+    ask_for_document: int | None = None
+    ask_document_over: float | None = None
 
 
 @app.get("/api/rules")

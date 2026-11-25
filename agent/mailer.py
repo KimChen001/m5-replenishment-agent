@@ -109,6 +109,7 @@ def send(m: dict) -> tuple[bool, str]:
         path = OUTBOX / f"{stamp}_run{m.get('run_id', '-')}_{m.get('id', 'x')}_{m.get('kind', 'mail')}.eml"
         path.write_bytes(bytes(msg))
         m["_message_id"] = msg["Message-ID"]
+        m["_raw"] = bytes(msg)
         return True, f"dry run: saved {path.name}"
     c = config()
     try:
@@ -117,6 +118,7 @@ def send(m: dict) -> tuple[bool, str]:
             s.login(c["user"], c["password"])
             s.send_message(msg)
         m["_message_id"] = msg["Message-ID"]
+        m["_raw"] = bytes(msg)
         to = c["redirect"] or m["to_addr"]
         return True, f"sent to {to}" + (f" (test inbox, meant for {m['to_addr']})" if c["redirect"] else "")
     except Exception as e:

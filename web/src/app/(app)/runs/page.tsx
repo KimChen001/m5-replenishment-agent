@@ -89,7 +89,7 @@ export default function RunsPage() {
             <div className="rounded-xl bg-canvas p-4">
               <div className="text-[12px] font-semibold text-mute uppercase tracking-wide mb-2.5">Sent automatically</div>
               <div className="flex items-center gap-3 text-[13.5px]"><BrandIcon name="truck" size={26} />{cp.auto_sent} message(s) went out under your rules{cp.auto_waiting ? `; ${cp.auto_waiting} go out when their order is approved` : ""}
-                <Link href="/rules" className="ml-auto text-[12px] text-brand-700 font-medium">Rules</Link></div>
+                <Link href="/settings" className="ml-auto text-[12px] text-brand-700 font-medium">Settings</Link></div>
             </div>
             <div className="rounded-xl bg-warn-50/60 border border-warn-700/20 p-4">
               <div className="text-[12px] font-semibold text-warn-700 uppercase tracking-wide mb-2.5">Human checkpoints</div>

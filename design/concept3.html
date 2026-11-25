@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replenish concept 3</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<script src="brand-icons.js"></script>
+<script>
+tailwind.config = { theme: { extend: {
+  fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui'] },
+  colors: { ink: '#14201a', mute: '#66746c', line: '#e7ebe6', canvas: '#f6f8f5',
+            brand: { 50: '#ecfbf2', 100: '#d3f5e1', 200: '#a7eac4', 500: '#18a55a', 600: '#12894a', 700: '#0f6e3c' },
+            warn: { 50: '#fff4e5', 200: '#ffd8a8', 700: '#9a5200' }, info: { 50: '#eaf1ff', 200: '#c9dafc', 700: '#2453b3' },
+            risk: { 50: '#fdecec', 700: '#b42318' } } } } };
+</script>
+<style>
+  body { font-family: Inter, system-ui, sans-serif; }
+  .screen { display: none; } .screen.on { display: flex; }
+  [data-lucide] { width: 16px; height: 16px; stroke-width: 1.9; }
+  .no-sb::-webkit-scrollbar { width: 0; }
+</style>
+</head>
+<body class="bg-canvas text-ink antialiased">
+<div class="flex h-screen">
+  <!-- ============ SIDEBAR: 3 pages + Advanced folded away ============ -->
+  <aside class="w-[220px] shrink-0 bg-white border-r border-line flex flex-col px-4 py-5">
+    <div class="flex items-center gap-2.5 px-2 mb-8">
+      <div class="w-9 h-9 rounded-xl bg-brand-600 grid place-items-center"><span data-bi="truck" data-size="26" data-tone="white"></span></div>
+      <div class="leading-tight"><div class="font-semibold text-[15px]">Replenish</div><div class="text-[11px] text-mute">CA stores · FOODS</div></div>
+    </div>
+    <nav class="flex flex-col gap-1 text-[14px] font-medium text-mute">
+      <a href="#home" data-nav class="flex items-center gap-3 px-3 py-2 rounded-lg"><i data-lucide="house"></i>Home</a>
+      <a href="#inbox" data-nav class="flex items-center gap-3 px-3 py-2 rounded-lg"><i data-lucide="inbox"></i>Inbox<span class="ml-auto text-[11px] font-semibold bg-brand-500 text-white rounded-full px-2 py-0.5">5</span></a>
+      <a href="#settings" data-nav class="flex items-center gap-3 px-3 py-2 rounded-lg"><i data-lucide="settings-2"></i>Settings</a>
+    </nav>
+    <div class="mt-8 px-3 text-[11px] font-semibold text-mute/80 uppercase tracking-wider flex items-center gap-1.5"><i data-lucide="chevron-down" style="width:13px;height:13px"></i>Advanced</div>
+    <nav class="flex flex-col gap-0.5 mt-1.5 text-[13px] text-mute">
+      <a class="flex items-center gap-3 px-3 py-1.5 rounded-lg"><i data-lucide="workflow" style="width:14px;height:14px"></i>How it ran</a>
+      <a class="flex items-center gap-3 px-3 py-1.5 rounded-lg"><i data-lucide="chart-no-axes-column" style="width:14px;height:14px"></i>Insights</a>
+      <a class="flex items-center gap-3 px-3 py-1.5 rounded-lg"><i data-lucide="database" style="width:14px;height:14px"></i>Data</a>
+    </nav>
+    <div class="mt-auto flex items-center gap-2.5 px-1">
+      <div class="w-8 h-8 rounded-full bg-[#ffe6cc] text-[#8a4b00] grid place-items-center text-[13px] font-semibold">O</div>
+      <div class="leading-tight"><div class="text-[13px] font-medium">Olivia</div><div class="text-[11px] text-mute">Operator</div></div>
+    </div>
+  </aside>
+
+  <!-- ============ HOME: what I did, what needs you, upload, ask ============ -->
+  <main id="home" class="screen flex-1 overflow-y-auto no-sb flex-col">
+    <div class="max-w-[880px] w-full mx-auto px-8 pt-9 pb-32">
+      <div class="flex items-start justify-between">
+        <div>
+          <div class="text-[26px] font-semibold">Good morning, Olivia</div>
+          <div class="text-[13.5px] text-mute mt-1">Stock count of 31 Mar 2016 · planned 2 min ago from demo_clean.xlsx</div>
+        </div>
+        <button class="flex items-center gap-2 rounded-xl bg-brand-600 text-white px-4 py-2.5 text-[14px] font-medium shadow-sm"><i data-lucide="upload"></i>Upload this week's Excel</button>
+      </div>
+
+      <!-- the agent speaks first -->
+      <div class="mt-7 flex gap-3.5">
+        <div class="w-10 h-10 rounded-2xl bg-brand-600 grid place-items-center shrink-0"><span data-bi="hand-care" data-size="28" data-tone="white"></span></div>
+        <div class="rounded-2xl rounded-tl-md bg-white border border-line px-5 py-4 text-[15px] leading-7 flex-1">
+          I planned this week. <b class="font-semibold">13 emails went out</b> under your rules and <b class="font-semibold">5 things need you</b>.
+          Supplier A can ship only 48 of 96 FOODS_1_032 and is 2 days late; I told the 3 stores and the line manager.
+          <div class="flex gap-2 mt-3 text-[12.5px]">
+            <span class="px-2.5 py-1 rounded-full bg-risk-50 text-risk-700">12 item-store positions run short</span>
+            <span class="px-2.5 py-1 rounded-full bg-canvas text-mute">$524 of sales at risk → covered by 3 orders</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- needs you -->
+      <div class="mt-8 flex items-baseline justify-between">
+        <div class="text-[16px] font-semibold">Needs you <span class="text-mute font-normal">· 5</span></div>
+        <a class="text-[13px] text-brand-700 font-medium">Open in Inbox</a>
+      </div>
+      <div class="mt-3 rounded-2xl bg-white border border-line divide-y divide-line">
+        <div class="flex items-center gap-4 px-5 py-4">
+          <div class="w-10 h-10 rounded-xl bg-info-50 grid place-items-center"><span data-bi="chat" data-size="26" data-tone="blue"></span></div>
+          <div class="flex-1 min-w-0"><div class="text-[14.5px] font-medium">Supplier A asks: “Is a partial delivery acceptable?”</div>
+            <div class="text-[12.5px] text-mute">I don't answer for the company. Write one line and I'll send it.</div></div>
+          <button class="rounded-lg bg-brand-600 text-white px-3.5 py-2 text-[13px] font-medium">Answer</button>
+        </div>
+        <div class="flex items-center gap-4 px-5 py-4">
+          <div class="w-10 h-10 rounded-xl bg-brand-50 grid place-items-center"><span data-bi="truck" data-size="26"></span></div>
+          <div class="flex-1 min-w-0"><div class="text-[14.5px] font-medium">Order 366 units from Supplier C <span class="text-mute font-normal">· $1,000</span></div>
+            <div class="text-[12.5px] text-mute">FOODS_3_329 at CA_3 runs out on 2 Apr. Above your $700 limit, so it waits for you.</div></div>
+          <button class="rounded-lg bg-brand-600 text-white px-3.5 py-2 text-[13px] font-medium">Approve</button>
+        </div>
+        <div class="flex items-center gap-4 px-5 py-4">
+          <div class="w-10 h-10 rounded-xl bg-brand-50 grid place-items-center"><span data-bi="box-transfer" data-size="26"></span></div>
+          <div class="flex-1 min-w-0"><div class="text-[14.5px] font-medium">Move 401 units from CA_1 to CA_2 and CA_3 <span class="text-mute font-normal">· $804</span></div>
+            <div class="text-[12.5px] text-mute">CA_1 holds over 6 weeks of these items, so no new order is needed.</div></div>
+          <button class="rounded-lg bg-brand-600 text-white px-3.5 py-2 text-[13px] font-medium">Approve</button>
+        </div>
+        <div class="flex items-center gap-4 px-5 py-4">
+          <div class="w-10 h-10 rounded-xl bg-brand-50 grid place-items-center"><span data-bi="box-transfer" data-size="26"></span></div>
+          <div class="flex-1 min-w-0"><div class="text-[14.5px] font-medium">Move 38 units from CA_3 to CA_2 <span class="text-mute font-normal">· $78</span></div>
+            <div class="text-[12.5px] text-mute">CA_3 holds over 6 weeks of these items.</div></div>
+          <button class="rounded-lg bg-brand-600 text-white px-3.5 py-2 text-[13px] font-medium">Approve</button>
+        </div>
+        <div class="flex items-center gap-4 px-5 py-4">
+          <div class="w-10 h-10 rounded-xl bg-warn-50 grid place-items-center"><span data-bi="package-up" data-size="26" data-tone="amber"></span></div>
+          <div class="flex-1 min-w-0"><div class="text-[14.5px] font-medium">Ask merchandising to clear 15 overstocked positions <span class="text-mute font-normal">· $2,374</span></div>
+            <div class="text-[12.5px] text-mute">Stock above 6 weeks of supply ties up this much at cost.</div></div>
+          <button class="rounded-lg border border-line px-3.5 py-2 text-[13px] font-medium">Review</button>
+        </div>
+      </div>
+
+      <!-- done on my own: one line, not a table -->
+      <div class="mt-8 text-[16px] font-semibold">Done on my own <span class="text-mute font-normal">· 13</span></div>
+      <div class="mt-3 rounded-2xl bg-white border border-line px-5 py-4 flex items-center gap-4 text-[13.5px]">
+        <span data-bi="box-check" data-size="30"></span>
+        <div class="flex-1 flex flex-wrap gap-x-5 gap-y-1">
+          <span><b class="font-semibold">2</b> purchase orders <span class="text-mute">($1,182)</span></span>
+          <span><b class="font-semibold">6</b> delivery notices to stores</span>
+          <span><b class="font-semibold">3</b> delivery changes after Supplier A replied</span>
+          <span><b class="font-semibold">2</b> notes to the line manager</span>
+        </div>
+        <a class="text-[13px] text-brand-700 font-medium whitespace-nowrap">See all</a>
+      </div>
+    </div>
+
+    <!-- ask bar -->
+    <div class="fixed bottom-0 left-[220px] right-0 pb-6 pt-10 bg-gradient-to-t from-canvas via-canvas to-transparent">
+      <div class="max-w-[880px] mx-auto px-8">
+        <div class="rounded-2xl bg-white border border-line shadow-sm flex items-center gap-3 px-4 py-3">
+          <i data-lucide="sparkles" class="text-brand-600"></i>
+          <span class="flex-1 text-[14.5px] text-mute">Ask me anything about this week…</span>
+          <span class="text-[12px] px-2.5 py-1 rounded-full bg-canvas text-mute">What if Supplier C is 3 days late?</span>
+          <span class="text-[12px] px-2.5 py-1 rounded-full bg-canvas text-mute">Where is FOODS_1_032 spare?</span>
+          <span class="w-8 h-8 rounded-lg bg-brand-600 grid place-items-center text-white"><i data-lucide="arrow-up"></i></span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============ INBOX: one list; replies and drafts together ============ -->
+  <main id="inbox" class="screen flex-1 overflow-hidden">
+    <section class="w-[420px] shrink-0 bg-white border-r border-line flex flex-col">
+      <div class="px-5 pt-6 pb-3 border-b border-line">
+        <div class="text-[22px] font-semibold">Inbox</div>
+        <div class="flex gap-1.5 mt-3 text-[13px] font-medium">
+          <span class="px-3 py-1.5 rounded-lg bg-ink text-white">Needs you 5</span>
+          <span class="px-3 py-1.5 rounded-lg text-mute">Waiting 3</span>
+          <span class="px-3 py-1.5 rounded-lg text-mute">Done 13</span>
+        </div>
+      </div>
+      <ul class="flex-1 overflow-y-auto no-sb text-[13.5px]">
+        <li class="px-5 py-4 border-b border-line border-l-[3px] border-l-brand-500 bg-brand-50/60">
+          <div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-info-50 text-info-700 grid place-items-center"><i data-lucide="arrow-down-left" style="width:14px;height:14px"></i></span>
+            <span class="font-semibold flex-1">Supplier A replied</span><span class="text-[12px] text-mute">2m</span></div>
+          <div class="pl-8 mt-1">Ships 48 of 96 FOODS_1_032, rest 2 days late, and asks a question.</div>
+          <div class="pl-8 mt-2 flex gap-1.5"><span class="text-[11.5px] px-2 py-0.5 rounded-full bg-info-50 text-info-700">Needs your answer</span><span class="text-[11.5px] px-2 py-0.5 rounded-full bg-brand-50 text-brand-700">I told 3 stores + manager</span></div>
+        </li>
+        <li class="px-5 py-4 border-b border-line border-l-[3px] border-l-transparent">
+          <div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="arrow-up-right" style="width:14px;height:14px"></i></span>
+            <span class="font-semibold flex-1">Order 366 units from Supplier C</span><span class="text-[12px] text-mute">$1,000</span></div>
+          <div class="pl-8 mt-1 text-mute">Above your $700 limit, so it waits for you.</div>
+        </li>
+        <li class="px-5 py-4 border-b border-line border-l-[3px] border-l-transparent">
+          <div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="arrow-up-right" style="width:14px;height:14px"></i></span>
+            <span class="font-semibold flex-1">Move 401 units CA_1 → CA_2, CA_3</span><span class="text-[12px] text-mute">$804</span></div>
+          <div class="pl-8 mt-1 text-mute">CA_1 holds over 6 weeks of these items.</div>
+        </li>
+        <li class="px-5 py-4 border-b border-line border-l-[3px] border-l-transparent">
+          <div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="arrow-up-right" style="width:14px;height:14px"></i></span>
+            <span class="font-semibold flex-1">Move 38 units CA_3 → CA_2</span><span class="text-[12px] text-mute">$78</span></div>
+          <div class="pl-8 mt-1 text-mute">CA_3 holds over 6 weeks of these items.</div>
+        </li>
+        <li class="px-5 py-4 border-b border-line border-l-[3px] border-l-transparent">
+          <div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="arrow-up-right" style="width:14px;height:14px"></i></span>
+            <span class="font-semibold flex-1">Clear 15 overstocked positions</span><span class="text-[12px] text-mute">$2,374</span></div>
+          <div class="pl-8 mt-1 text-mute">To merchandising.</div>
+        </li>
+      </ul>
+    </section>
+    <section class="flex-1 overflow-y-auto no-sb">
+      <div class="max-w-[720px] mx-auto px-8 py-8">
+        <div class="flex items-center gap-2 text-[12px]"><span class="px-2 py-0.5 rounded-full bg-info-50 text-info-700 font-medium">From Supplier A</span><span class="text-mute">about PO-20160331-SUP-A · 2 min ago</span></div>
+        <div class="text-[22px] font-semibold mt-2">Supplier A can ship only half of one item</div>
+
+        <!-- the order's story, in one line of steps (replaces the separate "By order" view) -->
+        <div class="mt-5 flex items-center gap-2 text-[12.5px] flex-wrap">
+          <span class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700">Order sent · $610</span><i data-lucide="chevron-right" class="text-mute"></i>
+          <span class="px-2.5 py-1 rounded-lg bg-info-50 text-info-700">Supplier replied</span><i data-lucide="chevron-right" class="text-mute"></i>
+          <span class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700">3 stores told · manager told</span><i data-lucide="chevron-right" class="text-mute"></i>
+          <span class="px-2.5 py-1 rounded-lg bg-warn-50 text-warn-700 font-medium">Your answer</span>
+        </div>
+
+        <div class="mt-6 rounded-2xl bg-white border border-line px-5 py-4 text-[14px] leading-6">
+          <div class="text-[12px] text-mute mb-1.5">What they wrote</div>
+          <i>“We can only ship 48 of the 96 FOODS_1_032 this week because of a shortage at our warehouse. The rest of the order will arrive two days late, on 2016-04-05. Can you tell us if a partial delivery is acceptable?”</i>
+        </div>
+
+        <!-- every original, filed under the PO number -->
+        <div class="mt-4 rounded-2xl bg-white border border-line text-[13.5px] overflow-hidden">
+          <div class="flex items-center justify-between px-5 pt-4 pb-2">
+            <div class="text-[12px] text-mute">Files on PO-20160331-SUP-A <span class="text-mute/70">· originals, kept as received</span></div>
+            <a class="text-[12.5px] text-brand-700 font-medium flex items-center gap-1"><i data-lucide="download" style="width:14px;height:14px"></i>Download all</a>
+          </div>
+          <div class="divide-y divide-line">
+            <div class="flex items-center gap-3 px-5 py-2.5">
+              <span class="w-8 h-8 rounded-lg bg-info-50 text-info-700 grid place-items-center"><i data-lucide="file-text"></i></span>
+              <div class="flex-1 min-w-0"><div class="font-medium">SUP-A_order_confirmation.pdf <span class="text-mute font-normal">· 84 KB · received with this reply</span></div>
+                <div class="text-[12px] text-brand-700">Read it: confirms 48 of 96 FOODS_1_032, other lines in full · matches the email</div></div>
+              <span class="text-[11.5px] px-2 py-0.5 rounded-full bg-info-50 text-info-700">from supplier</span>
+            </div>
+            <div class="flex items-center gap-3 px-5 py-2.5">
+              <span class="w-8 h-8 rounded-lg bg-canvas text-mute grid place-items-center"><i data-lucide="mail"></i></span>
+              <div class="flex-1 min-w-0"><div class="font-medium">Original email <span class="text-mute font-normal">· .eml with headers · 1 Apr 09:12</span></div>
+                <div class="text-[12px] text-mute">Fingerprint 3fa9…c21: shows the file hasn't changed since it arrived</div></div>
+              <span class="text-[11.5px] px-2 py-0.5 rounded-full bg-info-50 text-info-700">from supplier</span>
+            </div>
+            <div class="flex items-center gap-3 px-5 py-2.5">
+              <span class="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="file-spreadsheet"></i></span>
+              <div class="flex-1 min-w-0"><div class="font-medium">PO-20160331-SUP-A.xlsx <span class="text-mute font-normal">· 8 lines · sent 31 Mar</span></div>
+                <div class="text-[12px] text-mute">The order exactly as the supplier received it, with our original email</div></div>
+              <span class="text-[11.5px] px-2 py-0.5 rounded-full bg-brand-50 text-brand-700">we sent</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-4 rounded-2xl bg-white border border-line px-5 py-4 text-[13.5px]">
+          <div class="text-[12px] text-mute mb-2">What I did</div>
+          <div class="flex items-center gap-2"><i data-lucide="check" class="text-brand-600"></i>Moved the delivery date to 5 Apr and told CA_1, CA_2, CA_3</div>
+          <div class="flex items-center gap-2 mt-1.5"><i data-lucide="check" class="text-brand-600"></i>Told the line manager about the shortfall</div>
+          <div class="flex items-center gap-2 mt-1.5"><i data-lucide="info" class="text-mute"></i>No store has spare FOODS_1_032, so no transfer can cover the 48 missing units</div>
+        </div>
+        <div class="mt-4 rounded-2xl bg-white border-2 border-brand-200 px-5 py-4">
+          <div class="text-[14px] font-medium">Your answer to Supplier A</div>
+          <div class="mt-2 rounded-xl border border-line px-4 py-3 text-[14px] text-mute h-[84px]">Yes, ship the 48 now and the rest on 5 April.</div>
+          <div class="flex items-center gap-2 mt-3">
+            <button class="rounded-lg bg-brand-600 text-white px-4 py-2 text-[13.5px] font-medium">Send</button>
+            <button class="rounded-lg border border-line px-4 py-2 text-[13.5px]">Ask the line manager first</button>
+            <span class="text-[12px] text-mute ml-auto">I'll word it politely and keep the numbers exact.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ SETTINGS: rules, approvals (replaceable), email, team ============ -->
+  <main id="settings" class="screen flex-1 overflow-y-auto no-sb flex-col">
+    <div class="max-w-[820px] w-full mx-auto px-8 py-9">
+      <div class="text-[26px] font-semibold">Settings</div>
+      <div class="text-[13.5px] text-mute mt-1">What the agent may do on its own, and who approves the rest.</div>
+
+      <div class="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Do it without asking</div>
+      <div class="rounded-2xl bg-white border border-line divide-y divide-line">
+        <div class="flex items-center gap-4 px-5 py-4"><span data-bi="store-pin" data-size="28"></span><div class="flex-1 text-[14.5px]">Tell stores about deliveries and date changes</div><span class="w-10 h-6 rounded-full bg-brand-500 relative"><span class="absolute right-0.5 top-0.5 w-5 h-5 rounded-full bg-white"></span></span></div>
+        <div class="flex items-center gap-4 px-5 py-4"><span data-bi="truck" data-size="28"></span><div class="flex-1 text-[14.5px]">Send purchase orders up to <span class="px-2 py-0.5 rounded-md border border-line bg-canvas font-medium">$700</span></div><span class="w-10 h-6 rounded-full bg-brand-500 relative"><span class="absolute right-0.5 top-0.5 w-5 h-5 rounded-full bg-white"></span></span></div>
+        <div class="flex items-center gap-4 px-5 py-4"><span data-bi="mail" data-size="28"></span><div class="flex-1 text-[14.5px]">Keep the line manager posted</div><span class="w-10 h-6 rounded-full bg-brand-500 relative"><span class="absolute right-0.5 top-0.5 w-5 h-5 rounded-full bg-white"></span></span></div>
+      </div>
+
+      <div class="flex items-center gap-2 mt-8 mb-2.5">
+        <div class="text-[12px] font-semibold text-mute uppercase tracking-wider">Who approves what</div>
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-warn-50 text-warn-700">placeholder · the team's approval flow replaces this</span>
+      </div>
+      <div class="rounded-2xl bg-white border border-line overflow-hidden text-[13.5px]">
+        <div class="grid grid-cols-[1.4fr_1fr] px-5 py-2.5 bg-canvas text-[12px] text-mute font-medium"><span>When</span><span>Who approves</span></div>
+        <div class="grid grid-cols-[1.4fr_1fr] px-5 py-3 border-t border-line"><span>Purchase order up to $700</span><span class="text-brand-700">Nobody: the agent sends it</span></div>
+        <div class="grid grid-cols-[1.4fr_1fr] px-5 py-3 border-t border-line"><span>Purchase order $700 – $1,000</span><span>Operator</span></div>
+        <div class="grid grid-cols-[1.4fr_1fr] px-5 py-3 border-t border-line"><span>Purchase order over $1,000</span><span>Operator, then line manager</span></div>
+        <div class="grid grid-cols-[1.4fr_1fr] px-5 py-3 border-t border-line"><span>Store transfer, overstock plan</span><span>Operator, then line manager</span></div>
+        <div class="grid grid-cols-[1.4fr_1fr] px-5 py-3 border-t border-line"><span>Answer to a supplier</span><span>Operator writes it</span></div>
+      </div>
+
+      <div class="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Email</div>
+      <div class="rounded-2xl bg-white border border-line px-5 py-4 flex items-center gap-3">
+        <span class="w-9 h-9 rounded-xl bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="mail"></i></span>
+        <div class="flex-1"><div class="text-[14.5px] font-medium">Sending and reading as replenish.agent@gmail.com</div>
+          <div class="text-[12.5px] text-mute">Supplier replies read every minute · test inbox on, so nothing reaches a real supplier</div></div>
+        <button class="rounded-lg border border-line px-3.5 py-2 text-[13px]">Disconnect</button>
+      </div>
+
+      <div class="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Original files</div>
+      <div class="rounded-2xl bg-white border border-line divide-y divide-line">
+        <div class="flex items-center gap-4 px-5 py-4"><span class="w-9 h-9 rounded-xl bg-canvas text-mute grid place-items-center"><i data-lucide="archive"></i></span>
+          <div class="flex-1"><div class="text-[14.5px]">Keep the original of every email and file, sent and received, for <span class="px-2 py-0.5 rounded-md border border-line bg-canvas font-medium">24 months</span></div>
+            <div class="text-[12.5px] text-mute">Filed under the order number. Each file gets a fingerprint, so you can show it wasn't changed.</div></div>
+          <span class="flex items-center gap-1 text-[12px] text-mute"><i data-lucide="lock" style="width:13px;height:13px"></i>always on</span></div>
+        <div class="flex items-center gap-4 px-5 py-4"><span class="w-9 h-9 rounded-xl bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="file-search"></i></span>
+          <div class="flex-1"><div class="text-[14.5px]">Read attached Excel and PDF files</div>
+            <div class="text-[12.5px] text-mute">I compare them with our order line by line. Scans and photos go to a person.</div></div>
+          <span class="w-10 h-6 rounded-full bg-brand-500 relative"><span class="absolute right-0.5 top-0.5 w-5 h-5 rounded-full bg-white"></span></span></div>
+        <div class="flex items-center gap-4 px-5 py-4"><span class="w-9 h-9 rounded-xl bg-brand-50 text-brand-700 grid place-items-center"><i data-lucide="file-question"></i></span>
+          <div class="flex-1"><div class="text-[14.5px]">If a supplier confirms without a document, ask for one on orders over <span class="px-2 py-0.5 rounded-md border border-line bg-canvas font-medium">$500</span></div>
+            <div class="text-[12.5px] text-mute">The order shows “confirmed, no document” until it arrives.</div></div>
+          <span class="w-10 h-6 rounded-full bg-brand-500 relative"><span class="absolute right-0.5 top-0.5 w-5 h-5 rounded-full bg-white"></span></span></div>
+      </div>
+
+      <div class="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Planning</div>
+      <div class="rounded-2xl bg-white border border-line px-5 py-4 text-[14px] text-mute">95% service level · order every 7 days · overstock above 6 weeks <a class="text-brand-700 font-medium ml-2">Change</a></div>
+
+      <div class="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Team</div>
+      <div class="rounded-2xl bg-white border border-line px-5 py-4 flex items-center gap-3 text-[13.5px]">
+        <div class="flex -space-x-2"><span class="w-8 h-8 rounded-full bg-[#ffe6cc] text-[#8a4b00] grid place-items-center font-semibold ring-2 ring-white">O</span><span class="w-8 h-8 rounded-full bg-info-50 text-info-700 grid place-items-center font-semibold ring-2 ring-white">M</span><span class="w-8 h-8 rounded-full bg-brand-100 text-brand-700 grid place-items-center font-semibold ring-2 ring-white">A</span></div>
+        <span class="flex-1">Operator, line manager and admin</span><a class="text-brand-700 font-medium">Manage</a>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+lucide.createIcons();
+const T = { green: { d: '#12894a', l: '#a7eac4', w: '#fff' }, white: { d: '#fff', l: '#8fd9ad', w: '#14532d' },
+            amber: { d: '#b25e00', l: '#ffd8a8', w: '#fff' }, blue: { d: '#2453b3', l: '#c9dafc', w: '#fff' } };
+document.querySelectorAll('[data-bi]').forEach(el => {
+  const p = (window.BRAND_ICONS || {})[el.dataset.bi] || [], s = el.dataset.size || 24, c = T[el.dataset.tone || 'green'];
+  el.outerHTML = `<svg viewBox="40 40 432 432" width="${s}" height="${s}" style="flex:none">${p.map(([t, d]) => `<path d="${d}" fill="${c[t]}"/>`).join('')}</svg>`;
+});
+function show() {
+  const id = (location.hash || '#home').slice(1);
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+  document.querySelectorAll('[data-nav]').forEach(a => { const on = a.getAttribute('href') === '#' + id; a.classList.toggle('bg-brand-50', on); a.classList.toggle('text-brand-700', on); });
+}
+addEventListener('hashchange', show); show();
+</script>
+</body>
+</html>

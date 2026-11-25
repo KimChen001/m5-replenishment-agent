@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ChartNoAxesColumn, Database, Inbox, LogOut, MessageCircle, SlidersHorizontal, Workflow } from "lucide-react";
+import { ChartNoAxesColumn, ChevronDown, ChevronRight, Database, House, Inbox, LogOut, Settings2, Workflow } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -10,12 +10,15 @@ import { fetcher, getToken, post, setToken, type Me } from "@/lib/api";
 import { BrandIcon } from "./brand-icon";
 
 const NAV = [
-  { href: "/", label: "Agent", icon: MessageCircle },
-  { href: "/runs", label: "How it ran", icon: Workflow },
+  { href: "/", label: "Home", icon: House },
   { href: "/inbox", label: "Inbox", icon: Inbox, badge: true },
+  { href: "/settings", label: "Settings", icon: Settings2 },
+];
+// for explaining and digging in; not needed day to day
+const ADVANCED = [
+  { href: "/runs", label: "How it ran", icon: Workflow },
   { href: "/insights", label: "Insights", icon: ChartNoAxesColumn },
   { href: "/data", label: "Data", icon: Database },
-  { href: "/rules", label: "Rules", icon: SlidersHorizontal },
 ];
 const ROLE: Record<string, string> = { operator: "Operator", line_manager: "Line manager", admin: "Admin" };
 
@@ -30,6 +33,9 @@ export function Shell({ children }: { children: ReactNode }) {
   // The frame renders on the server too (instant navigation); signed-out visitors are sent to /login in the browser.
   const { data: me } = useSWR<Me>(ready ? "/me" : null, fetcher, { refreshInterval: 30000 });
   const name = me?.user.display_name.split(" (")[0] ?? "";
+  const inAdvanced = ADVANCED.some((a) => path.startsWith(a.href));
+  const [adv, setAdv] = useState(false);
+  const showAdv = adv || inAdvanced;
 
   return (
     <div className="flex h-screen">
@@ -57,13 +63,28 @@ export function Shell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
+        <button onClick={() => setAdv(!showAdv)}
+          className="mt-8 px-3 text-[11px] font-semibold text-mute uppercase tracking-wider flex items-center gap-1.5 hover:text-ink">
+          {showAdv ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}Advanced
+        </button>
+        {showAdv && (
+          <nav className="flex flex-col gap-0.5 mt-1.5 text-[13px]">
+            {ADVANCED.map(({ href, label, icon: I }) => {
+              const on = path.startsWith(href);
+              return (
+                <Link key={href} href={href}
+                  className={clsx("flex items-center gap-3 px-3 py-1.5 rounded-lg", on ? "bg-brand-50 text-brand-700" : "text-mute hover:bg-canvas hover:text-ink")}>
+                  <I className="size-4" strokeWidth={1.8} />{label}
+                </Link>
+              );
+            })}
+          </nav>
+        )}
         <div className="mt-auto">
           {me && (
-            <div className="rounded-xl border border-line p-3 mb-4">
-              <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-2 rounded-full bg-brand-500" />Autopilot on</div>
-              <div className="text-[12px] text-mute mt-1 leading-snug">{me.autonomy} Asks you for the rest.</div>
-              <div className="text-[11px] text-mute mt-2">Mail: {me.mail}{me.llm ? ` · ${me.llm}` : ""}</div>
-            </div>
+            <Link href="/settings" className="flex items-center gap-2 px-3 mb-3 text-[12px] text-mute hover:text-ink" title={me.autonomy}>
+              <span className="size-1.5 rounded-full bg-brand-500" />Autopilot on · email {me.mail === "live" ? "live" : "test mode"}
+            </Link>
           )}
           <div className="flex items-center gap-2.5 px-1">
             <div className="size-8 rounded-full bg-[#ffe6cc] text-[#8a4b00] grid place-items-center text-[13px] font-semibold">{name.slice(0, 1)}</div>

@@ -1,24 +1,27 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowUpRight, Check, FileSpreadsheet, ListTree, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, FileSpreadsheet, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { Button, Card, IconTile, KindIcon, Pill, STATUS_TONE, Spinner } from "@/components/ui";
-import { AddSupplierMessage, Direction, INTENT_TONE, ReplyView, ThreadView, type InCard, type ThreadCard } from "@/components/inbox-views";
+import { FilesCard, type FileCard } from "@/components/files";
+import { AddSupplierMessage, Direction, INTENT_TONE, ReplyView, ThreadView, type InCard } from "@/components/inbox-views";
+import { Button, Card, IconTile, Pill, STATUS_TONE, Spinner } from "@/components/ui";
 import { Why } from "@/components/why";
 import { ago, agoText, fetcher, post, type Card as CardT, type Explain } from "@/lib/api";
 
-type List = { items: CardT[]; counts: Record<string, number> };
 type Mailbox = { mode: string; address: string | null; every_s: number; checked_at: string | null; error: string | null; read: number };
 type Detail = CardT & {
   kind_label: string; to_name: string; to_addr: string; subject: string; opening: string; closing: string;
   table_html: string; attachment_name?: string; comment?: string; check_note?: string; llm_used: boolean;
   submitted_by?: string; approved_by?: string; sent_at?: string; explain: Explain; actions: string[]; needs_answer: boolean;
+  po_message_id: number | null; files: FileCard[]; ref?: string;
 };
+type Item = (CardT & { type: "message"; counterpart: string; at: string }) | (InCard & { type: "reply"; at: string; open_for_me: number });
+type Sel = { kind: "message" | "reply" | "order"; id: number } | null;
 const TABS = [["needs", "Needs you"], ["waiting", "Waiting"], ["done", "Done"]] as const;
 
-function MessageView({ id, onChanged }: { id: number; onChanged: () => void }) {
+function MessageView({ id, onChanged, openOrder }: { id: number; onChanged: () => void; openOrder: (po: number) => void }) {
   const { data: d, mutate } = useSWR<Detail>(`/messages/${id}`, fetcher);
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState({ subject: "", opening: "", closing: "" });
@@ -54,6 +57,7 @@ function MessageView({ id, onChanged }: { id: number; onChanged: () => void }) {
   }
 
   const approveLabel = d.status === "pending_manager" ? "Approve and send" : d.needs_manager ? "Approve, send to manager" : "Approve and send";
+  const poRef = d.files.find((f) => f.kind === "attachment" && f.direction === "out")?.name.replace(/\.xlsx$/, "") ?? null;
 
   return (
     <div className="max-w-[760px] mx-auto px-8 py-7">
@@ -63,7 +67,10 @@ function MessageView({ id, onChanged }: { id: number; onChanged: () => void }) {
           <div className="flex items-center gap-2 mb-1.5">
             <Pill tone={STATUS_TONE[d.status] ?? "gray"}>{d.status_label}</Pill>
             {d.submitted_by === "agent" && <Pill tone="green">Sent by the agent</Pill>}
-            <span className="text-[12px] text-mute">{d.kind_label} · run {d.run_id}</span>
+            <span className="text-[12px] text-mute">{d.kind_label}</span>
+            {d.po_message_id && d.po_message_id !== d.id && (
+              <button onClick={() => openOrder(d.po_message_id!)} className="text-[12px] text-brand-700 font-medium ml-auto">Whole order</button>
+            )}
           </div>
           <div className="text-[22px] font-semibold leading-tight">{d.title}</div>
         </div>
@@ -131,54 +138,41 @@ function MessageView({ id, onChanged }: { id: number; onChanged: () => void }) {
           )}
         </div>
       )}
+
+      {!!d.files.length && <div className="mt-6"><FilesCard files={d.files} poId={d.po_message_id} poRef={poRef} /></div>}
     </div>
   );
 }
 
-type OutCard = CardT & { counterpart: string };
-type Box = "out" | "in" | "orders";
-type Sel = { box: Box; id: number } | null;
-const IN_TABS = [["needs", "Needs a person"], ["handled", "Handled"], ["all", "All"]] as const;
-const BOXES: [Box, string, string][] = [["out", "To send", "Emails the agent drafted for suppliers, stores and managers"],
-  ["in", "From suppliers", "Replies suppliers sent us and what the agent did"], ["orders", "By order", "Each purchase order's whole conversation"]];
-
 export default function InboxPage() {
-  const [box, setBox] = useState<Box>("out");
   const [tab, setTab] = useState<string>("needs");
   const [sel, setSel] = useState<Sel>(null);
+  const [back, setBack] = useState<Sel>(null);
   const [adding, setAdding] = useState(false);
-  const { mutate: refresh } = useSWRConfig();
-  const out = useSWR<{ items: OutCard[]; counts: Record<string, number> }>(box === "out" ? `/inbox?box=out&tab=${tab}` : null, fetcher);
-  const inn = useSWR<{ items: InCard[]; counts: Record<string, number>; mail: string; mailbox?: Mailbox }>(
-    box === "in" ? `/inbox?box=in&tab=${tab}` : "/inbox?box=in&tab=all", fetcher, { refreshInterval: 30000 });
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState("");
-  const orders = useSWR<{ items: ThreadCard[] }>(box === "orders" ? "/threads" : null, fetcher);
+  const { mutate: refresh } = useSWRConfig();
+  const list = useSWR<{ items: Item[]; counts: Record<string, number>; mail: string; mailbox?: Mailbox }>(`/inbox/all?tab=${tab}`, fetcher, { refreshInterval: 30000 });
 
   useEffect(() => {
     const h = window.location.hash.slice(1);
-    if (h.startsWith("reply-")) { setBox("in"); setTab("all"); setSel({ box: "in", id: Number(h.slice(6)) }); }
-    else if (h.startsWith("order-")) { setBox("orders"); setSel({ box: "orders", id: Number(h.slice(6)) }); }
-    else if (Number(h)) setSel({ box: "out", id: Number(h) });
+    if (h.startsWith("reply-")) setSel({ kind: "reply", id: Number(h.slice(6)) });
+    else if (h.startsWith("order-")) setSel({ kind: "order", id: Number(h.slice(6)) });
+    else if (Number(h)) setSel({ kind: "message", id: Number(h) });
   }, []);
-  useEffect(() => {
-    if (sel) return;
-    if (box === "out" && out.data?.items.length) setSel({ box, id: out.data.items[0].id });
-    if (box === "in" && inn.data?.items.length && tab !== "all") setSel({ box, id: inn.data.items[0].id });
-    if (box === "orders" && orders.data?.items.length) setSel({ box, id: orders.data.items[0].po_message_id });
-  }, [box, tab, sel, out.data, inn.data, orders.data]);
+  const first = list.data?.items[0];
+  const current: Sel = sel ?? (first ? { kind: first.type, id: first.id } : null);   // nothing picked: show the top one
 
-  function go(b: Box, id: number | null, t?: string) {
-    setBox(b);
-    if (t) setTab(t);
-    setSel(id == null ? null : { box: b, id });
-    window.history.replaceState(null, "", id == null ? "/inbox" : `/inbox#${b === "out" ? "" : b === "in" ? "reply-" : "order-"}${id}`);
+  function go(next: Sel, keepBack = false) {
+    setBack(keepBack ? current : null);
+    setSel(next);
+    const h = !next ? "" : next.kind === "reply" ? `reply-${next.id}` : next.kind === "order" ? `order-${next.id}` : String(next.id);
+    window.history.replaceState(null, "", h ? `/inbox#${h}` : "/inbox");
   }
-  const changed = () => { out.mutate(); inn.mutate(); orders.mutate(); refresh("/me"); };
-  const tabs = box === "out" ? TABS : box === "in" ? IN_TABS : [];
-  const counts = box === "out" ? out.data?.counts : inn.data?.counts;
-  const live = inn.data?.mail === "live";
-  const mb = inn.data?.mailbox;
+  const changed = () => { list.mutate(); refresh("/me"); refresh("/agent"); };
+  const live = list.data?.mail === "live";
+  const mb = list.data?.mailbox;
+
   async function checkNow() {
     setChecking(true);
     setCheckMsg("");
@@ -186,7 +180,7 @@ export default function InboxPage() {
       const r = await post<{ new: number; reply_ids: number[] }>("/mailbox/check");
       setCheckMsg(r.new ? `${r.new} new supplier message${r.new > 1 ? "s" : ""}` : "No new supplier mail");
       changed();
-      if (r.reply_ids.length) go("in", r.reply_ids[0], "all");
+      if (r.reply_ids.length) go({ kind: "reply", id: r.reply_ids[0] });
     } catch (e) {
       setCheckMsg((e as Error).message);
     } finally {
@@ -196,118 +190,85 @@ export default function InboxPage() {
 
   return (
     <div className="h-screen flex">
-      <section className="w-[440px] shrink-0 border-r border-line bg-white flex flex-col">
-        <div className="px-5 pt-5 pb-3 border-b border-line">
-          <div className="text-[20px] font-semibold">Inbox</div>
-          <div className="grid grid-cols-3 gap-1 mt-3 p-1 rounded-xl bg-canvas text-[12.5px] font-medium">
-            {BOXES.map(([b, l, hint]) => (
-              <button key={b} title={hint} onClick={() => go(b, null, b === "in" ? "needs" : "needs")}
-                className={clsx("py-1.5 rounded-lg flex items-center justify-center gap-1.5", box === b ? "bg-white shadow-sm text-ink" : "text-mute hover:text-ink")}>
-                {b === "out" ? <ArrowUpRight className="size-3.5 text-brand-600" /> : b === "in" ? <ArrowDownLeft className="size-3.5 text-info-700" /> : <ListTree className="size-3.5" />}
-                {l}{b === "in" && !!inn.data?.counts?.needs && <span className="text-[10.5px] px-1.5 rounded-full bg-info-700 text-white">{inn.data.counts.needs}</span>}
+      <section className="w-[420px] shrink-0 border-r border-line bg-white flex flex-col">
+        <div className="px-5 pt-6 pb-3 border-b border-line">
+          <div className="flex items-center justify-between">
+            <div className="text-[22px] font-semibold">Inbox</div>
+            <button onClick={() => setAdding(true)} className="text-[12.5px] text-brand-700 font-medium">Add a supplier message</button>
+          </div>
+          <div className="flex gap-1.5 mt-3 text-[13px] font-medium">
+            {TABS.map(([k, l]) => (
+              <button key={k} onClick={() => { setTab(k); go(null); }}
+                className={clsx("px-3 py-1.5 rounded-lg", tab === k ? "bg-ink text-white" : "text-mute hover:bg-canvas")}>
+                {l} {list.data?.counts?.[k] ?? ""}
               </button>
             ))}
           </div>
-          <div className="text-[12px] text-mute mt-2">{BOXES.find((x) => x[0] === box)?.[2]}</div>
-          {!!tabs.length && (
-            <div className="flex gap-1 mt-3 text-[12.5px] font-medium">
-              {tabs.map(([k, l]) => (
-                <button key={k} onClick={() => go(box, null, k)}
-                  className={clsx("px-2.5 py-1 rounded-lg", tab === k ? "bg-ink text-white" : "text-mute hover:bg-canvas")}>
-                  {l} {counts?.[k] ?? ""}
-                </button>
-              ))}
-            </div>
-          )}
-          {box === "in" && (
-            <div className={clsx("mt-3 rounded-lg px-3 py-2 text-[12px]", mb?.error ? "bg-risk-50 text-risk-700" : "bg-info-50 text-info-700")}>
-              <div className="flex items-start gap-2">
-                <span className="flex-1">{live
-                  ? <>I read <b className="font-semibold">{mb?.address}</b> every {Math.round((mb?.every_s ?? 60) / 60)} min
-                    {mb?.checked_at ? ` · last checked ${agoText(mb.checked_at)}` : " · first check starting"}.
-                    Only replies about our orders, or from addresses we wrote to, show up here.</>
-                  : "Email is in test mode: replies can't arrive by email yet. Paste one in, or simulate one from Data → Suppliers."}</span>
-                <span className="flex flex-col items-end gap-1 shrink-0">
-                  {live && <button onClick={checkNow} disabled={checking} className="font-semibold whitespace-nowrap underline underline-offset-2 disabled:opacity-50">
-                    {checking ? "Checking…" : "Check now"}</button>}
-                  <button onClick={() => setAdding(true)} className="font-semibold whitespace-nowrap underline underline-offset-2">Add a message</button>
-                </span>
-              </div>
-              {mb?.error && <div className="mt-1">Couldn&apos;t read the mailbox: {mb.error}</div>}
-              {checkMsg && <div className="mt-1 text-ink/70">{checkMsg}</div>}
-            </div>
-          )}
+          <div className={clsx("mt-3 text-[12px] flex items-center gap-2", mb?.error ? "text-risk-700" : "text-mute")}>
+            <span className={clsx("size-1.5 rounded-full shrink-0", live ? (mb?.error ? "bg-risk-500" : "bg-brand-500") : "bg-mute/50")} />
+            <span className="flex-1 truncate">{live
+              ? (mb?.error ? `Couldn't read the mailbox: ${mb.error}` : `Reading ${mb?.address}${mb?.checked_at ? ` · checked ${agoText(mb.checked_at)}` : ""}`)
+              : "Email test mode: supplier replies are added by hand"}</span>
+            {live && <button onClick={checkNow} disabled={checking} className="font-medium text-brand-700 disabled:opacity-50">{checking ? "Checking…" : "Check now"}</button>}
+          </div>
+          {checkMsg && <div className="text-[12px] text-mute mt-1">{checkMsg}</div>}
         </div>
         <ul className="flex-1 overflow-y-auto no-scrollbar text-[13.5px]">
-          {box === "out" && (!out.data ? <Spinner /> : !out.data.items.length ? <Empty /> : out.data.items.map((c) => (
-            <li key={c.id}>
-              <button onClick={() => go("out", c.id)} className={rowCls(sel?.box === "out" && sel.id === c.id)}>
-                <div className="flex items-center gap-2">
-                  <Direction dir="out" />
-                  <span className="font-semibold flex-1 truncate">{c.title}</span>
-                  <span className="text-[12px] text-mute">{ago(c.updated_at)}</span>
-                </div>
-                <div className="pl-8 text-[12px] text-mute mt-0.5">To {c.counterpart}</div>
-                <div className="pl-8 text-mute mt-0.5 truncate">{c.why}</div>
-                <div className="pl-8 mt-1.5 flex gap-1.5 items-center">
-                  <Pill tone={STATUS_TONE[c.status] ?? "gray"}>{c.status_label}</Pill>
-                  {c.by_agent && <Pill tone="green">sent by agent</Pill>}
-                  {c.value && <span className="text-[12px] text-mute ml-auto">{c.value}</span>}
-                </div>
-              </button>
-            </li>
-          )))}
-          {box === "in" && (!inn.data ? <Spinner /> : !inn.data.items.length ? <Empty text="No supplier messages yet." /> : inn.data.items.map((c) => (
-            <li key={c.id}>
-              <button onClick={() => go("in", c.id)} className={rowCls(sel?.box === "in" && sel.id === c.id)}>
-                <div className="flex items-center gap-2">
-                  <Direction dir="in" />
-                  <span className="font-semibold flex-1 truncate">{c.supplier}</span>
-                  <span className="text-[12px] text-mute">{ago(c.received_at)}</span>
-                </div>
-                <div className="pl-8 text-[12px] text-mute mt-0.5">About {c.po ?? "an unknown order"}</div>
-                <div className="pl-8 mt-0.5 line-clamp-2">{c.summary}</div>
-                <div className="pl-8 mt-1.5 flex gap-1.5 items-center">
-                  <Pill tone={INTENT_TONE[c.intent] ?? "gray"}>{c.intent_label}</Pill>
-                  <Pill tone={c.status === "handled" ? "green" : c.status === "unmatched" ? "red" : "amber"}>{c.status_label}</Pill>
-                </div>
-              </button>
-            </li>
-          )))}
-          {box === "orders" && (!orders.data ? <Spinner /> : !orders.data.items.length ? <Empty /> : orders.data.items.map((o) => (
-            <li key={o.po_message_id}>
-              <button onClick={() => go("orders", o.po_message_id)} className={rowCls(sel?.box === "orders" && sel.id === o.po_message_id)}>
-                <div className="flex items-center gap-2">
-                  <KindIcon name="truck" size={22} />
-                  <span className="font-semibold flex-1 truncate">{o.supplier}</span>
-                  <span className="text-[12px] text-mute">{o.value}</span>
-                </div>
-                <div className="pl-8 text-[12px] text-mute mt-0.5">{o.po} · run {o.run_id} · {o.messages} messages{o.replies ? ` · ${o.replies} repl${o.replies > 1 ? "ies" : "y"}` : ""}</div>
-                <div className="pl-8 mt-1.5 flex gap-1.5 items-center">
-                  <Pill tone={STATUS_TONE[o.status] ?? "gray"}>{o.status_label}</Pill>
-                  {o.supplier_status && <Pill tone={o.supplier_status === "awaiting reply" ? "gray" : "blue"}>supplier: {o.supplier_status}</Pill>}
-                  {!!o.open && <Pill tone="amber">{o.open} need a person</Pill>}
-                </div>
-              </button>
-            </li>
-          )))}
+          {!list.data ? <Spinner /> : !list.data.items.length ? (
+            <div className="px-5 py-12 text-center text-mute">{tab === "needs" ? "Nothing needs you. The agent will bring you the next thing." : "Nothing here."}</div>
+          ) : list.data.items.map((i) => {
+            const on = current?.kind === i.type && current.id === i.id;
+            return (
+              <li key={`${i.type}${i.id}`}>
+                <button onClick={() => go({ kind: i.type, id: i.id })}
+                  className={clsx("w-full text-left px-5 py-3.5 border-b border-line border-l-[3px]", on ? "bg-brand-50/60 border-l-brand-500" : "border-l-transparent hover:bg-canvas")}>
+                  {i.type === "reply" ? (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Direction dir="in" />
+                        <span className="font-semibold flex-1 truncate">{i.supplier} replied</span>
+                        <span className="text-[12px] text-mute">{ago(i.received_at)}</span>
+                      </div>
+                      <div className="pl-8 mt-0.5 line-clamp-2">{i.summary}</div>
+                      <div className="pl-8 mt-1.5 flex gap-1.5 flex-wrap">
+                        <Pill tone={INTENT_TONE[i.intent] ?? "gray"}>{i.intent_label}</Pill>
+                        {i.open_for_me > 0 && <Pill tone="blue">needs you</Pill>}
+                        {i.status === "unmatched" && <Pill tone="red">no order matched</Pill>}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Direction dir="out" />
+                        <span className="font-semibold flex-1 truncate">{i.title}</span>
+                        <span className="text-[12px] text-mute">{i.value || ago(i.at)}</span>
+                      </div>
+                      <div className="pl-8 text-mute mt-0.5 truncate">{i.why}</div>
+                      {tab !== "needs" && (
+                        <div className="pl-8 mt-1.5 flex gap-1.5">
+                          <Pill tone={STATUS_TONE[i.status] ?? "gray"}>{i.status_label}</Pill>
+                          {i.by_agent && <Pill tone="green">by agent</Pill>}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section className="flex-1 overflow-y-auto no-scrollbar">
-        {!sel ? <div className="h-full grid place-items-center text-mute text-[14px]">Pick something on the left.</div>
-          : sel.box === "out" ? <MessageView key={`m${sel.id}`} id={sel.id} onChanged={changed} />
-          : sel.box === "in" ? <ReplyView key={`r${sel.id}`} id={sel.id} openMessage={(id) => go("out", id, "needs")} openThread={(id) => go("orders", id)} />
-          : <ThreadView key={`t${sel.id}`} id={sel.id} openMessage={(id) => go("out", id, "needs")} openReply={(id) => go("in", id, "all")} />}
+        {back && (
+          <button onClick={() => go(back)} className="mx-8 mt-5 text-[12.5px] text-mute hover:text-ink flex items-center gap-1"><ArrowLeft className="size-3.5" />Back</button>
+        )}
+        {!current ? <div className="h-full grid place-items-center text-mute text-[14px]">{list.data ? "Nothing to show." : ""}</div>
+          : current.kind === "message" ? <MessageView key={`m${current.id}`} id={current.id} onChanged={changed} openOrder={(po) => go({ kind: "order", id: po }, true)} />
+          : current.kind === "reply" ? <ReplyView key={`r${current.id}`} id={current.id} onChanged={changed}
+              openMessage={(id) => go({ kind: "message", id }, true)} openThread={(po) => go({ kind: "order", id: po }, true)} />
+          : <ThreadView key={`t${current.id}`} id={current.id} openMessage={(id) => go({ kind: "message", id }, true)} openReply={(id) => go({ kind: "reply", id }, true)} />}
       </section>
-      <AddSupplierMessage open={adding} live={live} onClose={() => setAdding(false)} onDone={(id) => { changed(); go("in", id, "all"); }} />
+      <AddSupplierMessage open={adding} live={live} onClose={() => setAdding(false)} onDone={(id) => { changed(); setTab("needs"); go({ kind: "reply", id }); }} />
     </div>
   );
-}
-
-function rowCls(on: boolean) {
-  return clsx("w-full text-left px-5 py-3.5 border-b border-line border-l-[3px]", on ? "bg-brand-50/60 border-l-brand-500" : "border-l-transparent hover:bg-canvas");
-}
-
-function Empty({ text = "Nothing here." }: { text?: string }) {
-  return <div className="px-5 py-10 text-center text-mute">{text}</div>;
 }

@@ -17,7 +17,7 @@ import json
 
 import pandas as pd
 
-from . import emails, inbox, mailer, store, trace
+from . import emails, files, inbox, mailer, store, trace
 from .engine import plan as make_plan
 from .llm import model_name as llm_name
 
@@ -115,6 +115,32 @@ def _po_sent(run_id, po_ref) -> bool:
     return bool(((m.kind == "supplier_po") & (m.ref == po_ref) & (m.status == "sent")).any())
 
 
+def _po_of(m: dict) -> int | None:
+    """The purchase order a message belongs to, if any."""
+    if m["kind"] == "supplier_po":
+        return int(m["id"])
+    if m.get("parent_message") and m["parent_message"] == m["parent_message"]:   # not NaN
+        return int(m["parent_message"])
+    if m.get("depends_on"):
+        po = store.messages(run_id=m["run_id"])
+        po = po[(po.kind == "supplier_po") & (po.ref == m["depends_on"])]
+        return int(po.iloc[0].id) if len(po) else None
+    return None
+
+
+def _keep_sent(m: dict):
+    """File the exact email that went out (and the order's Excel) as originals."""
+    po = _po_of(m)
+    if m.get("_raw"):
+        files.save(m["_raw"], f"{(m.get('ref') or 'email').replace('/', '_')}.eml", "message/rfc822", "out", "email",
+                   po_message_id=po, message_id=int(m["id"]),
+                   read_note="test mode: saved, not sent" if mailer.dry_run() else "sent")
+    if m.get("attachment") is not None and m.get("attachment_name"):
+        files.save(bytes(m["attachment"]), m["attachment_name"],
+                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "out", "attachment",
+                   po_message_id=po, message_id=int(m["id"]), read_note="the order as the supplier received it")
+
+
 def _send(user, mid):
     m = store.message(mid)
     ok, note = mailer.send(m)
@@ -122,6 +148,8 @@ def _send(user, mid):
                          comment=note, email_message_id=m.get("_message_id"),
                          supplier_status="awaiting reply" if ok and m["kind"] == "supplier_po" else m.get("supplier_status"))
     store.log(user, "sent" if ok else "send failed", message_id=mid, run_id=m["run_id"], detail=note)
+    if ok:
+        _keep_sent(m)
     if ok and m["kind"] == "supplier_po":                     # release the store notices for this PO
         waiting = store.messages(run_id=m["run_id"], status="approved_waiting")
         for wid in waiting[waiting.depends_on == m["ref"]].id:
@@ -134,6 +162,8 @@ def auto_reason(m: dict, s: dict) -> str | None:
     k = m["kind"]
     if k in ("store_arrival", "store_update") and s.get("auto_store_notices"):
         return "store notices go out automatically"
+    if k == "doc_request" and s.get("ask_for_document"):
+        return "requests for a confirmation document go out automatically"
     if k in ("escalation", "supplier_issue") and s.get("auto_internal"):
         return "notes to the line manager go out automatically"
     if k == "supplier_po" and not m["needs_manager"]:
@@ -268,13 +298,20 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     """Match a reply to its purchase order, read it, update the PO and draft the follow-ups for review."""
     if source in ("simulated", "pasted"):
         require(user, "review")
+    s = store.settings()
+    atts = reply.get("attachments") or []
+    read = [files.read_text(n, t, d) if s.get("read_attachments") else (None, "kept (reading attachments is off)")
+            for n, t, d in atts]
+    extra = "".join(f"\n\n[Attached file {n}]\n{txt}" for (n, _, _), (txt, _) in zip(atts, read) if txt)
+    reading = {**reply, "body": (reply.get("body") or "") + extra}        # attachments count as part of the reply
     msgs = store.messages(status="sent")
-    m = inbox.match(reply, msgs[msgs.kind == "supplier_po"])
+    m = inbox.match(reading, msgs[msgs.kind == "supplier_po"])
     if m is None:
         rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                               body=reply.get("body"), email_message_id=reply.get("email_message_id"),
-                              intent="unmatched", summary="no purchase order found in headers, subject or body",
+                              intent="unmatched", summary="no purchase order found in headers, subject, body or files",
                               method="-", actions="[]")
+        _keep_reply(reply, source, rid, None, atts, read)
         store.log(user, "reply not matched", detail=f"reply {rid}: {reply.get('subject', '')[:80]}")
         return {"reply_id": rid, "intent": "unmatched", "actions": []}
     run_id, facts = int(m["run_id"]), json.loads(m["facts"])
@@ -283,14 +320,28 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     lines = store.run_table(run_id, "order_lines")
     lines = lines[lines.supplier_id == sup_id]
     trace.log(run_id, "reply", "match_order", f"{source} reply from {reply.get('from_addr', '')} matched to {m['ref']}")
+    for (n, _, _), (_, note) in zip(atts, read):
+        trace.log(run_id, "reply", "read_file", f"{n}: {note}")
     with trace.timed() as t_read:
-        cls, method = inbox.classify(reply["body"], facts, sorted(lines.item_id.unique()), use_llm)
+        cls, method = inbox.classify(reading["body"], facts, sorted(lines.item_id.unique()), use_llm)
+    # code check: only a quantity below what we ordered is a change ("confirmed 48 of 48" is not)
+    ordered = lines.groupby("item_id").order_units.sum()
+    cls["changes"] = [c for c in cls["changes"] if int(c["units"]) < int(ordered.get(c["item_id"], 10**9))]
+    if cls["intent"] == "quantity_change" and not cls["changes"]:
+        cls["intent"] = "delay" if cls["new_date"] else "confirmed"
     trace.log(run_id, "reply", "read_reply", f"{method}: {cls['intent']}"
               + (f", new date {cls['new_date']}" if cls["new_date"] else "")
               + (f", {len(cls['changes'])} quantity change(s)" if cls["changes"] else "")
               + (", asks a question" if cls.get("question") else ""), ms=t_read["ms"])
     note = cls["summary"] + (f" New date {cls['new_date']}." if cls["new_date"] else "")
-    store.update_message(int(m["id"]), supplier_status=STATUS_TEXT[cls["intent"]], supplier_note=note)
+    status = STATUS_TEXT[cls["intent"]]
+    no_doc = (cls["intent"] == "confirmed" and not atts and s.get("ask_for_document")
+              and float(facts.get("total", 0)) > float(s.get("ask_document_over") or 0))
+    if no_doc:
+        status = "confirmed, no document"
+    elif atts and m.get("supplier_status") == "confirmed, no document" and cls["intent"] in ("confirmed", "other"):
+        status, note = "confirmed", f"Confirmation document received ({', '.join(n for n, _, _ in atts)})."
+    store.update_message(int(m["id"]), supplier_status=status, supplier_note=note)
     contacts = store.run_table(run_id, "input_contacts")
     actions = []
     supplier = facts["supplier"]
@@ -367,6 +418,15 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
             opening=(f"Dear {m['to_name']},\n\nThank you for your reply about {m['ref']}. You asked: \"{q}\"\n\n"
                      "[ANSWER: the planner writes the answer here]"),
             closing="Kind regards,\nReplenishment team"), use_llm))
+    if no_doc:
+        f = {"po_id": m["ref"], "supplier": supplier, "total": facts.get("total", 0)}
+        actions.append(_draft(run_id, int(m["id"]), dict(
+            kind="doc_request", ref=f"{m['ref']}/document", recipient_role="supplier", to_addr=m["to_addr"],
+            to_name=m["to_name"], facts=f, table_html="", table_text="", subject=f"Re: {m['subject']}",
+            opening=(f"Dear {m['to_name']},\n\nThank you for confirming {m['ref']}. For our records, could you please "
+                     "reply to this email with your order confirmation attached (PDF or Excel)?"),
+            closing="Kind regards,\nReplenishment team"), use_llm))
+        trace.log(run_id, "reply", "ask_for_document", f"{m['ref']} confirmed without a file; asked for one")
     trace.log(run_id, "reply", "draft_follow_ups", f"{len(actions)} follow-up draft(s)")
     auto = autopilot(ids=actions)
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
@@ -374,9 +434,24 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                           matched_message=int(m["id"]), intent=cls["intent"], new_date=cls["new_date"],
                           changes=json.dumps(cls["changes"]), summary=cls["summary"], method=method,
                           actions=json.dumps(actions))
+    _keep_reply(reply, source, rid, int(m["id"]), atts, read)
     store.log(user, f"supplier reply: {cls['intent']}", message_id=int(m["id"]), run_id=run_id,
               detail=f"reply {rid}; drafts {actions}")
     return {"reply_id": rid, "po": m["ref"], **cls, "method": method, "actions": actions, "auto": auto}
+
+
+def _keep_reply(reply: dict, source: str, rid: int, po_id: int | None, atts: list, read: list):
+    """File the supplier's original: the raw email (or the pasted text) and each attachment as received."""
+    if reply.get("raw"):
+        files.save(reply["raw"], "supplier_email.eml", "message/rfc822", "in", "email", po_message_id=po_id,
+                   reply_id=rid, read_note="original email with headers")
+    else:
+        how = {"pasted": "added by hand", "simulated": "simulated for the demo"}.get(source, source)
+        text = f"From: {reply.get('from_addr', '')}\nSubject: {reply.get('subject', '')}\nAdded: {store.now()} ({how})\n\n{reply.get('body', '')}"
+        files.save(text.encode("utf-8"), "supplier_message.txt", "text/plain", "in", "email", po_message_id=po_id,
+                   reply_id=rid, read_note=f"message text, {how}")
+    for (n, t, d), (_, note) in zip(atts, read):
+        files.save(d, n, t, "in", "attachment", po_message_id=po_id, reply_id=rid, read_note=note)
 
 
 def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, contacts, use_llm) -> list[int]:
