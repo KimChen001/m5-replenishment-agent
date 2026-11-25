@@ -122,7 +122,7 @@ def page_upload():
             if tm.sheet is None:
                 continue
             df = s[s.table == table][["field", "column", "method", "confidence", "note"]]
-            st.dataframe(df, hide_index=True, use_container_width=True)
+            st.dataframe(df, hide_index=True, width="stretch")
             unsure = [m for m in tm.matches if m.needs_review or m.method == "missing"]
             if unsure:
                 cols = ["(none)"] + [str(c) for c in raw[tm.sheet].columns]
@@ -140,7 +140,7 @@ def page_upload():
                         st.session_state.pop("maps")
                         st.rerun()
             with st.popover("Preview data"):
-                st.dataframe(tm.data.head(20) if tm.data is not None else pd.DataFrame(), use_container_width=True)
+                st.dataframe(tm.data.head(20) if tm.data is not None else pd.DataFrame(), width="stretch")
     st.divider()
     if n_err:
         st.error("Fix the errors above before running the agent.")
@@ -174,19 +174,19 @@ def page_plan():
         a = pos[pos.status.isin(["CRITICAL", "REORDER"])].sort_values(["status", "lost_sales_risk"], ascending=[True, False])
         st.dataframe(a[["status", "store_id", "item_id", "on_hand", "on_order", "avg_daily_forecast", "days_of_supply",
                         "safety_stock", "stockout_date", "transfer_in", "order_units", "lost_sales_risk", "moq_note"]],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
     with t2:
-        st.dataframe(pos_, hide_index=True, use_container_width=True)
+        st.dataframe(pos_, hide_index=True, width="stretch")
         st.caption("Order lines")
         st.dataframe(lines[["supplier_id", "store_id", "item_id", "need_units", "transfer_in", "order_units", "case_pack",
-                            "moq", "order_value", "moq_note"]], hide_index=True, use_container_width=True)
+                            "moq", "order_value", "moq_note"]], hide_index=True, width="stretch")
     with t3:
-        st.dataframe(tr, hide_index=True, use_container_width=True)
+        st.dataframe(tr, hide_index=True, width="stretch")
     with t4:
         st.dataframe(ov[["store_id", "item_id", "on_hand", "days_of_supply", "excess_after_transfers", "excess_value"]],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
     with t5:
-        st.dataframe(pos, hide_index=True, use_container_width=True)
+        st.dataframe(pos, hide_index=True, width="stretch")
     buf = io.BytesIO()
     with pd.ExcelWriter(buf) as xw:
         for name, df in {"alerts": pos[pos.status != "OK"], "purchase_orders": pos_, "order_lines": lines,
@@ -321,7 +321,7 @@ def page_inbox():
     else:
         st.dataframe(pos_[["run_id", "ref", "to_addr", "sent_at", "supplier_status", "supplier_note"]]
                      .rename(columns={"ref": "PO", "supplier_status": "supplier status", "supplier_note": "what they said"}),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
     can_act = role in workflow.CAN["review"]
     if can_act:
         c1, c2 = st.columns([1, 3])
@@ -357,7 +357,7 @@ def page_inbox():
         st.caption("No replies yet.")
     else:
         st.dataframe(r[["received_at", "source", "from_addr", "intent", "new_date", "changes", "summary", "method",
-                        "actions"]], hide_index=True, use_container_width=True)
+                        "actions"]], hide_index=True, width="stretch")
 
 
 # ---------------- activity ----------------
@@ -369,16 +369,16 @@ def page_activity():
     v["status"] = v.status.map(STATUS_LABEL)
     v["kind"] = v.kind.map(KIND_LABEL)
     st.subheader("Messages")
-    st.dataframe(v, hide_index=True, use_container_width=True)
+    st.dataframe(v, hide_index=True, width="stretch")
     st.subheader("Audit log")
-    st.dataframe(store.audit(), hide_index=True, use_container_width=True)
+    st.dataframe(store.audit(), hide_index=True, width="stretch")
 
 
 # ---------------- admin ----------------
 def page_admin():
     st.header("Users and settings")
     st.subheader("Users")
-    st.dataframe(store.users(), hide_index=True, use_container_width=True)
+    st.dataframe(store.users(), hide_index=True, width="stretch")
     with st.form("user"):
         c = st.columns(5)
         un = c[0].text_input("Username")
