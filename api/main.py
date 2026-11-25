@@ -16,10 +16,11 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from agent import brief, llm, mailer, metrics, store, workflow
+from agent import brief, chat as chat_agent, llm, mailer, metrics, store, trace, workflow
 from agent.emails import KIND_LABEL
 from agent.mapping import map_workbook, summary as map_summary
 from agent.workflow import NotAllowed
@@ -154,7 +155,8 @@ def agent_home(user=Depends(current_user)):
     return clean({"run": {"id": rid, "snapshot": run.snapshot_date, "source": run.source_name, "at": run.created_at},
                   "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"],
                   "did": brief.did(rid), "decide": brief.decide(user["role"], rid), "noticed": brief.noticed(rid),
-                  "events": events, "autonomy": autonomy_text(store.settings())})
+                  "events": events, "autonomy": autonomy_text(store.settings()),
+                  "pipeline": {k: v for k, v in trace.pipeline(rid).items() if k != "events"}})
 
 
 class Ask(BaseModel):
@@ -194,6 +196,78 @@ def ask(body: Ask, user=Depends(current_user)):
         return {"answer": f"I couldn't reach the language model ({str(e)[:60]})."}
     store.log(user, "asked the agent", run_id=rid, detail=body.question[:200])
     return {"answer": str(out.get("answer", ""))[:1200], "items": out.get("items", [])[:10]}
+
+
+class ChatReq(BaseModel):
+    messages: list[dict]
+
+
+@app.post("/api/agent/chat")
+def agent_chat(body: ChatReq, user=Depends(current_user)):
+    """The chat agent calls tools to answer and proposes actions; it never acts without a person's confirmation."""
+    if not llm.available():
+        return {"answer": "The language model is off, so I can't use my tools. Open Inbox or Data instead.",
+                "steps": [], "tables": [], "proposals": []}
+    if latest_run() is None:
+        return {"answer": "There's no plan yet. Upload a stock count and I'll take it from there.",
+                "steps": [], "tables": [], "proposals": []}
+    try:
+        out = chat_agent.run(body.messages, user)
+    except Exception as e:
+        return {"answer": f"I couldn't finish ({str(e)[:100]}). Try again or ask differently.",
+                "steps": [], "tables": [], "proposals": []}
+    store.log(user, "asked the agent", run_id=latest_run(), detail=str(body.messages[-1].get("content", ""))[:200])
+    return clean(out)
+
+
+class Act(BaseModel):
+    action: str
+    args: dict
+
+
+@app.post("/api/agent/act")
+def agent_act(body: Act, user=Depends(current_user)):
+    """Runs an action the agent proposed, after the person confirmed it, with the usual role checks."""
+    a = body.args
+    try:
+        if body.action == "draft_transfer":
+            mid = workflow.draft_transfer(user, int(a["run_id"]), a["item_id"], a["from_store"], a["to_store"],
+                                          int(a["units"]), a.get("reason", ""), use_llm=llm.available())
+            return {"ok": True, "message_id": mid,
+                    "text": "Drafted. It's in your Inbox; after you approve it, the line manager signs off."}
+        if body.action == "approve":
+            mid = int(a["message_id"])
+            m = store.message(mid)
+            res = (workflow.manager_approve(user, mid) if m["status"] == "pending_manager"
+                   else workflow.operator_approve(user, mid))
+            return {"ok": True, "message_id": mid, "text": STATUS.get(res, res)}
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
+    except (KeyError, ValueError, TypeError) as e:
+        raise HTTPException(400, f"Missing or wrong detail: {e}")
+    raise HTTPException(400, "Unknown action.")
+
+
+@app.get("/api/runs/{rid}/trace")
+def run_trace(rid: str, user=Depends(current_user)):
+    run_id = latest_run() if rid == "latest" else int(rid)
+    if run_id is None:
+        return {"run_id": None}
+    r = store.runs().set_index("id").loc[run_id]
+    return clean({**trace.pipeline(run_id), "run": {"id": run_id, "snapshot": r.snapshot_date, "source": r.source_name,
+                                                   "by": r.created_by, "at": r.created_at}})
+
+
+@app.get("/api/template")
+def template(user=Depends(current_user)):
+    """The workbook layout to upload: the demo's sheets with a few example rows."""
+    sheets = pd.read_excel(ROOT / "data" / "demo_clean.xlsx", sheet_name=None)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf) as xw:
+        for name, df in sheets.items():
+            df.head(3).to_excel(xw, sheet_name=name, index=False)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename=stock_count_template.xlsx"})
 
 
 # ---------------- inbox ----------------
@@ -325,7 +399,8 @@ def run(body: RunReq, user=Depends(current_user)):
         data, name = UPLOADS[body.upload_id], body.name or "upload.xlsx"
     else:
         raise HTTPException(400, "Upload the workbook again.")
-    maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides, memory=store.find_profile)
+    with trace.timed() as t_map:
+        maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides, memory=store.find_profile)
     mj = _mapping_json(maps)
     if mj["blocked"]:
         return {"run": None, "mapping": mj}
@@ -333,7 +408,7 @@ def run(body: RunReq, user=Depends(current_user)):
         store.save_profile(t, tm.sheet, tm.headers, {m.field: m.column for m in tm.matches}, user["username"])
     stats = map_summary(maps).method.value_counts().to_dict()
     rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
-                             use_llm=llm.available(), mapping_stats=stats)
+                             use_llm=llm.available(), mapping_stats=stats, intake={"ms": t_map["ms"]})
     m = store.messages(run_id=rid)
     return {"run": rid, "auto": int((m.submitted_by == "agent").sum()), "needs_you": int((m.status == "draft").sum())}
 

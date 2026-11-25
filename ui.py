@@ -287,8 +287,8 @@ def decision(c: dict):
 
 
 def did_list(items):
-    st.markdown("".join(f"<div class='did'>{icon(i['icon'], 22)}<div>{html.escape(i['text'])}"
-                        f"<div class='x'>✓ {html.escape(str(i.get('why') or ''))}</div></div></div>" for i in items)
+    st.markdown("".join(f"<div class='did'>{icon(i['icon'], 22)}<div>{html.escape(i.get('text') or (i['what'] + ' → ' + str(i['to']) + (' · ' + i['amount'] if i.get('amount') else '')))}"
+                        f"<div class='x'>✓ {html.escape(str(i.get('why') or i.get('rule') or ''))}</div></div></div>" for i in items)
                 or "<div class='did'>Nothing sent automatically in this run.</div>", unsafe_allow_html=True)
 
 

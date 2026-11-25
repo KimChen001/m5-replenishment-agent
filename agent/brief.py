@@ -32,36 +32,43 @@ def summary(run_id: int) -> dict:
             "auto": int((m.submitted_by == "agent").sum()) if len(m) else 0}
 
 
+RULE = {"supplier_po": "orders under the limit", "store_arrival": "store notices", "store_update": "store notices",
+        "escalation": "notes to the manager", "supplier_issue": "notes to the manager"}
+
+
 def did(run_id: int) -> list[dict]:
-    """What the agent sent (or approved) without a person, grouped into a few lines."""
+    """What went out without a person, as table rows: what, to whom, amount, the rule that allowed it."""
     m = store.messages(run_id=run_id)
     a = m[m.submitted_by == "agent"] if len(m) else m
+    s = store.settings()
+    lim = min(float(s.get("auto_po_limit") or 0), float(s["approval_threshold"]))
+    rule = {**RULE, "supplier_po": f"orders under {money(lim)}"}
     out = []
     for r in a[a.kind == "supplier_po"].itertuples():
         f = _f(r._asdict())
-        out.append({"icon": "truck", "why": r.auto_reason,
-                    "text": f"Sent purchase order {r.ref} to {f.get('supplier')}: {f.get('units')} units, "
-                            f"{money(f.get('total', 0))}" if r.status == "sent" else f"Could not send {r.ref}: {r.comment}"})
+        out.append({"icon": "truck", "what": f"Purchase order · {f.get('units')} units", "to": f.get("supplier"),
+                    "amount": money(f.get("total", 0)), "rule": rule["supplier_po"],
+                    "status": "sent" if r.status == "sent" else r.status})
     sa = a[a.kind == "store_arrival"]
     if len(sa):
         stores = sorted({_f(x).get("store") for x in sa.to_dict("records")})
         n_sent, n_wait = int((sa.status == "sent").sum()), int((sa.status == "approved_waiting").sum())
-        text = f"Told {', '.join(stores)} about {n_sent} incoming deliveries" if n_sent else "Prepared the store delivery notices"
-        if n_wait:
-            text += f"; {n_wait} more go out as soon as their purchase order is approved"
-        out.append({"icon": "mail", "text": text, "why": sa.iloc[0].auto_reason})
+        out.append({"icon": "store-pin", "what": f"Delivery notices · {n_sent} sent"
+                    + (f", {n_wait} go out when their order is approved" if n_wait else ""),
+                    "to": ", ".join(stores), "amount": "", "rule": rule["store_arrival"], "status": "sent"})
     su = a[a.kind == "store_update"]
     if len(su):
         f = _f(su.iloc[0].to_dict())
-        out.append({"icon": "clock-and-home", "why": su.iloc[0].auto_reason,
-                    "text": f"Told {len(su)} stores that {f.get('supplier')} now delivers {f.get('po_id')} on {f.get('new_date')}"})
+        out.append({"icon": "clock-and-home", "what": f"Delivery date change · {f.get('po_id')} now {f.get('new_date')}",
+                    "to": ", ".join(sorted({_f(x).get("store") for x in su.to_dict("records")})), "amount": "",
+                    "rule": rule["store_update"], "status": "sent"})
     for r in a[a.kind == "supplier_issue"].itertuples():
         f = _f(r._asdict())
-        out.append({"icon": "chat", "why": r.auto_reason,
-                    "text": f"Told the line manager that {f.get('supplier')} changed {f.get('po_id')}"})
+        out.append({"icon": "bell", "what": f"Supplier problem · {f.get('supplier')} changed {f.get('po_id')}",
+                    "to": "Line manager", "amount": "", "rule": rule["supplier_issue"], "status": "sent"})
     if len(a[a.kind == "escalation"]):
-        out.append({"icon": "bell", "why": a[a.kind == "escalation"].iloc[0].auto_reason,
-                    "text": "Sent the line manager the summary of this run"})
+        out.append({"icon": "mail", "what": "Run summary", "to": "Line manager", "amount": "",
+                    "rule": rule["escalation"], "status": "sent"})
     return out
 
 

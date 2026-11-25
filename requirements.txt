@@ -3,3 +3,6 @@ pandas==3.0.6
 numpy==2.5.3
 openpyxl==3.1.5
 openai==3.24.0
+fastapi==0.120.4
+uvicorn==0.38.0
+python-multipart==0.0.20

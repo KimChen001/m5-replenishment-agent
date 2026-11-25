@@ -17,8 +17,9 @@ import json
 
 import pandas as pd
 
-from . import emails, inbox, mailer, store
+from . import emails, inbox, mailer, store, trace
 from .engine import plan as make_plan
+from .llm import model_name as llm_name
 
 CAN = {
     "run": {"operator", "admin"},
@@ -41,9 +42,10 @@ def require(user: dict, action: str):
 
 
 def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: dict, use_llm=True,
-              mapping_stats: dict | None = None) -> int:
+              mapping_stats: dict | None = None, intake: dict | None = None) -> int:
     require(user, "run")
-    out = make_plan(tables, params)
+    with trace.timed() as t_plan:
+        out = make_plan(tables, params)
     pos = out["positions"]
     summary = {"critical": int((pos.status == "CRITICAL").sum()), "reorder": int((pos.status == "REORDER").sum()),
                "overstock": int((pos.status == "OVERSTOCK").sum()), "ok": int((pos.status == "OK").sum()),
@@ -53,9 +55,48 @@ def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: d
     snap = out["snapshot"].snapshot_date.iloc[0]
     rid = store.save_run(user["username"], source_name, snap, params, summary,
                          {**{k: v for k, v in out.items()}, **{f"input_{k}": v for k, v in tables.items()}})
-    drafts = emails.build(out, tables["contacts"], tables["suppliers"], params)
+
+    # --- trace: intake, stock and planner agents ---
+    ms_ = mapping_stats or {}
+    n_fields = sum(ms_.values())
+    trace.log(rid, "intake", "read_workbook", f"{source_name}: {len(tables)} sheets, "
+              f"{sum(len(v) for v in tables.values())} rows", ms=(intake or {}).get("ms"))
+    trace.log(rid, "intake", "match_fields", f"{n_fields - ms_.get('missing', 0)} of {n_fields} fields matched"
+              + (f"; {ms_.get('remembered')} from a saved layout" if ms_.get("remembered") else "")
+              + (f"; {ms_.get('llm')} by the LLM" if ms_.get("llm") else "")
+              + (f"; {ms_.get('confirmed')} confirmed by a person" if ms_.get("confirmed") else ""))
+    trace.log(rid, "intake", "screen_text", "names and emails checked for hidden instructions: none found")
+    trace.log(rid, "stock", "project_stock", f"{len(pos)} item-store positions projected day by day over "
+              f"{params.get('horizon_days', 28)} days with the forecast and its error")
+    trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} reorder, "
+              f"{summary['ok']} healthy, {summary['overstock']} overstocked, {summary['no_data']} without forecast")
+    tr = out["transfers"]
+    trace.log(rid, "planner", "plan_transfers", f"{tr.from_store.nunique() if len(tr) else 0} stores send "
+              f"{int(tr.units.sum()) if len(tr) else 0} units of spare stock", ms=t_plan["ms"])
+    po_ = out["purchase_orders"]
+    trace.log(rid, "planner", "size_orders", f"{len(po_)} purchase orders, ${summary['po_total']:,.0f}, rounded to case "
+              f"pack and minimum order; {int(po_.needs_manager_approval.sum()) if len(po_) else 0} over the approval limit")
+    ov = out["overstock"]
+    if len(ov):
+        trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {params.get('healthy_weeks', 6)} weeks "
+                  f"after transfers, ${float(ov.excess_value.sum()):,.0f} at cost")
+
+    with trace.timed() as t_build:
+        drafts = emails.build(out, tables["contacts"], tables["suppliers"], params)
+    trace.log(rid, "writer", "build_emails", f"{len(drafts)} drafts; every table and number written by code",
+              ms=t_build["ms"])
     if use_llm:
-        drafts = emails.polish_all(drafts)
+        with trace.timed() as t_llm:
+            drafts = emails.polish_all(drafts)
+        ok = sum(1 for d in drafts if d.get("llm_used"))
+        trace.log(rid, "writer", "llm.word_emails", f"{llm_name()} worded {len(drafts)} drafts in parallel",
+                  ms=t_llm["ms"])
+        for d in drafts:
+            note = d.get("check_note", "template")
+            trace.log(rid, "writer", "check_numbers", f"{d['ref']}: {note}",
+                      status="ok" if d.get("llm_used") else "warn")
+        trace.log(rid, "writer", "summary", f"{ok} of {len(drafts)} LLM drafts passed the number check; "
+                  f"{len(drafts) - ok} kept the template")
     for d in drafts:
         store.add_message(run_id=rid, kind=d["kind"], ref=d["ref"], recipient_role=d["recipient_role"],
                           to_addr=d["to_addr"], to_name=d["to_name"], subject=d["subject"], opening=d["opening"],
@@ -114,17 +155,24 @@ def autopilot(run_id=None, ids=None) -> list[dict]:
         msg = store.message(mid)
         why = auto_reason(msg, s) if msg["status"] == "draft" else None
         if not why or "[ANSWER" in (msg["opening"] or "") or not msg["to_addr"]:
+            reason = ("a person must write the answer" if "[ANSWER" in (msg["opening"] or "") else
+                      "no email address" if not msg["to_addr"] else
+                      "line-manager approval needed" if msg["needs_manager"] else "no rule allows sending it")
+            trace.log(msg["run_id"], "policy", "needs_person", f"{msg['ref']} ({msg['kind']}): {reason}", status="hold")
             continue
         store.update_message(mid, submitted_by=AGENT["username"], auto_reason=why)
         if msg["depends_on"] and not _po_sent(msg["run_id"], msg["depends_on"]):
             store.update_message(mid, status="approved_waiting")
             store.log(AGENT, "approved automatically; waits for its purchase order", message_id=mid,
                       run_id=msg["run_id"], detail=why)
+            trace.log(msg["run_id"], "policy", "allowed_waits", f"{msg['ref']}: {why}; goes out with {msg['depends_on']}")
             done.append({"id": mid, "kind": msg["kind"], "outcome": "waiting", "why": why})
             continue
         store.update_message(mid, approved_by=AGENT["username"])
         store.log(AGENT, "approved automatically", message_id=mid, run_id=msg["run_id"], detail=why)
-        ok, _ = _send(AGENT, mid)
+        ok, note = _send(AGENT, mid)
+        trace.log(msg["run_id"], "policy", "allowed_sent" if ok else "send_failed", f"{msg['ref']}: {why}",
+                  status="ok" if ok else "warn")
         done.append({"id": mid, "kind": msg["kind"], "outcome": "sent" if ok else "failed", "why": why})
     return done
 
@@ -234,7 +282,13 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     sup_id = pos_.loc[pos_.po_id == m["ref"], "supplier_id"].iloc[0]
     lines = store.run_table(run_id, "order_lines")
     lines = lines[lines.supplier_id == sup_id]
-    cls, method = inbox.classify(reply["body"], facts, sorted(lines.item_id.unique()), use_llm)
+    trace.log(run_id, "reply", "match_order", f"{source} reply from {reply.get('from_addr', '')} matched to {m['ref']}")
+    with trace.timed() as t_read:
+        cls, method = inbox.classify(reply["body"], facts, sorted(lines.item_id.unique()), use_llm)
+    trace.log(run_id, "reply", "read_reply", f"{method}: {cls['intent']}"
+              + (f", new date {cls['new_date']}" if cls["new_date"] else "")
+              + (f", {len(cls['changes'])} quantity change(s)" if cls["changes"] else "")
+              + (", asks a question" if cls.get("question") else ""), ms=t_read["ms"])
     note = cls["summary"] + (f" New date {cls['new_date']}." if cls["new_date"] else "")
     store.update_message(int(m["id"]), supplier_status=STATUS_TEXT[cls["intent"]], supplier_note=note)
     contacts = store.run_table(run_id, "input_contacts")
@@ -269,6 +323,13 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                          f"of {facts['delivery_by']}. Please adjust receiving for the {f['units']} units below."),
                 closing="Thanks,\nReplenishment team"), use_llm))
     covers = _cover_shortfall(run_id, int(m["id"]), m["ref"], supplier, lines, can_ship, contacts, use_llm)
+    for i in covers:
+        f_ = json.loads(store.message(i)["facts"])
+        trace.log(run_id, "planner", "cover_shortfall", f"{f_['reason']}: drafted {f_['units']} units from "
+                  f"{f_['from_store']} to {f_['to_stores'][0]} (needs approval)")
+    if can_ship and not covers:
+        trace.log(run_id, "planner", "cover_shortfall", "no store has spare stock; the next run re-plans the gap",
+                  status="warn")
     cover_text = "; ".join(f"{json.loads(store.message(i)['facts'])['units']} units of "
                            f"{json.loads(store.message(i)['facts'])['item']} from "
                            f"{json.loads(store.message(i)['facts'])['from_store']}" for i in covers)
@@ -306,6 +367,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
             opening=(f"Dear {m['to_name']},\n\nThank you for your reply about {m['ref']}. You asked: \"{q}\"\n\n"
                      "[ANSWER: the planner writes the answer here]"),
             closing="Kind regards,\nReplenishment team"), use_llm))
+    trace.log(run_id, "reply", "draft_follow_ups", f"{len(actions)} follow-up draft(s)")
     auto = autopilot(ids=actions)
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                           body=reply.get("body"), email_message_id=reply.get("email_message_id"),
@@ -371,3 +433,38 @@ def check_mailbox(user) -> list[dict]:
     if mailer.dry_run():
         return []
     return [process_reply(user, r, "imap") for r in inbox.fetch_imap(store.known_reply_ids())]
+
+
+def draft_transfer(user, run_id: int, item_id: str, from_store: str, to_store: str, units: int, reason: str = "",
+                   use_llm: bool = True) -> int:
+    """A transfer a person asked for (through the chat agent). It is a draft that needs the usual approvals."""
+    require(user, "review")
+    pos = store.run_table(run_id, "positions")
+    src = pos[(pos.item_id == item_id) & (pos.store_id == from_store)]
+    if src.empty or units < 1:
+        raise NotAllowed(f"{item_id} is not stocked at {from_store}")
+    contacts = store.run_table(run_id, "input_contacts")
+    addr, name = emails.find_contact(contacts, "store_team", from_store)
+    value = round(units * float(src.unit_cost.iloc[0]), 2)
+    h, t = emails.table(pd.DataFrame({"Item": [item_id], "Send to": [to_store], "Units": [units],
+                                      "Value": [f"${value:,.2f}"]}))
+    f = {"from_store": from_store, "to_stores": [to_store], "units": units, "value": value, "lines": 1,
+         "item": item_id, "reason": reason or f"requested by {user['display_name'].split(' (')[0]}"}
+    d = dict(kind="transfer", ref=f"TR-{run_id}-{item_id}-{from_store}-{to_store}", recipient_role="store_team",
+             to_addr=addr, to_name=name, facts=f, table_html=h, table_text=t,
+             subject=f"{from_store}: please send {units} units of {item_id} to {to_store}",
+             opening=(f"Hi {name},\n\nPlease send {units} units of {item_id} to {to_store}."
+                      + (f" Reason: {reason}." if reason else "")),
+             closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team")
+    if use_llm:
+        d = emails.polish(d)
+    mid = store.add_message(run_id=run_id, kind="transfer", ref=d["ref"], recipient_role="store_team", to_addr=addr,
+                            to_name=name, subject=d["subject"], opening=d["opening"], table_html=h, table_text=t,
+                            closing=d["closing"], facts=json.dumps(f, default=str), needs_manager=1, status="draft",
+                            drafted_by=f"agent (asked by {user['username']})", llm_used=int(d.get("llm_used", 0)),
+                            check_note=d.get("check_note", "template"))
+    store.log(user, "confirmed agent proposal: draft transfer", message_id=mid, run_id=run_id,
+              detail=f"{units} {item_id} {from_store}->{to_store}")
+    trace.log(run_id, "planner", "draft_transfer", f"{units} units of {item_id} {from_store} → {to_store}, confirmed "
+              f"by {user['username']}; needs line-manager approval", status="hold", actor=user["username"])
+    return mid

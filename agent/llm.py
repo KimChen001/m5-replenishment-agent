@@ -37,6 +37,13 @@ def _client() -> OpenAI:
                   base_url=os.getenv("LLM_BASE_URL", "https://api.deepseek.com"), timeout=60)
 
 
+def chat_tools(messages: list[dict], tools: list[dict]):
+    """One step of a tool-calling conversation; returns the assistant message (may contain tool_calls)."""
+    resp = _client().chat.completions.create(model=model_name(), temperature=0, messages=messages, tools=tools,
+                                             tool_choice="auto")
+    return resp.choices[0].message
+
+
 def chat_json(system: str, user: str) -> dict:
     """One call that must return a JSON object; raises on failure so callers can fall back."""
     resp = _client().chat.completions.create(

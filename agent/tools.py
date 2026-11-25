@@ -1,0 +1,275 @@
+"""Tools the chat agent can call. Read tools look things up or re-run the plan on a copy (what-if); action tools
+only PROPOSE: the person confirms in the UI and the API runs the action with the usual role checks.
+
+Every tool returns {"summary": str, ...}; an optional "table" ({"title", "columns", "rows"}) is shown to the person.
+"""
+import json
+from functools import lru_cache
+
+import pandas as pd
+
+from . import brief, store
+from .engine import plan as make_plan
+
+TABLES = ("inventory", "forecast", "items", "suppliers", "contacts")
+
+
+def _run(run_id=None) -> int:
+    if run_id:
+        return int(run_id)
+    r = store.runs()
+    if r.empty:
+        raise ValueError("no run yet: upload a stock count first")
+    return int(r.iloc[0].id)
+
+
+def _params(rid) -> dict:
+    return json.loads(store.runs().set_index("id").loc[rid, "params"])
+
+
+def _pos(rid) -> pd.DataFrame:
+    return store.run_table(rid, "positions")
+
+
+def _d(x):
+    return str(x)[:10] if pd.notna(x) and str(x) not in ("None", "NaT") else None
+
+
+def _table(title, cols, rows):
+    return {"title": title, "columns": cols, "rows": rows}
+
+
+# ---------------- read tools ----------------
+def plan_overview(run_id=None) -> dict:
+    rid = _run(run_id)
+    sm = brief.summary(rid)
+    pos = _pos(rid)
+    by_store = pos.groupby("store_id").agg(risk=("lost_sales_risk", "sum"),
+                                           critical=("status", lambda s: int((s == "CRITICAL").sum())),
+                                           excess=("excess_value", "sum")).round(0).reset_index()
+    return {"summary": f"Run {rid}: {sm['positions']} positions, {sm['critical']} run out before delivery "
+                       f"(${sm['risk']:,.0f} at risk), {sm['pos']} orders (${sm['po_total']:,.0f}), "
+                       f"{sm['transfers']} stores sending stock, {sm['auto']} messages sent automatically.",
+            "run": rid, "status_counts": pos.status.value_counts().to_dict(),
+            "table": _table("By store", ["Store", "Run out first", "Sales at risk", "Above 6 weeks"],
+                            [[r.store_id, int(r.critical), f"${r.risk:,.0f}", f"${r.excess:,.0f}"] for r in by_store.itertuples()])}
+
+
+SORTS = {"sales_at_risk": ("lost_sales_risk", False), "days_left": ("days_of_supply", True),
+         "excess": ("excess_value", False), "order": ("order_units", False)}
+
+
+def find_positions(status=None, store_id=None, item_id=None, sort_by="sales_at_risk", limit=8, run_id=None) -> dict:
+    rid = _run(run_id)
+    p = _pos(rid)
+    if status:
+        p = p[p.status == status.upper()]
+    if store_id:
+        p = p[p.store_id == store_id.upper()]
+    if item_id:
+        p = p[p.item_id == item_id.upper()]
+    col, asc = SORTS.get(sort_by, SORTS["sales_at_risk"])
+    p = p.sort_values(col, ascending=asc).head(int(limit or 8))
+    rows = [[r.item_id, r.store_id, r.status.lower().replace("critical", "runs out first"), int(r.on_hand),
+             round(float(r.avg_daily_forecast), 1),
+             round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None, _d(r.stockout_date),
+             int(r.transfer_in), int(r.order_units), round(float(r.lost_sales_risk), 2)] for r in p.itertuples()]
+    return {"summary": f"{len(rows)} position(s)" + (f" with status {status}" if status else "")
+                       + (f" in {store_id}" if store_id else "") + (f" for {item_id}" if item_id else ""),
+            "rows": rows,
+            "table": _table("Positions", ["Item", "Store", "Status", "On hand", "Sells/day", "Days left", "Runs out",
+                                          "Moved in", "Ordered", "Sales at risk $"], rows)}
+
+
+def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, service_level=None, store_id=None,
+            run_id=None) -> dict:
+    """Re-run the plan on a copy of the run's inputs with one change; nothing is saved or sent."""
+    rid = _run(run_id)
+    t = {k: store.run_table(rid, f"input_{k}") for k in TABLES}
+    params = _params(rid)
+    changes = []
+    if supplier_id and extra_lead_days:
+        sup = supplier_id.upper()
+        if sup not in set(t["items"].supplier_id):
+            return {"summary": f"No supplier {supplier_id} in this run; suppliers are {sorted(set(t['items'].supplier_id))}."}
+        t["items"].loc[t["items"].supplier_id == sup, "lead_time_days"] += int(extra_lead_days)
+        changes.append(f"{sup} lead time +{int(extra_lead_days)} days")
+    if demand_change_pct:
+        m = t["forecast"].store_id == store_id.upper() if store_id else slice(None)
+        t["forecast"].loc[m, "forecast_units"] *= 1 + float(demand_change_pct) / 100
+        changes.append(f"demand {float(demand_change_pct):+g}%" + (f" in {store_id}" if store_id else ""))
+    if service_level:
+        params["service_level"] = float(service_level) if float(service_level) < 1 else float(service_level) / 100
+        changes.append(f"service level {params['service_level']:.0%}")
+    if not changes:
+        return {"summary": "Say what to change: a supplier delay, a demand change or a service level."}
+    base = _pos(rid).set_index(["item_id", "store_id"])
+    new = make_plan(t, params)["positions"].set_index(["item_id", "store_id"])
+    j = new.join(base[["status", "lost_sales_risk", "order_units", "stockout_date"]], rsuffix="_base")
+    worse = j[(j.status == "CRITICAL") & (j.status_base != "CRITICAL")]
+    delta = j.lost_sales_risk - j.lost_sales_risk_base
+    hit = j[delta > 0.5].assign(delta=delta).sort_values("delta", ascending=False)
+    rows = [[i, s, r.status_base.lower(), r.status.lower(), _d(r.stockout_date), round(float(r.delta), 2)]
+            for (i, s), r in hit.head(8).iterrows()]
+    order_delta = int(new.order_units.sum() - base.order_units.sum())
+    return {"summary": f"With {', '.join(changes)}: {len(worse)} more position(s) run out before delivery; "
+                       f"sales at risk ${float(new.lost_sales_risk.sum()):,.0f} vs ${float(base.lost_sales_risk.sum()):,.0f} "
+                       f"now; units ordered {order_delta:+d}.",
+            "changes": changes, "newly_critical": [f"{i}·{s}" for (i, s) in worse.index],
+            "extra_risk": round(float(new.lost_sales_risk.sum() - base.lost_sales_risk.sum()), 2),
+            "table": _table("Positions hit by the change", ["Item", "Store", "Now", "With the change", "Runs out",
+                                                            "Extra at risk $"], rows)}
+
+
+def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
+    rid = _run(run_id)
+    p = _pos(rid)
+    p = p[p.item_id == item_id.upper()]
+    if p.empty:
+        return {"summary": f"{item_id} is not in this run."}
+    healthy = float(_params(rid).get("healthy_weeks", 6)) * 7
+    tr = store.run_table(rid, "transfers")
+    out_ = tr[tr.item_id == item_id.upper()].groupby("from_store").units.sum() if len(tr) else pd.Series(dtype=float)
+    p = p.assign(spare=(p.on_hand + p.on_order - p.avg_daily_forecast * healthy - p.store_id.map(out_).fillna(0))
+                 .clip(lower=0).astype(int))
+    rows = [[r.store_id, int(r.on_hand), round(float(r.avg_daily_forecast), 1),
+             round(float(r.days_of_supply) / 7, 1) if pd.notna(r.days_of_supply) else None, int(r.spare)]
+            for r in p.sort_values("spare", ascending=False).itertuples() if r.store_id != (to_store or "").upper()]
+    return {"summary": f"Spare stock of {item_id} (above {healthy / 7:g} weeks of supply, after planned transfers): "
+                       + ", ".join(f"{r[0]} {r[4]}" for r in rows),
+            "table": _table(f"Spare {item_id}", ["Store", "On hand", "Sells/day", "Weeks of stock", "Spare units"], rows)}
+
+
+@lru_cache(maxsize=1)
+def _sales():
+    from pathlib import Path
+    f = Path(__file__).resolve().parents[1] / "data" / "m5" / "sales.csv.gz"
+    s = pd.read_csv(f, parse_dates=["date"]) if f.exists() else pd.DataFrame()
+    return s[~s.after_snapshot] if len(s) else s
+
+
+def sales_history(item_id, weeks=8) -> dict:
+    s = _sales()
+    h = s[s.item_id == item_id.upper()] if len(s) else s
+    if h.empty:
+        return {"summary": f"No M5 sales history for {item_id}."}
+    h = h[h.date > h.date.max() - pd.Timedelta(weeks=int(weeks or 8))]
+    w = h.assign(week=h.date.dt.to_period("W").dt.start_time).pivot_table(index="week", columns="store_id",
+                                                                          values="units", aggfunc="sum").fillna(0)
+    rows = [[str(i.date())] + [int(v) for v in r] for i, r in w.iterrows()]
+    return {"summary": f"Weekly units sold of {item_id} over the last {weeks} weeks (M5): "
+                       + ", ".join(f"{c} avg {w[c].mean():.0f}/week" for c in w.columns),
+            "table": _table(f"{item_id} weekly sales (M5)", ["Week"] + list(w.columns), rows)}
+
+
+def waiting_for_people(run_id=None) -> dict:
+    rid = _run(run_id)
+    cards = brief.decide("admin", rid)
+    rows = [[c["id"], c["title"], c["value"], "line manager" if c["status"] == "pending_manager" else "operator", c["why"][:90]]
+            for c in cards]
+    return {"summary": f"{len(cards)} item(s) wait for a person in run {rid}.",
+            "items": [{k: c[k] for k in ("id", "title", "value", "status", "kind")} for c in cards],
+            "table": _table("Waiting for a person", ["#", "What", "Amount", "Who", "Why"], rows)}
+
+
+def supplier_status(run_id=None) -> dict:
+    rid = _run(run_id)
+    m = store.messages(run_id=rid)
+    m = m[m.kind == "supplier_po"]
+    rows = [[r.ref, json.loads(r.facts).get("supplier"), r.status.replace("_", " "), r.supplier_status or "–",
+             (r.supplier_note or "")[:80]] for r in m.itertuples()]
+    return {"summary": f"{len(rows)} purchase order(s) in run {rid}.",
+            "table": _table("Purchase orders", ["Order", "Supplier", "Status", "Supplier says", "Note"], rows)}
+
+
+# ---------------- action tools: proposals only ----------------
+def propose_transfer(item_id, from_store, to_store, units, reason="", run_id=None) -> dict:
+    rid = _run(run_id)
+    spare_info = find_spare_stock(item_id, to_store, rid)
+    p = _pos(rid)
+    src = p[(p.item_id == item_id.upper()) & (p.store_id == from_store.upper())]
+    if src.empty:
+        return {"summary": f"{item_id} is not stocked at {from_store}."}
+    units = int(units)
+    s = src.iloc[0]
+    value = round(units * float(s.unit_cost), 2)
+    tr = store.run_table(rid, "transfers")
+    planned_out = int(tr[(tr.item_id == item_id.upper()) & (tr.from_store == from_store.upper())].units.sum()) if len(tr) else 0
+    left = float(s.on_hand + s.on_order - planned_out - units)
+    weeks_left = left / max(float(s.avg_daily_forecast), 0.01) / 7
+    healthy = float(_params(rid).get("healthy_weeks", 6))
+    spare = max(0, int(s.on_hand + s.on_order - planned_out - float(s.avg_daily_forecast) * healthy * 7))
+    check = (f"{from_store.upper()} keeps {weeks_left:.1f} weeks of supply afterwards"
+             + (f"; this is {units - spare} units more than its spare stock ({spare}), so it would dip below "
+                f"{healthy:g} weeks" if units > spare else "; within its spare stock"))
+    return {"summary": f"Proposal ready (not done): move {units} units of {item_id} from {from_store} to {to_store} "
+                       f"(${value:,.2f}). {check}. The person must confirm; then the line manager approves.",
+            "proposal": {"action": "draft_transfer", "title": f"Draft a transfer: {units} units of {item_id.upper()} "
+                                                              f"from {from_store.upper()} to {to_store.upper()}",
+                         "detail": (reason.rstrip(". ") + ". " if reason else "") + check + ". It goes to your Inbox "
+                                   "and then to the line manager; nothing is sent until both approve.",
+                         "warning": units > spare,
+                         "args": {"run_id": rid, "item_id": item_id.upper(), "from_store": from_store.upper(),
+                                  "to_store": to_store.upper(), "units": units, "reason": reason},
+                         "confirm": "Draft it", "value": f"${value:,.0f}"},
+            "spare_check": spare_info["summary"]}
+
+
+def propose_approval(message_id) -> dict:
+    try:
+        m = store.message(int(message_id))
+    except (TypeError, ValueError):
+        return {"summary": f"No message {message_id}."}
+    c = brief.describe(m)
+    nxt = ("send it" if m["status"] == "pending_manager" else
+           "submit it to the line manager" if m["needs_manager"] else "send it")
+    return {"summary": f"Proposed: approve '{c['title']}' ({c['value']}) and {nxt}. Waiting for the person to confirm.",
+            "proposal": {"action": "approve", "title": f"Approve: {c['title']}", "value": c["value"],
+                         "detail": f"I will {nxt}. {c['why']}", "args": {"message_id": int(message_id)},
+                         "confirm": "Approve"}}
+
+
+REGISTRY = {
+    "plan_overview": (plan_overview, "Totals of the latest plan and a by-store breakdown.", {}),
+    "find_positions": (find_positions, "List item-store positions, filtered and sorted.", {
+        "status": {"type": "string", "enum": ["CRITICAL", "REORDER", "OK", "OVERSTOCK"],
+                   "description": "CRITICAL = runs out before any delivery can arrive"},
+        "store_id": {"type": "string", "description": "e.g. CA_3"}, "item_id": {"type": "string"},
+        "sort_by": {"type": "string", "enum": list(SORTS)}, "limit": {"type": "integer"}}),
+    "what_if": (what_if, "Re-plan on a copy with one change (supplier delay, demand change, service level) and "
+                         "compare with the current plan. Nothing is saved.", {
+        "supplier_id": {"type": "string", "description": "SUP-A, SUP-B or SUP-C"},
+        "extra_lead_days": {"type": "integer"}, "demand_change_pct": {"type": "number"},
+        "service_level": {"type": "number", "description": "0.90 to 0.99"}, "store_id": {"type": "string"}}),
+    "find_spare_stock": (find_spare_stock, "Which stores have spare stock of an item.", {
+        "item_id": {"type": "string"}, "to_store": {"type": "string"}}),
+    "sales_history": (sales_history, "Weekly M5 sales of an item by store.", {
+        "item_id": {"type": "string"}, "weeks": {"type": "integer"}}),
+    "waiting_for_people": (waiting_for_people, "Items waiting for the operator or line manager, with message ids.", {}),
+    "supplier_status": (supplier_status, "Purchase orders and what suppliers replied.", {}),
+    "propose_transfer": (propose_transfer, "PROPOSE a store-to-store transfer draft. Does not act; the person "
+                                           "confirms. Check spare stock first.", {
+        "item_id": {"type": "string"}, "from_store": {"type": "string"}, "to_store": {"type": "string"},
+        "units": {"type": "integer"}, "reason": {"type": "string"}}),
+    "propose_approval": (propose_approval, "PROPOSE approving a waiting message (get ids from waiting_for_people). "
+                                           "Does not act; the person confirms.", {"message_id": {"type": "integer"}}),
+}
+REQUIRED = {"find_spare_stock": ["item_id"], "sales_history": ["item_id"], "propose_approval": ["message_id"],
+            "propose_transfer": ["item_id", "from_store", "to_store", "units"]}
+
+
+def schemas() -> list[dict]:
+    return [{"type": "function", "function": {"name": n, "description": d, "parameters": {
+        "type": "object", "properties": props, "required": REQUIRED.get(n, [])}}}
+            for n, (_, d, props) in REGISTRY.items()]
+
+
+def call(name: str, args: dict) -> dict:
+    if name not in REGISTRY:
+        return {"summary": f"Unknown tool {name}."}
+    fn = REGISTRY[name][0]
+    allowed = set(REGISTRY[name][2]) | {"run_id"}
+    try:
+        return fn(**{k: v for k, v in (args or {}).items() if k in allowed and v not in (None, "")})
+    except Exception as e:                                       # tools never crash the conversation
+        return {"summary": f"{name} failed: {str(e)[:120]}"}

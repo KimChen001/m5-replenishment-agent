@@ -35,6 +35,8 @@ create table if not exists mapping_profiles (id integer primary key autoincremen
 create table if not exists replies (id integer primary key autoincrement, received_at text, source text,
     from_addr text, subject text, body text, email_message_id text, matched_message integer, intent text,
     new_date text, changes text, summary text, method text, actions text);
+create table if not exists trace (id integer primary key autoincrement, run_id integer, agent text, step text,
+    detail text, status text, ms integer, at text, actor text);
 """
 # columns added after the first release; added in place on older databases
 MIGRATIONS = {"messages": {"email_message_id": "text", "supplier_status": "text", "supplier_note": "text",

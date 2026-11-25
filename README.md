@@ -4,6 +4,20 @@
 
 A web platform that reads a store team's stock workbook, flags items that will run out or are overstocked, plans purchase orders and store-to-store transfers, and drafts the emails to suppliers, stores, merchandising and the line manager. **The agent handles the routine and people handle the exceptions**: within rules an admin sets, it sends store notices, notes to the line manager and purchase orders up to a dollar limit on its own; everything else (larger orders, transfers, the overstock plan, answers to suppliers) waits for an operator and, above $1,000, the line manager. Supplier replies come back as status updates and follow-ups; when a supplier ships less, the agent looks for a store with spare stock and drafts a transfer. Data: Kaggle M5 (Walmart) and the 28-day XGBoost forecast from [Project 1](https://github.com/KimChen001/m5-walmart-sales-forecasting).
 
+## Agents, tools and people
+
+| Sub-agent | Does | Human checkpoint |
+|---|---|---|
+| Intake | Reads the workbook, matches columns (saved layouts, rules, LLM), screens names for hidden instructions | Unsure columns wait for one click |
+| Stock | Projects stock day by day per item and store with the forecast and its error | — |
+| Planner | Spare stock between stores first, then orders rounded to case and minimum; covers supplier shortfalls | Transfers and large orders need the line manager |
+| Writer | Code builds every email; the LLM words it; a check rejects any number not in the plan | — |
+| Your rules | Sends what the admin allows (store notices, notes to the manager, orders under a limit) | Everything else goes to the operator, then the line manager when needed |
+| Reply | Reads supplier replies, updates the order, drafts follow-ups | Answers to suppliers are written by a person |
+| Chat | Answers with tools (`agent/tools.py`: plan overview, positions, what-if re-plan, spare stock, M5 sales history, waiting items, supplier status) | Anything that changes data is a proposal card the person confirms; then the normal approvals apply |
+
+Every step is recorded (`agent/trace.py`) and shown on the web app's *How it ran* page.
+
 ## How it works
 
 ```mermaid
@@ -48,7 +62,17 @@ Store delivery notices wait until their purchase order has been sent. Every acti
 
 **Operations dashboard.** Messages sent by the agent, straight-through rate (sent by the agent or approved exactly as written), drafts edited, rejected or returned, median operator and manager decision times, supplier reply times and intents, how many fields each upload matched automatically, and an estimate of hours saved from editable minutes-per-task assumptions.
 
-## Run locally
+## Run the web app
+
+```bash
+python -m pip install -r requirements.txt
+uvicorn api.main:app --port 8000          # API over agent/
+cd web && npm install && npm run dev      # http://localhost:3000, forwards /api to the API
+```
+
+Pages: **Agent** (briefing and a chat that calls tools), **How it ran** (sub-agents, rules and human checkpoints), **Inbox** (everything waiting, with the numbers behind each draft), **Insights**, **Data** (SKUs with M5 history and forecast, stores, suppliers), **Rules**. The Streamlit app (`app.py`) is kept as a fallback.
+
+## Run locally (Streamlit fallback)
 
 ```bash
 python -m pip install -r requirements.txt

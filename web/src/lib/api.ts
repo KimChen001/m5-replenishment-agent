@@ -65,4 +65,21 @@ export type Card = {
   by_agent?: boolean; to?: string;
 };
 export type Step = Record<string, string | number | null>;
+export type ToolStep = { tool: string; args: Record<string, unknown>; summary: string; ms: number };
+export type ToolTable = { title: string; columns: string[]; rows: (string | number | null)[][] };
+export type Proposal = { action: string; title: string; detail: string; value?: string; confirm: string; warning?: boolean; args: Record<string, unknown> };
+export type ChatReply = { answer: string; steps: ToolStep[]; tables: ToolTable[]; proposals: Proposal[] };
+export type Did = { icon: string; what: string; to: string; amount: string; rule: string; status: string };
+export type PipeNode = { key: string; name: string; about: string; steps: number; ms: number; headline: string; status: string; auto?: number; hold?: number };
+export type Pipeline = { run_id: number; nodes: PipeNode[]; reply: PipeNode; chat: PipeNode;
+  checkpoints: { operator: number; manager: number; sent: number; auto_sent: number; auto_waiting?: number } };
+
+export async function download(path: string, filename: string) {
+  const res = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${getToken() ?? ""}` } });
+  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  URL.revokeObjectURL(url);
+}
 export type Explain = { kind: string; steps: Step[]; facts: Record<string, unknown> };

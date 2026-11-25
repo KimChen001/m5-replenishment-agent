@@ -3,7 +3,7 @@
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 import { BrandIcon } from "./brand-icon";
 import { useRef, useState } from "react";
-import { api, post } from "@/lib/api";
+import { api, download, post } from "@/lib/api";
 import { Button, Modal, Pill } from "./ui";
 
 type Field = { field: string; column: string | null; method: string; confidence: number; needs_review: boolean };
@@ -12,6 +12,14 @@ type Mapping = {
   tables: { table: string; sheet: string | null; errors: string[]; warnings: string[]; fields: Field[] }[];
 };
 type RunResult = { run: number | null; auto?: number; needs_you?: number; mapping?: Mapping };
+
+const SHEETS = [
+  ["Stock", "on hand and on order, per item and store, with the count date"],
+  ["Forecast", "daily units for the next 28 days and the forecast error"],
+  ["Items", "unit cost and price, case pack, minimum order, lead time, supplier"],
+  ["Suppliers", "name, email, order fee, freight per unit"],
+  ["Contacts", "store teams, line manager, merchandising"],
+];
 
 const METHOD: Record<string, string> = {
   remembered: "remembered", exact: "exact", synonym: "synonym", contains: "name", fuzzy: "similar name",
@@ -59,20 +67,27 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="New stock file" wide={!!map}>
+    <Modal open={open} onClose={onClose} title="Upload this week's stock count" wide={!!map}>
       {!map ? (
         <div>
+          <div className="text-[13.5px] text-mute">One Excel file with these five sheets. Sheet and column names can differ: I match them and ask you about anything unclear.</div>
+          <ul className="mt-3 rounded-xl border border-line divide-y divide-line text-[13px]">
+            {SHEETS.map(([n, d]) => <li key={n} className="flex gap-3 px-3.5 py-2"><span className="w-24 font-medium shrink-0">{n}</span><span className="text-mute">{d}</span></li>)}
+          </ul>
+          <div className="mt-3 rounded-lg bg-canvas px-3.5 py-2.5 text-[12.5px] text-mute">
+            Sales history is already loaded: 365 days of M5 Walmart sales for these stores and SKUs (see Data). You don&apos;t upload it.
+          </div>
           <button onClick={() => input.current?.click()}
-            className="w-full rounded-xl border-2 border-dashed border-line hover:border-brand-200 hover:bg-brand-50/40 p-8 text-center">
-            <BrandIcon name="search" size={48} className="mx-auto" />
-            <div className="font-medium mt-2">{busy === "read" ? "Reading the workbook…" : "Choose an Excel workbook"}</div>
-            <div className="text-[13px] text-mute mt-1">Inventory, forecast, items, suppliers and contacts. Sheet and column names can differ: I'll match them.</div>
+            className="w-full mt-4 rounded-xl border-2 border-dashed border-line hover:border-brand-200 hover:bg-brand-50/40 p-6 text-center">
+            <BrandIcon name="search" size={40} className="mx-auto" />
+            <div className="font-medium mt-2">{busy === "read" ? "Reading the workbook…" : "Choose the Excel file"}</div>
           </button>
           <input ref={input} type="file" accept=".xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
-          <div className="flex items-center gap-2 mt-4 text-[13px] text-mute">
-            Or try the demo:
-            <Button size="sm" loading={busy === "run"} onClick={() => run({ demo: "clean" })}>Clean workbook</Button>
-            <Button size="sm" loading={busy === "run"} onClick={() => run({ demo: "messy" })}>Messy workbook</Button>
+          <div className="flex flex-wrap items-center gap-2 mt-4 text-[13px] text-mute">
+            <Button size="sm" onClick={() => download("/template", "stock_count_template.xlsx").catch((e) => setErr(e.message))}>Download template</Button>
+            <span className="ml-auto">Or run the demo:</span>
+            <Button size="sm" loading={busy === "run"} onClick={() => run({ demo: "clean" })}>Clean file</Button>
+            <Button size="sm" loading={busy === "run"} onClick={() => run({ demo: "messy" })}>Messy file</Button>
           </div>
         </div>
       ) : (

@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ChartNoAxesColumn, Database, Inbox, LogOut, MessageCircle, SlidersHorizontal } from "lucide-react";
+import { ChartNoAxesColumn, Database, Inbox, LogOut, MessageCircle, SlidersHorizontal, Workflow } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -11,6 +11,7 @@ import { BrandIcon } from "./brand-icon";
 
 const NAV = [
   { href: "/", label: "Agent", icon: MessageCircle },
+  { href: "/runs", label: "How it ran", icon: Workflow },
   { href: "/inbox", label: "Inbox", icon: Inbox, badge: true },
   { href: "/insights", label: "Insights", icon: ChartNoAxesColumn },
   { href: "/data", label: "Data", icon: Database },
