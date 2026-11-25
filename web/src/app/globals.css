@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+/* Replenish design tokens: the whole look lives here */
+@theme {
+  --color-ink: #14201a;
+  --color-mute: #66746c;
+  --color-line: #e7ebe6;
+  --color-canvas: #f6f8f5;
+  --color-brand-50: #ecfbf2;
+  --color-brand-100: #d3f5e1;
+  --color-brand-200: #a7eac4;
+  --color-brand-500: #18a55a;
+  --color-brand-600: #12894a;
+  --color-brand-700: #0f6e3c;
+  --color-warn-50: #fff4e5;
+  --color-warn-700: #9a5200;
+  --color-risk-50: #fdecec;
+  --color-risk-500: #e5484d;
+  --color-risk-700: #b42318;
+  --color-info-50: #eaf1ff;
+  --color-info-700: #2453b3;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* email tables produced by the agent */
+.email-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.email-table th {
+  text-align: left;
+  color: var(--color-mute);
+  font-weight: 500;
+  border-bottom: 1px solid var(--color-line);
+  padding: 6px 8px 6px 0;
+}
+.email-table td {
+  border-bottom: 1px solid var(--color-line);
+  padding: 6px 8px 6px 0;
+}

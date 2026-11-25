@@ -1,0 +1,68 @@
+"use client";
+
+// Small client for the FastAPI service. Requests go to /api/* on this origin (see next.config.ts rewrites).
+export const TOKEN_KEY = "replenish_token";
+
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(t: string | null) {
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, t);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {}
+}
+
+export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  const isForm = init.body instanceof FormData;
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    headers: {
+      ...(isForm ? {} : { "Content-Type": "application/json" }),
+      ...(init.headers ?? {}),
+      Authorization: `Bearer ${getToken() ?? ""}`,
+    },
+  });
+  if (res.status === 401 && path !== "/login") {
+    setToken(null);
+    if (typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
+    throw new Error("Sign in again.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as { detail?: string }).detail ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+export const fetcher = <T,>(path: string) => api<T>(path);
+export const post = <T,>(path: string, body?: unknown) =>
+  api<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+export const put = <T,>(path: string, body?: unknown) =>
+  api<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}) });
+
+export const money = (x: number | null | undefined, digits = 0) =>
+  x == null ? "–" : `$${Number(x).toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits })}`;
+
+export const ago = (ts?: string | null) => {
+  if (!ts) return "";
+  const s = (Date.now() - new Date(ts.replace(" ", "T")).getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+};
+
+// ---------- shapes returned by the API ----------
+export type User = { username: string; display_name: string; role: "operator" | "line_manager" | "admin"; email?: string };
+export type Me = { user: User; needs_you: number; autonomy: string; mail: string; llm: string | null };
+export type Card = {
+  id: number; run_id: number; kind: string; status: string; status_label?: string; needs_manager: boolean;
+  value: string; icon: string; title: string; why: string; auto_reason?: string | null; updated_at?: string;
+  by_agent?: boolean; to?: string;
+};
+export type Step = Record<string, string | number | null>;
+export type Explain = { kind: string; steps: Step[]; facts: Record<string, unknown> };

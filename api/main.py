@@ -29,7 +29,17 @@ from . import data as datasets
 ROOT = Path(__file__).resolve().parents[1]
 llm.load_env()
 store.bootstrap_users()
-SECRET = (os.getenv("APP_SECRET") or secrets.token_hex(32)).encode()
+def _secret() -> bytes:
+    """Token signing key: APP_SECRET in production; locally a random key kept in data/.app_secret across restarts."""
+    if os.getenv("APP_SECRET"):
+        return os.environ["APP_SECRET"].encode()
+    f = ROOT / "data" / ".app_secret"
+    if not f.exists():
+        f.write_text(secrets.token_hex(32))
+    return f.read_text().strip().encode()
+
+
+SECRET = _secret()
 app = FastAPI(title="Replenish API")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http://localhost:3000").split(","),
                    allow_methods=["*"], allow_headers=["*"])
@@ -151,10 +161,13 @@ class Ask(BaseModel):
     question: str
 
 
-ASK_SYSTEM = ("You are Replenish, a replenishment agent for a grocery chain. Answer the user's question in 1-4 short "
-              "sentences, in the user's language, using ONLY the facts in CONTEXT (the latest plan). Quote numbers exactly "
-              "as they appear in CONTEXT; never compute new totals or invent dates, items or suppliers. If the facts do not "
-              "answer the question, say what you would need. Answer in JSON: {\"answer\": \"...\", \"items\": [item_id, ...]}.")
+ASK_SYSTEM = ("You are Replenish, a replenishment agent for a grocery chain, talking to a store operations colleague. "
+              "Answer the question in 1-4 short sentences, in the user's language, using ONLY the facts in CONTEXT (the "
+              "latest plan). Write plainly: never show field names such as lost_sales_risk or days_of_supply; say "
+              "'sales at risk', 'days of stock left', 'runs out on'. Write money as $382 and round to whole units or one "
+              "decimal. Use the per-store totals in CONTEXT.stores for questions about stores; an item belongs to the "
+              "store named in its own row. Never compute new totals or invent dates, items or suppliers. If the facts do "
+              "not answer the question, say what you would need. Answer in JSON: {\"answer\": \"...\", \"items\": [item_id, ...]}.")
 
 
 @app.post("/api/agent/ask")
@@ -169,6 +182,8 @@ def ask(body: Ask, user=Depends(current_user)):
            "positions": records(pos[["item_id", "store_id", "status", "on_hand", "on_order", "avg_daily_forecast",
                                      "days_of_supply", "lead_time_days", "stockout_date", "transfer_in", "order_units",
                                      "lost_sales_risk", "excess_value"]].round(2)),
+           "stores": [{k: s[k] for k in ("store", "counts", "sales_at_risk", "excess_value", "revenue_28d", "critical_items")}
+                      for s in datasets.stores(rid)["stores"]],
            "purchase_orders": records(store.run_table(rid, "purchase_orders")),
            "transfers": records(store.run_table(rid, "transfers")),
            "waiting_for_people": [{k: c[k] for k in ("title", "value", "why", "status")}

@@ -5,3 +5,5 @@ __pycache__/
 .streamlit/secrets.toml
 data/demo_accounts.txt
 eval/run.log
+data/.app_secret
+web/scripts/__pycache__/

@@ -1,0 +1,194 @@
+"use client";
+
+import clsx from "clsx";
+import { Check, FileSpreadsheet, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import { Button, Card, IconTile, KindIcon, Pill, STATUS_TONE, Spinner } from "@/components/ui";
+import { Why } from "@/components/why";
+import { ago, fetcher, post, type Card as CardT, type Explain } from "@/lib/api";
+
+type List = { items: CardT[]; counts: Record<string, number> };
+type Detail = CardT & {
+  kind_label: string; to_name: string; to_addr: string; subject: string; opening: string; closing: string;
+  table_html: string; attachment_name?: string; comment?: string; check_note?: string; llm_used: boolean;
+  submitted_by?: string; approved_by?: string; sent_at?: string; explain: Explain; actions: string[]; needs_answer: boolean;
+};
+const TABS = [["needs", "Needs you"], ["waiting", "Waiting"], ["done", "Done"]] as const;
+
+function MessageView({ id, onChanged }: { id: number; onChanged: () => void }) {
+  const { data: d, mutate } = useSWR<Detail>(`/messages/${id}`, fetcher);
+  const [edit, setEdit] = useState(false);
+  const [draft, setDraft] = useState({ subject: "", opening: "", closing: "" });
+  const [comment, setComment] = useState("");
+  const [ask, setAsk] = useState<"reject" | "return" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (d) {
+      setDraft({ subject: d.subject, opening: d.opening, closing: d.closing });
+      setEdit(d.needs_answer && d.actions.includes("edit"));
+    }
+    setMsg(null);
+    setAsk(null);
+  }, [d]);
+
+  if (!d) return <Spinner />;
+
+  async function act(path: string, body: object) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await post<{ label?: string; status: string }>(`/messages/${id}/${path}`, body);
+      setMsg({ ok: true, text: r.label ?? (r.status === "rejected" ? "Rejected" : "Returned to the operator") });
+      mutate();
+      onChanged();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const approveLabel = d.status === "pending_manager" ? "Approve and send" : d.needs_manager ? "Approve, send to manager" : "Approve and send";
+
+  return (
+    <div className="max-w-[760px] mx-auto px-8 py-7">
+      <div className="flex items-start justify-between gap-4">
+        <IconTile name={d.kind} size={52} tone={d.kind === "transfer" ? "amber" : d.kind === "supplier_answer" ? "blue" : "green"} />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1.5">
+            <Pill tone={STATUS_TONE[d.status] ?? "gray"}>{d.status_label}</Pill>
+            {d.submitted_by === "agent" && <Pill tone="green">Sent by the agent</Pill>}
+            <span className="text-[12px] text-mute">{d.kind_label} · run {d.run_id}</span>
+          </div>
+          <div className="text-[22px] font-semibold leading-tight">{d.title}</div>
+        </div>
+        <div className="text-[22px] font-semibold whitespace-nowrap">{d.value}</div>
+      </div>
+
+      <div className="mt-5 rounded-2xl bg-brand-50 border border-brand-100 p-4 text-[13.5px]">
+        <div className="font-semibold text-brand-700 flex items-center gap-1.5 mb-1.5"><Sparkles className="size-4" />Why I drafted this</div>
+        <div className="text-ink/80 leading-relaxed">{d.why}</div>
+        {d.auto_reason && <div className="text-ink/70 mt-1">Rule: {d.auto_reason}.</div>}
+        {d.comment && !d.why.includes(d.comment) && <div className="text-ink/70 mt-1">Note: {d.comment}</div>}
+        {!!d.explain.steps.length && <div className="mt-3"><Why data={d.explain} /></div>}
+      </div>
+
+      <Card className="mt-5">
+        <div className="px-5 py-3.5 border-b border-line text-[13px] space-y-1">
+          <div><span className="text-mute w-16 inline-block">To</span>{d.to_name} &lt;{d.to_addr || "no address"}&gt;</div>
+          <div className="flex items-center"><span className="text-mute w-16 inline-block shrink-0">Subject</span>
+            {edit ? <input value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
+              className="flex-1 rounded-md border border-line px-2 py-1 outline-none focus:border-brand-500" /> : d.subject}
+          </div>
+        </div>
+        <div className="px-5 py-4 text-[14px] leading-6">
+          {edit ? (
+            <textarea value={draft.opening} onChange={(e) => setDraft({ ...draft, opening: e.target.value })} rows={6}
+              className="w-full rounded-md border border-line px-3 py-2 outline-none focus:border-brand-500" />
+          ) : <div className="whitespace-pre-wrap">{d.opening}</div>}
+          {d.table_html && <div className="email-table" dangerouslySetInnerHTML={{ __html: d.table_html }} />}
+          {edit ? (
+            <textarea value={draft.closing} onChange={(e) => setDraft({ ...draft, closing: e.target.value })} rows={3}
+              className="w-full rounded-md border border-line px-3 py-2 mt-2 outline-none focus:border-brand-500" />
+          ) : <div className="whitespace-pre-wrap mt-2">{d.closing}</div>}
+          {d.attachment_name && (
+            <div className="mt-3 inline-flex items-center gap-2 text-[12px] px-2.5 py-1.5 rounded-lg border border-line">
+              <FileSpreadsheet className="size-3.5 text-brand-600" />{d.attachment_name}
+            </div>
+          )}
+        </div>
+        <div className="px-5 py-2.5 border-t border-line text-[11.5px] text-mute">
+          {d.check_note ?? (d.llm_used ? "LLM wording" : "Template wording")}. Numbers come from the plan and are locked.
+        </div>
+      </Card>
+
+      {msg && <div className={clsx("mt-4 text-[13.5px] flex items-center gap-1.5", msg.ok ? "text-brand-700" : "text-risk-700")}>{msg.ok && <Check className="size-4" />}{msg.text}</div>}
+
+      {!!d.actions.length && !msg?.ok && (
+        <div className="mt-5">
+          {ask ? (
+            <div className="flex gap-2">
+              <input autoFocus value={comment} onChange={(e) => setComment(e.target.value)}
+                placeholder={ask === "return" ? "What should the operator change?" : "Why are you rejecting it? (optional)"}
+                className="flex-1 rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500" />
+              <Button variant="dark" loading={busy} onClick={() => act(ask, { comment })}>{ask === "return" ? "Return" : "Reject"}</Button>
+              <Button variant="ghost" onClick={() => setAsk(null)}>Cancel</Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {d.actions.includes("approve") && (
+                <Button variant="primary" loading={busy} onClick={() => act("approve", edit ? draft : {})}>{approveLabel}</Button>
+              )}
+              {d.actions.includes("edit") && !edit && <Button onClick={() => setEdit(true)}>Edit the wording</Button>}
+              {d.actions.includes("return") && <Button onClick={() => setAsk("return")}>Return with a comment</Button>}
+              {d.actions.includes("reject") && <Button variant="ghost" className="ml-auto" onClick={() => setAsk("reject")}>Reject</Button>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function InboxPage() {
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>("needs");
+  const { data, mutate } = useSWR<List>(`/inbox?tab=${tab}`, fetcher);
+  const { mutate: refresh } = useSWRConfig();
+  const [sel, setSel] = useState<number | null>(null);
+
+  useEffect(() => {
+    const h = Number(window.location.hash.slice(1));
+    if (h) setSel(h);
+  }, []);
+  useEffect(() => {
+    if (data?.items.length && (sel == null || !data.items.some((i) => i.id === sel)) && !window.location.hash) setSel(data.items[0].id);
+  }, [data, sel]);
+
+  return (
+    <div className="h-screen flex">
+      <section className="w-[420px] shrink-0 border-r border-line bg-white flex flex-col">
+        <div className="px-5 pt-5 pb-3">
+          <div className="text-[20px] font-semibold">Inbox</div>
+          <div className="flex gap-1 mt-4 text-[13px] font-medium">
+            {TABS.map(([k, l]) => (
+              <button key={k} onClick={() => { setTab(k); window.history.replaceState(null, "", "/inbox"); setSel(null); }}
+                className={clsx("px-3 py-1.5 rounded-lg", tab === k ? "bg-ink text-white" : "text-mute hover:bg-canvas")}>
+                {l} {data?.counts?.[k] ?? ""}
+              </button>
+            ))}
+          </div>
+        </div>
+        <ul className="flex-1 overflow-y-auto no-scrollbar text-[13.5px]">
+          {!data && <Spinner />}
+          {data && !data.items.length && <div className="px-5 py-10 text-center text-mute">Nothing here.</div>}
+          {data?.items.map((c) => (
+            <li key={c.id}>
+              <button onClick={() => { setSel(c.id); window.history.replaceState(null, "", `/inbox#${c.id}`); }}
+                className={clsx("w-full text-left px-5 py-3.5 border-b border-line border-l-[3px]",
+                  sel === c.id ? "bg-brand-50/60 border-l-brand-500" : "border-l-transparent hover:bg-canvas")}>
+                <div className="flex items-center gap-2">
+                  <KindIcon name={c.kind} size={20} tone={sel === c.id ? "green" : "muted"} />
+                  <span className="font-semibold flex-1 truncate">{c.title}</span>
+                  <span className="text-[12px] text-mute">{ago(c.updated_at)}</span>
+                </div>
+                <div className="text-mute mt-0.5 pl-6 truncate">{c.why}</div>
+                <div className="pl-6 mt-1.5 flex gap-1.5 items-center">
+                  <Pill tone={STATUS_TONE[c.status] ?? "gray"}>{c.status_label}</Pill>
+                  {c.by_agent && <Pill tone="green">by agent</Pill>}
+                  {c.value && <span className="text-[12px] text-mute ml-auto">{c.value}</span>}
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="flex-1 overflow-y-auto no-scrollbar">
+        {sel ? <MessageView key={sel} id={sel} onChanged={() => { mutate(); refresh("/me"); }} />
+          : <div className="h-full grid place-items-center text-mute text-[14px]">Pick a message on the left.</div>}
+      </section>
+    </div>
+  );
+}

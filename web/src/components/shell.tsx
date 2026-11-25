@@ -1,0 +1,89 @@
+"use client";
+
+import clsx from "clsx";
+import { ChartNoAxesColumn, Database, Inbox, LogOut, MessageCircle, SlidersHorizontal } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import useSWR from "swr";
+import { fetcher, getToken, post, setToken, type Me } from "@/lib/api";
+import { BrandIcon } from "./brand-icon";
+
+const NAV = [
+  { href: "/", label: "Agent", icon: MessageCircle },
+  { href: "/inbox", label: "Inbox", icon: Inbox, badge: true },
+  { href: "/insights", label: "Insights", icon: ChartNoAxesColumn },
+  { href: "/data", label: "Data", icon: Database },
+  { href: "/rules", label: "Rules", icon: SlidersHorizontal },
+];
+const ROLE: Record<string, string> = { operator: "Operator", line_manager: "Line manager", admin: "Admin" };
+
+export function Shell({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const path = usePathname();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!getToken()) router.replace("/login");
+    else setReady(true);
+  }, [router]);
+  // The frame renders on the server too (instant navigation); signed-out visitors are sent to /login in the browser.
+  const { data: me } = useSWR<Me>(ready ? "/me" : null, fetcher, { refreshInterval: 30000 });
+  const name = me?.user.display_name.split(" (")[0] ?? "";
+
+  return (
+    <div className="flex h-screen">
+      <aside className="w-[232px] shrink-0 bg-white border-r border-line flex flex-col px-4 py-5">
+        <div className="flex items-center gap-2.5 px-2 mb-8">
+          <div className="size-9 rounded-xl bg-brand-600 grid place-items-center"><BrandIcon name="truck" size={26} tone="white" /></div>
+          <div className="leading-tight">
+            <div className="font-semibold text-[15px]">Replenish</div>
+            <div className="text-[11px] text-mute">CA stores · FOODS</div>
+          </div>
+        </div>
+        <nav className="flex flex-col gap-1 text-[14px] font-medium">
+          {NAV.map(({ href, label, icon: I, badge }) => {
+            const on = href === "/" ? path === "/" : path.startsWith(href);
+            return (
+              <Link key={href} href={href}
+                className={clsx("flex items-center gap-3 px-3 py-2 rounded-lg transition",
+                  on ? "bg-brand-50 text-brand-700" : "text-mute hover:bg-canvas hover:text-ink")}>
+                <I className={clsx("size-[18px]", on && "text-brand-600")} strokeWidth={1.8} />
+                {label}
+                {badge && !!me?.needs_you && (
+                  <span className="ml-auto text-[11px] font-semibold bg-brand-500 text-white rounded-full px-2 py-0.5">{me.needs_you}</span>
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="mt-auto">
+          {me && (
+            <div className="rounded-xl border border-line p-3 mb-4">
+              <div className="flex items-center gap-2 text-[13px] font-medium"><span className="size-2 rounded-full bg-brand-500" />Autopilot on</div>
+              <div className="text-[12px] text-mute mt-1 leading-snug">{me.autonomy} Asks you for the rest.</div>
+              <div className="text-[11px] text-mute mt-2">Mail: {me.mail}{me.llm ? ` · ${me.llm}` : ""}</div>
+            </div>
+          )}
+          <div className="flex items-center gap-2.5 px-1">
+            <div className="size-8 rounded-full bg-[#ffe6cc] text-[#8a4b00] grid place-items-center text-[13px] font-semibold">{name.slice(0, 1)}</div>
+            <div className="leading-tight flex-1 min-w-0">
+              <div className="text-[13px] font-medium truncate">{name}</div>
+              <div className="text-[11px] text-mute">{ROLE[me?.user.role ?? ""] ?? ""}</div>
+            </div>
+            <button aria-label="Sign out" title="Sign out" className="text-mute hover:text-ink p-1"
+              onClick={() => { setToken(null); router.replace("/login"); }}>
+              <LogOut className="size-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+      <main className="flex-1 min-w-0 relative">{children}</main>
+    </div>
+  );
+}
+
+export function useMe() {
+  return useSWR<Me>("/me", fetcher);
+}
+
+export { post };
