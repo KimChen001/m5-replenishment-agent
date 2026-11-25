@@ -1,0 +1,39 @@
+# Look: charcoal / lavender, light and dark (Settings > Theme in the app menu, follows the system by default)
+[theme]
+font = "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", -apple-system, BlinkMacSystemFont, sans-serif"
+headingFontWeights = 500
+baseRadius = "0.25rem"
+buttonRadius = "0.125rem"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#70478f"
+linkColor = "#70478f"
+backgroundColor = "#f4f0fa"
+secondaryBackgroundColor = "#e9e1f2"
+textColor = "#2f2342"
+borderColor = "#c7b9d4"
+dataframeBorderColor = "#d9c9eb"
+
+[theme.light.sidebar]
+backgroundColor = "#ece5f5"
+secondaryBackgroundColor = "#e5dcee"
+
+[theme.dark]
+primaryColor = "#8f63b8"
+linkColor = "#c4a3ee"
+backgroundColor = "#17181c"
+secondaryBackgroundColor = "#25272d"
+textColor = "#f0f0f2"
+borderColor = "#454750"
+dataframeBorderColor = "#30323a"
+
+[theme.dark.sidebar]
+backgroundColor = "#1d1f24"
+secondaryBackgroundColor = "#25272d"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

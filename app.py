@@ -10,6 +10,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+import ui
 from agent import llm, mailer, metrics, store, workflow
 from agent.emails import KIND_LABEL
 from agent.mapping import map_workbook, summary
@@ -18,15 +19,23 @@ from agent.workflow import NotAllowed
 
 ROOT = Path(__file__).resolve().parent
 st.set_page_config(page_title="Replenishment Agent", page_icon="📦", layout="wide")
+ui.css()
 STATUS_LABEL = {"draft": "Draft", "pending_manager": "Waiting for line manager", "approved_waiting": "Approved, waits for its PO",
                 "returned": "Returned to operator", "rejected": "Rejected", "sent": "Sent", "send_failed": "Send failed"}
 
 
 # ---------------- login ----------------
 def login():
-    st.title("📦 Replenishment Agent")
-    st.caption("Stock-out and overstock alerts, replenishment plans, and supplier and store emails, "
-               "with human approval before anything is sent.")
+    left, _ = st.columns([3, 2])
+    with left:
+        st.markdown("<div class='hero'>Replenishment,<br>with a person<br>on every decision.</div>", unsafe_allow_html=True)
+        st.markdown("<div class='hero-sub'>The agent reads the stock workbook, flags stock-outs and overstock, plans "
+                    "orders and transfers, and drafts every email. Operators and line managers approve before anything "
+                    "is sent.</div>", unsafe_allow_html=True)
+        login_form()
+
+
+def login_form():
     with st.form("login"):
         u = st.text_input("Email or username")
         p = st.text_input("Password", type="password")
@@ -54,7 +63,9 @@ PAGES = {"operator": ["Upload & match", "Plan & alerts", "Review drafts", "Suppl
 with st.sidebar:
     st.markdown(f"**{user['display_name']}**  \n`{role}`")
     waiting = len(store.messages(status="pending_manager"))
-    page = st.radio("Go to", PAGES[role], label_visibility="collapsed",
+    if st.session_state.get("nav") not in PAGES[role]:
+        st.session_state.nav = PAGES[role][0]
+    page = st.radio("Go to", PAGES[role], label_visibility="collapsed", key="nav",
                     format_func=lambda p: f"{p} ({waiting})" if p == "Approvals" and waiting else p)
     with st.expander("Change my password"):
         with st.form("pw"):
@@ -96,7 +107,7 @@ def money(x):
 
 # ---------------- operator: upload & match ----------------
 def page_upload():
-    st.header("1 · Upload and match fields")
+    st.header("Upload and match fields")
     st.caption("Upload one workbook with five sheets: inventory, forecast, items, suppliers and contacts. Sheet and "
                "column names can differ from ours; the agent matches them and asks you to confirm anything unsure.")
     c1, c2, c3 = st.columns([3, 1, 1])
@@ -198,6 +209,11 @@ def page_plan():
     c[0].metric("Purchase orders", len(pos_))
     c[1].metric("PO value", money(pos_.total.sum()) if len(pos_) else "$0")
     c[2].metric("Sales at risk", money(pos.lost_sales_risk.sum()))
+    st.subheader("Stock map")
+    st.caption("Each bar is one item in one store. Height shows days of supply before any new order (short bars are "
+               "at risk; the lavender plane is the overstock line) or the sales at risk in dollars: switch at the top "
+               "right of the map.")
+    ui.stock_map(pos, float(store.settings().get("healthy_weeks", 6)))
     t1, t2, t3, t4, t5 = st.tabs(["Alerts", "Purchase orders", "Transfers", "Overstock", "All positions"])
     with t1:
         a = pos[pos.status.isin(["CRITICAL", "REORDER"])].sort_values(["status", "lost_sales_risk"], ascending=[True, False])
@@ -257,7 +273,7 @@ def show_message(m, editable=False):
 
 # ---------------- operator: review drafts ----------------
 def page_review():
-    st.header("2 · Review drafts")
+    st.header("Review drafts")
     st.caption("You can reword a draft, but numbers are locked to the plan. Purchase orders over the approval "
                "threshold, transfers and the overstock plan go on to the line manager; store delivery notices are "
                "sent only after their purchase order has gone out.")
@@ -502,6 +518,13 @@ def page_admin():
                                                                    "healthy_weeks": hw, "approval_threshold": th}))
             st.success("Saved. New runs use these settings.")
 
+
+def go(p):
+    st.session_state.nav = p
+
+
+if page in [s_[0] for s_ in ui.STEPS]:
+    ui.steps(page, PAGES[role], go)
 
 {"Upload & match": page_upload, "Plan & alerts": page_plan, "Review drafts": page_review, "Approvals": page_approvals,
  "Supplier inbox": page_inbox, "Operations": page_ops, "Activity": page_activity, "Users & settings": page_admin}[page]()
