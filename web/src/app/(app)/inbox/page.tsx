@@ -7,9 +7,10 @@ import useSWR, { useSWRConfig } from "swr";
 import { Button, Card, IconTile, KindIcon, Pill, STATUS_TONE, Spinner } from "@/components/ui";
 import { AddSupplierMessage, Direction, INTENT_TONE, ReplyView, ThreadView, type InCard, type ThreadCard } from "@/components/inbox-views";
 import { Why } from "@/components/why";
-import { ago, fetcher, post, type Card as CardT, type Explain } from "@/lib/api";
+import { ago, agoText, fetcher, post, type Card as CardT, type Explain } from "@/lib/api";
 
 type List = { items: CardT[]; counts: Record<string, number> };
+type Mailbox = { mode: string; address: string | null; every_s: number; checked_at: string | null; error: string | null; read: number };
 type Detail = CardT & {
   kind_label: string; to_name: string; to_addr: string; subject: string; opening: string; closing: string;
   table_html: string; attachment_name?: string; comment?: string; check_note?: string; llm_used: boolean;
@@ -148,7 +149,10 @@ export default function InboxPage() {
   const [adding, setAdding] = useState(false);
   const { mutate: refresh } = useSWRConfig();
   const out = useSWR<{ items: OutCard[]; counts: Record<string, number> }>(box === "out" ? `/inbox?box=out&tab=${tab}` : null, fetcher);
-  const inn = useSWR<{ items: InCard[]; counts: Record<string, number>; mail: string }>(box === "in" ? `/inbox?box=in&tab=${tab}` : "/inbox?box=in&tab=all", fetcher);
+  const inn = useSWR<{ items: InCard[]; counts: Record<string, number>; mail: string; mailbox?: Mailbox }>(
+    box === "in" ? `/inbox?box=in&tab=${tab}` : "/inbox?box=in&tab=all", fetcher, { refreshInterval: 30000 });
+  const [checking, setChecking] = useState(false);
+  const [checkMsg, setCheckMsg] = useState("");
   const orders = useSWR<{ items: ThreadCard[] }>(box === "orders" ? "/threads" : null, fetcher);
 
   useEffect(() => {
@@ -174,6 +178,21 @@ export default function InboxPage() {
   const tabs = box === "out" ? TABS : box === "in" ? IN_TABS : [];
   const counts = box === "out" ? out.data?.counts : inn.data?.counts;
   const live = inn.data?.mail === "live";
+  const mb = inn.data?.mailbox;
+  async function checkNow() {
+    setChecking(true);
+    setCheckMsg("");
+    try {
+      const r = await post<{ new: number; reply_ids: number[] }>("/mailbox/check");
+      setCheckMsg(r.new ? `${r.new} new supplier message${r.new > 1 ? "s" : ""}` : "No new supplier mail");
+      changed();
+      if (r.reply_ids.length) go("in", r.reply_ids[0], "all");
+    } catch (e) {
+      setCheckMsg((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   return (
     <div className="h-screen flex">
@@ -201,10 +220,21 @@ export default function InboxPage() {
             </div>
           )}
           {box === "in" && (
-            <div className="mt-3 rounded-lg bg-info-50 px-3 py-2 text-[12px] text-info-700 flex items-start gap-2">
-              <span className="flex-1">{live ? "Replies to the agent's mailbox are read automatically every minute."
-                : "Email is in test mode: replies can't arrive by email yet. Paste one in, or simulate one from Data → Suppliers."}</span>
-              <button onClick={() => setAdding(true)} className="font-semibold whitespace-nowrap underline underline-offset-2">Add a message</button>
+            <div className={clsx("mt-3 rounded-lg px-3 py-2 text-[12px]", mb?.error ? "bg-risk-50 text-risk-700" : "bg-info-50 text-info-700")}>
+              <div className="flex items-start gap-2">
+                <span className="flex-1">{live
+                  ? <>I read <b className="font-semibold">{mb?.address}</b> every {Math.round((mb?.every_s ?? 60) / 60)} min
+                    {mb?.checked_at ? ` · last checked ${agoText(mb.checked_at)}` : " · first check starting"}.
+                    Only replies about our orders, or from addresses we wrote to, show up here.</>
+                  : "Email is in test mode: replies can't arrive by email yet. Paste one in, or simulate one from Data → Suppliers."}</span>
+                <span className="flex flex-col items-end gap-1 shrink-0">
+                  {live && <button onClick={checkNow} disabled={checking} className="font-semibold whitespace-nowrap underline underline-offset-2 disabled:opacity-50">
+                    {checking ? "Checking…" : "Check now"}</button>}
+                  <button onClick={() => setAdding(true)} className="font-semibold whitespace-nowrap underline underline-offset-2">Add a message</button>
+                </span>
+              </div>
+              {mb?.error && <div className="mt-1">Couldn&apos;t read the mailbox: {mb.error}</div>}
+              {checkMsg && <div className="mt-1 text-ink/70">{checkMsg}</div>}
             </div>
           )}
         </div>

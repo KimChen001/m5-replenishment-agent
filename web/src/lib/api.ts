@@ -56,6 +56,12 @@ export const ago = (ts?: string | null) => {
   return `${Math.floor(s / 86400)}d`;
 };
 
+/** "just now" or "5m ago": for sentences, where ago() alone would read "just now ago". */
+export const agoText = (ts?: string | null) => {
+  const a = ago(ts);
+  return !a || a === "just now" ? a : `${a} ago`;
+};
+
 // ---------- shapes returned by the API ----------
 export type User = { username: string; display_name: string; role: "operator" | "line_manager" | "admin"; email?: string };
 export type Me = { user: User; needs_you: number; autonomy: string; mail: string; llm: string | null };

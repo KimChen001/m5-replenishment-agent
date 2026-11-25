@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { ArrowDownLeft, ArrowUpRight, Check, Quote } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
-import { ago, fetcher, post } from "@/lib/api";
+import { agoText, fetcher, post } from "@/lib/api";
 import { BrandIcon } from "./brand-icon";
 import { Button, Card, Modal, Pill, STATUS_TONE, Spinner } from "./ui";
 
@@ -42,7 +42,7 @@ export function ReplyView({ id, openMessage, openThread }: { id: number; openMes
       <div className="flex items-center gap-2 mb-1.5">
         <Pill tone="blue"><ArrowDownLeft className="size-3" />From a supplier</Pill>
         <Pill tone={INTENT_TONE[d.intent] ?? "gray"}>{d.intent_label}</Pill>
-        <span className="text-[12px] text-mute">{SOURCE[d.source] ?? d.source} · {ago(d.received_at)} ago</span>
+        <span className="text-[12px] text-mute">{SOURCE[d.source] ?? d.source} · {agoText(d.received_at)}</span>
       </div>
       <div className="flex items-start gap-3">
         <div className="size-[52px] rounded-xl bg-info-50 grid place-items-center shrink-0"><BrandIcon name="chat" size={34} tone="blue" /></div>

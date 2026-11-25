@@ -20,6 +20,12 @@ INTENTS = ("confirmed", "delay", "quantity_change", "cannot_supply", "question",
 PO_RE = re.compile(r"PO-\d{8}-[A-Z0-9]+(?:-[A-Z0-9]+)?")
 
 
+def short(t: str, n: int = 240) -> str:
+    """Cut at a word boundary so summaries don't end mid-word."""
+    t = " ".join(str(t).split())
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
 def strip_quoted(body: str) -> str:
     out = []
     for line in body.splitlines():
@@ -90,7 +96,7 @@ def rules(text: str) -> dict:
         intent = "other"
     q = next((s.strip() for s in re.split(r"(?<=[.!?。！？])\s+", text) if s.strip().endswith(("?", "？"))), None)
     return {"intent": intent, "new_date": date.group(1) if date else None, "changes": [], "question": q,
-            "summary": text.strip().splitlines()[0][:160] if text.strip() else ""}
+            "summary": short(text.strip().splitlines()[0], 160) if text.strip() else ""}
 
 
 SYSTEM = ("You read a supplier's reply to a purchase order and extract what it means for replenishment. "
@@ -127,4 +133,4 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
     if intent == "question" and not q:
         q = body.strip()[:300]
     return {"intent": intent, "new_date": nd, "changes": changes, "question": q,
-            "summary": str(r.get("summary", ""))[:200]}, method
+            "summary": short(r.get("summary", ""))}, method

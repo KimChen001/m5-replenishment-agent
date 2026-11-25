@@ -2,6 +2,7 @@
 
     uvicorn api.main:app --port 8000 --reload
 """
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -10,8 +11,10 @@ import json
 import math
 import os
 import secrets
+import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -41,7 +44,44 @@ def _secret() -> bytes:
 
 
 SECRET = _secret()
-app = FastAPI(title="Replenish API")
+MAILBOX = {"checked_at": None, "error": None, "read": 0}
+_mail_lock = threading.Lock()
+
+
+def poll_mailbox() -> list[dict]:
+    """One pass over the agent mailbox. Runs every minute in live mode, or when someone presses Check now."""
+    if not _mail_lock.acquire(blocking=False):
+        return []                                  # a pass is already running
+    try:
+        out = workflow.check_mailbox(workflow.AGENT)
+        MAILBOX.update(checked_at=store.now(), error=None, read=MAILBOX["read"] + len(out))
+        return out
+    except Exception as e:                         # bad password, network: show it, keep polling
+        MAILBOX.update(checked_at=store.now(), error=str(e)[:200])
+        return []
+    finally:
+        _mail_lock.release()
+
+
+def mailbox_info() -> dict:
+    live = not mailer.dry_run()
+    return {"mode": "live" if live else "dry run", "address": os.getenv("SMTP_USER") if live else None,
+            "every_s": int(os.getenv("MAIL_POLL_SECONDS", "60")), **MAILBOX}
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    async def loop():
+        while True:
+            if not mailer.dry_run():
+                await asyncio.to_thread(poll_mailbox)
+            await asyncio.sleep(int(os.getenv("MAIL_POLL_SECONDS", "60")))
+    task = asyncio.create_task(loop())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="Replenish API", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http://localhost:3000").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 STATUS = {"draft": "Needs you", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
@@ -316,7 +356,8 @@ def inbox(tab: str = "needs", box: str = "out", user=Depends(current_user)):
         counts = {"needs": sum(c["status"] in ("needs", "unmatched") for c in cards),
                   "handled": sum(c["status"] == "handled" for c in cards), "all": len(cards)}
         sel = cards if tab == "all" else [c for c in cards if (c["status"] == "handled") == (tab == "handled")]
-        return clean({"items": sel, "counts": counts, "box": "in", "mail": "dry run" if mailer.dry_run() else "live"})
+        return clean({"items": sel, "counts": counts, "box": "in", "mail": "dry run" if mailer.dry_run() else "live",
+                      "mailbox": mailbox_info()})
     if not len(m):
         return {"items": [], "counts": {}, "box": "out"}
     s = store.settings()
@@ -330,6 +371,21 @@ def inbox(tab: str = "needs", box: str = "out", user=Depends(current_user)):
     if tab == "needs":
         items.sort(key=lambda c: -c["rank"])
     return clean({"items": items, "counts": counts, "box": "out"})
+
+
+@app.get("/api/mailbox")
+def mailbox_status(user=Depends(current_user)):
+    return clean(mailbox_info())
+
+
+@app.post("/api/mailbox/check")
+def mailbox_check(user=Depends(current_user)):
+    if mailer.dry_run():
+        raise HTTPException(400, "Email is in test mode. Set SMTP_USER, SMTP_PASSWORD and DRY_RUN=0 to read the agent mailbox.")
+    out = poll_mailbox()
+    if MAILBOX["error"]:
+        raise HTTPException(502, f"Couldn't read the mailbox: {MAILBOX['error']}")
+    return clean({"new": len(out), "reply_ids": [r["reply_id"] for r in out], **mailbox_info()})
 
 
 @app.get("/api/replies/{rid}")

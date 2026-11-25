@@ -428,11 +428,28 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
     return out
 
 
+_SKIPPED: set[str] = set()     # mail already looked at and left alone (Google notices, newsletters)
+
+
 def check_mailbox(user) -> list[dict]:
-    """Read new mail in the agent inbox (live mode only) and process each reply."""
+    """Read new mail in the agent inbox (live mode only) and process each supplier reply.
+
+    Mail that neither points at a purchase order we sent nor comes from an address we wrote to is skipped,
+    so a fresh Gmail account's welcome and security notices don't show up as supplier messages.
+    """
     if mailer.dry_run():
         return []
-    return [process_reply(user, r, "imap") for r in inbox.fetch_imap(store.known_reply_ids())]
+    sent = store.messages(status="sent")
+    pos = sent[sent.kind == "supplier_po"] if len(sent) else sent
+    ours = {str(a).strip().lower() for a in sent.to_addr.dropna()} if len(sent) else set()
+    out = []
+    for r in inbox.fetch_imap(store.known_reply_ids() | _SKIPPED):
+        if inbox.match(r, pos) is None and (r.get("from_addr") or "").strip().lower() not in ours:
+            if r.get("email_message_id"):
+                _SKIPPED.add(r["email_message_id"])
+            continue
+        out.append(process_reply(user, r, "imap"))
+    return out
 
 
 def draft_transfer(user, run_id: int, item_id: str, from_store: str, to_store: str, units: int, reason: str = "",
