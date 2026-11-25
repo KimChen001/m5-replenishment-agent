@@ -26,17 +26,30 @@ STATUS_LABEL = {"draft": "Draft", "pending_manager": "Waiting for line manager",
 
 # ---------------- login ----------------
 def login():
-    left, _ = st.columns([3, 2])
+    with st.container(key="landing"):
+        landing()
+
+
+def landing():
+    left, right = st.columns([1.4, 1], gap="large", vertical_alignment="center")
     with left:
-        st.markdown("<div class='hero'>Replenishment,<br>with a person<br>on every decision.</div>", unsafe_allow_html=True)
+        st.markdown("<div class='hero'>Replenishment,<br>with a person on every decision.</div>", unsafe_allow_html=True)
         st.markdown("<div class='hero-sub'>The agent reads the stock workbook, flags stock-outs and overstock, plans "
                     "orders and transfers, and drafts every email. Operators and line managers approve before anything "
                     "is sent.</div>", unsafe_allow_html=True)
-        login_form()
+        st.markdown("<div class='proof'><div><b>90%</b><span>of fields matched with no human step</span></div>"
+                    "<div><b>0</b><span>silent wrong matches in testing</span></div>"
+                    "<div><b>100%</b><span>of LLM drafts pass the number check</span></div></div>", unsafe_allow_html=True)
+    with right:
+        with st.container(border=True):
+            st.subheader("Sign in")
+            login_form()
+    st.write("")
+    ui.step_cards()
 
 
 def login_form():
-    with st.form("login"):
+    with st.form("login", border=False):
         u = st.text_input("Email or username")
         p = st.text_input("Password", type="password")
         if st.form_submit_button("Sign in", type="primary"):
@@ -56,10 +69,15 @@ user = st.session_state.user
 role = user["role"]
 
 # ---------------- sidebar ----------------
-PAGES = {"operator": ["Upload & match", "Plan & alerts", "Review drafts", "Supplier inbox", "Operations", "Activity"],
-         "line_manager": ["Approvals", "Plan & alerts", "Supplier inbox", "Operations", "Activity"],
-         "admin": ["Operations", "Upload & match", "Plan & alerts", "Review drafts", "Approvals", "Supplier inbox",
+PAGES = {"operator": ["Home", "Upload & match", "Plan & alerts", "Review drafts", "Supplier inbox", "Operations",
+                      "Activity"],
+         "line_manager": ["Home", "Approvals", "Plan & alerts", "Supplier inbox", "Operations", "Activity"],
+         "admin": ["Home", "Operations", "Upload & match", "Plan & alerts", "Review drafts", "Approvals", "Supplier inbox",
                    "Activity", "Users & settings"]}
+def go(p):
+    st.session_state.nav = p
+
+
 with st.sidebar:
     st.markdown(f"**{user['display_name']}**  \n`{role}`")
     waiting = len(store.messages(status="pending_manager"))
@@ -209,11 +227,6 @@ def page_plan():
     c[0].metric("Purchase orders", len(pos_))
     c[1].metric("PO value", money(pos_.total.sum()) if len(pos_) else "$0")
     c[2].metric("Sales at risk", money(pos.lost_sales_risk.sum()))
-    st.subheader("Stock map")
-    st.caption("Each bar is one item in one store. Height shows days of supply before any new order (short bars are "
-               "at risk; the lavender plane is the overstock line) or the sales at risk in dollars: switch at the top "
-               "right of the map.")
-    ui.stock_map(pos, float(store.settings().get("healthy_weeks", 6)))
     t1, t2, t3, t4, t5 = st.tabs(["Alerts", "Purchase orders", "Transfers", "Overstock", "All positions"])
     with t1:
         a = pos[pos.status.isin(["CRITICAL", "REORDER"])].sort_values(["status", "lost_sales_risk"], ascending=[True, False])
@@ -453,6 +466,83 @@ def page_ops():
             st.caption("Recorded for runs from now on.")
 
 
+# ---------------- home ----------------
+def page_home():
+    with st.container(key="home"):
+        home()
+
+
+def home():
+    from datetime import datetime
+    h = datetime.now().hour
+    greet = "Good morning" if h < 12 else "Good afternoon" if h < 18 else "Good evening"
+    name = str(user["display_name"]).split(" (")[0].split()[0]
+    m = store.messages()
+    runs = store.runs()
+    to_review = int(m.status.isin(["draft", "returned"]).sum()) if len(m) else 0
+    to_approve = int((m.status == "pending_manager").sum()) if len(m) else 0
+    head, act = st.columns([1, 1], vertical_alignment="bottom")
+    with head, st.container(key="hello"):
+        st.markdown(f"## {greet}, {name}")
+        st.caption(f"Latest run: stock as of {runs.iloc[0].snapshot_date}, {runs.iloc[0].source_name}, "
+                   f"{ui.ago(runs.iloc[0].created_at)}" if len(runs) else "No agent run yet.")
+    with act:
+        b = st.columns(3)
+        if role in workflow.CAN["run"]:
+            b[0].button("Upload workbook", on_click=go, args=("Upload & match",), width="stretch")
+        if role in ("operator", "admin"):
+            b[1].button(f"Review drafts ({to_review})", on_click=go, args=("Review drafts",), width="stretch")
+        if role in ("line_manager", "admin"):
+            b[2].button(f"Approvals ({to_approve})", on_click=go, args=("Approvals",), type="primary", width="stretch")
+        elif role == "operator":
+            b[2].button("Plan & alerts", on_click=go, args=("Plan & alerts",), type="primary", width="stretch")
+    pos = store.run_table(int(runs.iloc[0].id), "positions") if len(runs) else pd.DataFrame()
+    r = store.replies()
+    k = st.columns(4)
+    k[0].metric("Run out before delivery", int((pos.status == "CRITICAL").sum()) if len(pos) else "–", border=True,
+                help="Item-store positions that run out before a new order can arrive (latest run)")
+    k[1].metric("Sales at risk", money(pos.lost_sales_risk.sum()) if len(pos) else "–", border=True)
+    k[2].metric("Drafts to review · to approve", f"{to_review} · {to_approve}", border=True)
+    k[3].metric("Supplier replies", len(r), border=True,
+                help="; ".join(f"{v} {i}" for i, v in r.intent.value_counts().items()) if len(r) else None)
+    left, right = st.columns([2, 1], gap="medium")
+    with left:
+        with st.container(border=True, key="wide"):
+            st.markdown("**Needs attention**")
+            if len(pos):
+                a = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False).head(8).copy()
+                a["plan"] = [" + ".join(x for x in [f"transfer {int(t)}" if t > 0 else "", f"order {int(o)}" if o > 0 else ""]
+                                        if x) or "–" for t, o in zip(a.transfer_in, a.order_units)]
+                a["stockout_date"] = a.stockout_date.astype("string").str[:10]
+                st.dataframe(a[["item_id", "store_id", "stockout_date", "days_of_supply", "lost_sales_risk", "plan"]],
+                             hide_index=True, width="stretch", column_config={
+                                 "item_id": "Item", "store_id": "Store", "stockout_date": "Runs out",
+                                 "days_of_supply": st.column_config.NumberColumn("Days of supply", format="%.1f"),
+                                 "lost_sales_risk": st.column_config.ProgressColumn(
+                                     "Sales at risk", format="$%.0f", min_value=0,
+                                     max_value=float(max(a.lost_sales_risk.max(), 1))),
+                                 "plan": "Agent's plan"})
+                st.button("Open plan & alerts →", on_click=go, args=("Plan & alerts",), type="tertiary")
+            else:
+                st.caption("Upload a workbook and run the agent to see alerts here.")
+        with st.container(border=True):
+            st.markdown("**Waiting for a person**")
+            q = m[m.status.isin(["draft", "returned", "pending_manager", "approved_waiting"])] if len(m) else m
+            if len(q):
+                t = (q.assign(kind=q.kind.map(KIND_LABEL), status=q.status.map(STATUS_LABEL))
+                       .groupby(["kind", "status"]).size().rename("emails").reset_index())
+                st.dataframe(t, hide_index=True, width="stretch",
+                             column_config={"kind": "Email", "status": "Status", "emails": "Count"})
+            else:
+                st.caption("Nothing waiting.")
+    with right:
+        with st.container(border=True):
+            st.markdown("**Recent activity**")
+            au = store.audit(60)
+            ui.feed(au[~au.action.isin(["signed in", "signed out"])].head(9).to_dict("records"))
+            st.button("Full activity log →", on_click=go, args=("Activity",), type="tertiary")
+
+
 # ---------------- activity ----------------
 def page_activity():
     st.header("Activity")
@@ -519,12 +609,8 @@ def page_admin():
             st.success("Saved. New runs use these settings.")
 
 
-def go(p):
-    st.session_state.nav = p
-
-
 if page in [s_[0] for s_ in ui.STEPS]:
     ui.steps(page, PAGES[role], go)
 
-{"Upload & match": page_upload, "Plan & alerts": page_plan, "Review drafts": page_review, "Approvals": page_approvals,
+{"Home": page_home, "Upload & match": page_upload, "Plan & alerts": page_plan, "Review drafts": page_review, "Approvals": page_approvals,
  "Supplier inbox": page_inbox, "Operations": page_ops, "Activity": page_activity, "Users & settings": page_admin}[page]()

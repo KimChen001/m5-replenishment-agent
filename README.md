@@ -40,7 +40,7 @@ flowchart LR
 
 Store delivery notices wait until their purchase order has been sent. Every action is in the audit log. Users sign in with their email or username and can change their own password; admins can deactivate accounts.
 
-**Stock map.** The plan page shows every item and store as a 3D bar (drag to rotate, hover for detail), sized by days of supply or by sales at risk.
+**Home.** Each role lands on a home page: the latest run's stock-outs and sales at risk, the items that need attention with the agent's plan for each, what is waiting for a person, and recent activity.
 
 **Operations dashboard.** Straight-through rate (drafts approved exactly as written), drafts edited, rejected or returned, median operator and manager decision times, supplier reply times and intents, how many fields each upload matched automatically, and an estimate of hours saved from editable minutes-per-task assumptions.
 
@@ -82,6 +82,6 @@ The report also lists the problems the evaluation and end-to-end testing found a
 
 ## Files
 
-`app.py` (platform) · `ui.py` (light/dark theme, step bar, 3D stock map) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `seed_users.py`
+`app.py` (platform) · `ui.py` (light/dark theme, layout, step bar, activity feed) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `seed_users.py`
 
 **Team** · Workflow design and data prep by Kayla and Marco. AI agent by Zhixin.
