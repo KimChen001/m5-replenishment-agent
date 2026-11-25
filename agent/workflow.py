@@ -192,12 +192,27 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     contacts = store.run_table(run_id, "input_contacts")
     actions = []
     supplier = facts["supplier"]
-    if cls["intent"] == "delay" and cls["new_date"]:
+    # one reply can carry a new date, a shortfall and a question: each gets its own follow-up
+    date_moved = bool(cls["new_date"]) and cls["new_date"] != str(facts["delivery_by"])[:10]
+    can_ship = {c["item_id"]: c["units"] for c in cls["changes"]}
+    n_stores = lines.groupby("item_id").store_id.nunique()
+    if date_moved and cls["intent"] in ("delay", "quantity_change"):
         for st_id, g in lines.groupby("store_id"):
             addr, name = emails.find_contact(contacts, "store_team", st_id)
-            h, t = emails.table(pd.DataFrame({"Item": g.item_id, "Units": g.order_units.astype(int)}))
+            g = g.copy()
+            g["order_units"] = g.order_units.astype(int)
+            # a shortfall on an item that only this store ordered is known per store; otherwise it is shown as a note
+            g["units"] = [min(u, int(can_ship[i])) if i in can_ship and n_stores[i] == 1 else u
+                          for i, u in zip(g.item_id, g.order_units)]
+            g["note"] = [("" if n_stores[i] == 1 else f"supplier short: {can_ship[i]} in total for all stores")
+                         if i in can_ship else "" for i in g.item_id]
+            tbl = pd.DataFrame({"Item": g.item_id, "Units": g.units})
+            if g.note.str.len().any():
+                tbl["Note"] = g.note.values
+            h, t = emails.table(tbl)
             f = {"store": st_id, "po_id": m["ref"], "supplier": supplier, "old_date": facts["delivery_by"],
-                 "new_date": cls["new_date"], "units": int(g.order_units.sum())}
+                 "new_date": cls["new_date"], "units": int(g.units.sum()), "ordered_units": int(g.order_units.sum()),
+                 "changes": cls["changes"]}
             actions.append(_draft(run_id, int(m["id"]), dict(
                 kind="store_update", ref=f"{m['ref']}/{st_id}/update", recipient_role="store_team", to_addr=addr,
                 to_name=name, facts=f, table_html=h, table_text=t,
@@ -225,14 +240,15 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                      + (f" The new delivery date is {cls['new_date']}." if cls["new_date"] else "")
                      + " The affected items are below. The operator will re-plan the gap in the next agent run."),
             closing="Replenishment agent"), use_llm))
-    if cls["intent"] == "question":
-        f = {"po_id": m["ref"], "supplier": supplier, "question": reply["body"][:500],
+    if cls["intent"] == "question" or cls.get("question"):
+        q = cls.get("question") or reply["body"][:300]
+        f = {"po_id": m["ref"], "supplier": supplier, "question": q,
              "delivery_by": facts["delivery_by"], "units": facts["units"], "total": facts["total"]}
         actions.append(_draft(run_id, int(m["id"]), dict(
             kind="supplier_answer", ref=f"{m['ref']}/answer", recipient_role="supplier", to_addr=m["to_addr"],
             to_name=m["to_name"], facts=f, table_html="", table_text="",
             subject=f"Re: {m['subject']}",
-            opening=(f"Dear {m['to_name']},\n\nThank you for your question about {m['ref']}.\n\n"
+            opening=(f"Dear {m['to_name']},\n\nThank you for your reply about {m['ref']}. You asked: \"{q}\"\n\n"
                      "[ANSWER: the planner writes the answer here]"),
             closing="Kind regards,\nReplenishment team"), use_llm))
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),

@@ -179,15 +179,21 @@ def page_upload():
 def page_plan():
     st.header("Plan and alerts")
     rid = latest_run_picker("plan_run")
-    pos = store.run_table(rid, "positions")
-    pos_ = store.run_table(rid, "purchase_orders")
-    tr = store.run_table(rid, "transfers")
-    ov = store.run_table(rid, "overstock")
-    lines = store.run_table(rid, "order_lines")
+    def day(df):                                     # show dates as YYYY-MM-DD, not ISO timestamps
+        for col in [c_ for c_ in df.columns if c_.endswith("_date") or c_ in ("delivery_by", "arrival")]:
+            df[col] = df[col].astype("string").str[:10]
+        return df
+    pos = day(store.run_table(rid, "positions"))
+    pos_ = day(store.run_table(rid, "purchase_orders"))
+    tr = day(store.run_table(rid, "transfers"))
+    ov = day(store.run_table(rid, "overstock"))
+    lines = day(store.run_table(rid, "order_lines"))
     c = st.columns(3)
     c[0].metric("Run out before delivery", int((pos.status == "CRITICAL").sum()))
     c[1].metric("Need reorder", int((pos.status == "REORDER").sum()))
-    c[2].metric("Overstocked", int((pos.status == "OVERSTOCK").sum()))
+    c[2].metric("Overstocked", int((pos.status == "OVERSTOCK").sum()),
+                help=f"Above {store.settings().get('healthy_weeks', 6):g} weeks of supply. Store-to-store transfers use "
+                     f"some of this stock; the overstock plan lists the {len(ov)} positions still over after transfers.")
     c = st.columns(3)
     c[0].metric("Purchase orders", len(pos_))
     c[1].metric("PO value", money(pos_.total.sum()) if len(pos_) else "$0")
@@ -273,8 +279,8 @@ def page_review():
         head = f"{'↩️ ' if msg['status'] == 'returned' else ''}{KIND_LABEL.get(msg['kind'])} · {msg['subject']}"
         with st.expander(head):
             edits = show_message(msg, editable=True)
-            b1, b2, b3 = st.columns([1, 1, 3])
-            label = "Approve & submit to line manager" if msg["needs_manager"] else "Approve & send"
+            b1, b2, b3 = st.columns([2, 1, 3])
+            label = "Approve → line manager" if msg["needs_manager"] else "Approve & send"
             if b1.button(label, key=f"a{msg['id']}", type="primary"):
                 changed = {k: v for k, v in edits.items() if v != msg[k]}
                 try:

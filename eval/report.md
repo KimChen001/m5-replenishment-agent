@@ -1,19 +1,19 @@
 # Evaluation report
 
-Generated 2026-11-24 20:10 with LLM `deepseek-chat`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
+Generated 2026-11-24 22:00 with LLM `deepseek-chat`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
 
 ## 1. Field matching
 
 20 workbooks built from the demo data with sheets and columns renamed from realistic variants (English synonyms, abbreviations, Chinese headers, lead time in weeks), shuffled column order, extra columns, and in every seventh workbook a required column removed. The answer key says which column each field should map to.
 
-- rules only: 3 s
-- rules + LLM: 12 s
+- rules only: 4 s
+- rules + LLM: 13 s
 
 Share of field decisions (each workbook has 29 fields plus one unit check):
 
 | Mode | right, automatic | right, needs confirm | absent, flagged | missed, sent to reviewer | wrong, caught by review | WRONG, silent |
 |---|---:|---:|---:|---:|---:|---:|
-| rules + LLM | 90.2% | 1.2% | 0.3% | 8.3% | 0.0% | 0.0% |
+| rules + LLM | 90.3% | 0.7% | 0.3% | 8.6% | 0.0% | 0.0% |
 | rules only | 82.5% | 0.0% | 0.3% | 17.2% | 0.0% | 0.0% |
 
 Right without any human step = 'right, automatic'. Everything except 'WRONG, silent' is either right or put in front of the reviewer before the agent runs.
@@ -28,9 +28,9 @@ Headers most often left unmatched (sent to the reviewer):
 - rules only: `Branch` (5×)
 - rules only: `Rep` (5×)
 - rules + LLM: `Account Manager` (4×)
-- rules + LLM: `Attn` (4×)
 - rules only: `Admin Fee` (4×)
 - rules only: `Account Manager` (4×)
+- rules only: `Report Date` (4×)
 - rules only: `Shop` (4×)
 
 ## 2. Replenishment logic
@@ -69,15 +69,17 @@ Fix: names and email addresses are now checked at upload. The same workbook is b
 
 ## 4. Reading supplier replies
 
-24 hand-labelled replies to purchase order PO-20160331-SUP-C, including Chinese, a delay without a date, mixed messages and an injected instruction.
+27 hand-labelled replies to purchase order PO-20160331-SUP-C, including Chinese, a delay without a date, replies that carry a shortfall, a new date and a question at once, and an injected instruction. 'Question caught': a reply that asks something gets an answer draft, and one that does not, does not.
 
-| Reader | Intent right | Date right | Quantities right | Everything right |
-|---|---:|---:|---:|---:|
-| LLM | 100% | 100% | 100% | 100% |
-| rules | 88% | 88% | 83% | 67% |
+| Reader | Intent right | Date right | Quantities right | Question caught | Everything right |
+|---|---:|---:|---:|---:|---:|
+| LLM | 100% | 100% | 100% | 100% | 100% |
+| rules | 85% | 85% | 78% | 100% | 63% |
 
-## 5. Problems found by this evaluation, and what changed
+## 5. Problems found by this evaluation and by end-to-end testing, and what changed
 
+- A reply that combined a shortfall, a new date and a question was read as one intent, so the stores were not told about the new date and the question got no answer draft. The reader now extracts every part, and each part gets its own follow-up draft (store update, note to the manager, answer to the supplier).
+- Processing a reply crashed when an older sent order had no stored Message-ID (pandas reads the empty value as NaN, which counts as true). Matching now checks that the ID is text.
 - A header that contains a field's name but describes a statistic of it ('Forecast Deviation') was matched to the forecast itself, silently. Matching now refuses word-containment when the extra words are statistics (deviation, std, error, …), and 'forecast deviation' is a synonym of the error SD.
 - Asked a question by a supplier, the LLM answered it on the company's behalf ('Yes, we can take delivery before 10am'). Answers now carry an [ANSWER] placeholder that only a person can fill, and approval is blocked until it is replaced; the drafting prompt also forbids commitments.
 - Instructions hidden in a supplier or contact name reached the draft through the greeting. Names and emails are now validated at upload.

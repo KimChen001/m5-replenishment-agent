@@ -28,7 +28,7 @@ flowchart LR
 | Field matching | A saved mapping if this file layout was confirmed before; otherwise rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent; a layout is confirmed once, then reused |
 | Stock-outs, reorders, overstock, order sizes, transfers, costs | Code (`agent/engine.py`): stock projection, safety stock = z × forecast-error SD × √lead time, order-up-to with MOQ and case rounding, 6 weeks of supply as the overstock line | Every number in an email is reproducible |
 | Email wording | The LLM writes subject, opening and closing; code writes the tables; any number not in the plan sends the draft back to the template | The LLM cannot change a quantity or a date |
-| Supplier replies | The LLM extracts intent, new date and quantity changes; code checks the date and that items are on the order | Replies become status updates and drafts, not actions |
+| Supplier replies | The LLM extracts the intent, a new date, quantity changes and any question; code checks the date and that items are on the order | One reply can carry several things: each gets its own draft (store update, note to the manager, answer for a person to write) |
 
 ## Roles
 
@@ -67,9 +67,9 @@ Sign in as the operator and click **Use demo (clean)** or **Use demo (messy)**. 
 | Planning logic, 10 hand-checked scenarios | 10 of 10 |
 | Email wording, 48 drafts | LLM wording passed the number check 100% |
 | Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; blocked at upload after it |
-| Supplier replies, 24 labelled (incl. Chinese and an injected instruction) | LLM everything right 100%; keyword rules 67% |
+| Supplier replies, 27 labelled (incl. Chinese, replies with a shortfall, a new date and a question at once, and an injected instruction) | LLM everything right 100%; keyword rules 63% |
 
-The report also lists the problems the evaluation found and what changed, such as the LLM answering a supplier's question on the company's behalf (answers now need a person).
+The report also lists the problems the evaluation and end-to-end testing found and what changed, such as the LLM answering a supplier's question on the company's behalf (answers now need a person) and a mixed reply getting only one follow-up.
 
 ## Limitations
 
