@@ -272,24 +272,151 @@ def template(user=Depends(current_user)):
 
 # ---------------- inbox ----------------
 TABS = {"needs": None, "waiting": ["pending_manager", "approved_waiting"], "done": ["sent", "rejected", "send_failed"]}
+ROLE_TO = {"supplier": "Supplier", "store_team": "Store", "manager": "Line manager", "merchandising": "Merchandising"}
+INTENT = {"confirmed": "Confirmed", "delay": "Delivery delayed", "quantity_change": "Ships less",
+          "cannot_supply": "Cannot supply", "question": "Asked a question", "other": "Replied", "unmatched": "Not matched"}
+
+
+def counterpart(r: dict) -> str:
+    """Who a message goes to, in plain words."""
+    role = ROLE_TO.get(r.get("recipient_role"), r.get("recipient_role") or "")
+    f = json.loads(r.get("facts") or "{}")
+    if r.get("recipient_role") == "supplier":
+        return f"{role} · {f.get('supplier') or r.get('to_name')}"
+    if r.get("recipient_role") == "store_team":
+        return f"{role} · {f.get('store') or f.get('from_store') or r.get('to_name')}"
+    return role
+
+
+def _reply_card(x: dict, msgs: pd.DataFrame) -> dict:
+    """A supplier reply as an incoming item: who, which order, what the agent read, what it did."""
+    po = msgs[msgs.id == x.get("matched_message")] if len(msgs) else msgs
+    po_row = po.iloc[0].to_dict() if len(po) else None
+    f = json.loads(po_row["facts"]) if po_row else {}
+    ids = json.loads(x.get("actions") or "[]")
+    fu = msgs[msgs.id.isin(ids)] if len(msgs) else msgs
+    open_ = fu[fu.status.isin(["draft", "returned", "pending_manager"])] if len(fu) else fu
+    status = "unmatched" if po_row is None else "needs" if len(open_) else "handled"
+    label = {"needs": f"{len(open_)} follow-up(s) need a person", "handled": "Handled",
+             "unmatched": "Couldn't match it to an order"}[status]
+    return {"id": int(x["id"]), "direction": "in", "received_at": x.get("received_at"), "source": x.get("source"),
+            "from": x.get("from_addr"), "supplier": f.get("supplier") or x.get("from_addr"),
+            "po": po_row["ref"] if po_row else None, "po_message_id": int(po_row["id"]) if po_row else None,
+            "intent": x.get("intent"), "intent_label": INTENT.get(x.get("intent"), x.get("intent")),
+            "summary": x.get("summary"), "new_date": x.get("new_date"), "status": status, "status_label": label,
+            "follow_ups": int(len(fu)), "open": int(len(open_))}
 
 
 @app.get("/api/inbox")
-def inbox(tab: str = "needs", user=Depends(current_user)):
+def inbox(tab: str = "needs", box: str = "out", user=Depends(current_user)):
     m = store.messages()
+    if box == "in":
+        r = store.replies()
+        cards = [_reply_card(x, m) for x in r.to_dict("records")] if len(r) else []
+        counts = {"needs": sum(c["status"] in ("needs", "unmatched") for c in cards),
+                  "handled": sum(c["status"] == "handled" for c in cards), "all": len(cards)}
+        sel = cards if tab == "all" else [c for c in cards if (c["status"] == "handled") == (tab == "handled")]
+        return clean({"items": sel, "counts": counts, "box": "in", "mail": "dry run" if mailer.dry_run() else "live"})
     if not len(m):
-        return {"items": [], "counts": {}}
+        return {"items": [], "counts": {}, "box": "out"}
     s = store.settings()
     needs = brief.NEEDS[user["role"]]
     sel = {"needs": m.status.isin(needs), "waiting": m.status.isin(TABS["waiting"]) & ~m.status.isin(needs),
            "done": m.status.isin(TABS["done"])}
     counts = {k: int(v.sum()) for k, v in sel.items()}
     q = m[sel.get(tab, sel["needs"])].sort_values("id", ascending=False).head(200)
-    items = [{**brief.describe(r, s), "status_label": STATUS.get(r["status"], r["status"]),
-              "by_agent": r.get("submitted_by") == "agent"} for r in q.to_dict("records")]
+    items = [{**brief.describe(r, s), "status_label": STATUS.get(r["status"], r["status"]), "direction": "out",
+              "counterpart": counterpart(r), "by_agent": r.get("submitted_by") == "agent"} for r in q.to_dict("records")]
     if tab == "needs":
         items.sort(key=lambda c: -c["rank"])
-    return clean({"items": items, "counts": counts})
+    return clean({"items": items, "counts": counts, "box": "out"})
+
+
+@app.get("/api/replies/{rid}")
+def reply_detail(rid: int, user=Depends(current_user)):
+    r = store.replies()
+    x = r[r.id == rid] if len(r) else r
+    if x.empty:
+        raise HTTPException(404, "Not found")
+    x = x.iloc[0].to_dict()
+    m = store.messages()
+    card = _reply_card(x, m)
+    ids = json.loads(x.get("actions") or "[]")
+    s = store.settings()
+    follow = [{**brief.describe(r_, s), "status_label": STATUS.get(r_["status"], r_["status"]),
+               "counterpart": counterpart(r_), "by_agent": r_.get("submitted_by") == "agent"}
+              for r_ in m[m.id.isin(ids)].to_dict("records")]
+    return clean({**card, "subject": x.get("subject"), "body": x.get("body"), "method": x.get("method"),
+                  "changes": json.loads(x.get("changes") or "[]"), "follow": follow})
+
+
+@app.get("/api/threads")
+def threads(user=Depends(current_user)):
+    """One thread per purchase order: what we sent, what the supplier said, what followed."""
+    m = store.messages()
+    if not len(m):
+        return {"items": []}
+    r = store.replies()
+    out = []
+    for po in m[m.kind == "supplier_po"].sort_values("id", ascending=False).to_dict("records"):
+        f = json.loads(po["facts"])
+        rs = r[r.matched_message == po["id"]] if len(r) else r
+        kids = m[(m.parent_message == po["id"]) | ((m.run_id == po["run_id"]) & (m.depends_on == po["ref"]))]
+        open_ = (int(kids.status.isin(["draft", "returned", "pending_manager"]).sum())
+                 + int(po["status"] in ("draft", "returned", "pending_manager")))
+        last = max([po.get("updated_at") or ""] + kids.updated_at.fillna("").tolist()
+                   + (rs.received_at.fillna("").tolist() if len(rs) else []))
+        out.append({"po_message_id": int(po["id"]), "po": po["ref"], "run_id": int(po["run_id"]),
+                    "supplier": f.get("supplier"), "value": brief.money(f.get("total", 0)), "units": f.get("units"),
+                    "status": po["status"], "status_label": STATUS.get(po["status"], po["status"]),
+                    "supplier_status": po.get("supplier_status"), "replies": int(len(rs)),
+                    "messages": int(len(kids)) + 1, "open": open_, "last": last})
+    return clean({"items": out})
+
+
+@app.get("/api/threads/{po_id}")
+def thread(po_id: int, user=Depends(current_user)):
+    m = store.messages()
+    po = m[m.id == po_id]
+    if po.empty:
+        raise HTTPException(404, "Not found")
+    po = po.iloc[0].to_dict()
+    r = store.replies()
+    s = store.settings()
+    ev = []
+
+    def out_ev(x, label):
+        c = brief.describe(x, s)
+        at = x.get("sent_at") if isinstance(x.get("sent_at"), str) and x.get("sent_at") else x.get("created_at")
+        ev.append({"at": at, "direction": "out", "label": label, "id": int(x["id"]),
+                   "title": c["title"], "why": c["why"], "to": counterpart(x), "status": x["status"],
+                   "status_label": STATUS.get(x["status"], x["status"]), "by_agent": x.get("submitted_by") == "agent",
+                   "kind": x["kind"], "value": c["value"]})
+
+    # story order: the order, its store notices, then each supplier reply followed by what it triggered
+    out_ev(po, "Purchase order")
+    for x in m[(m.run_id == po["run_id"]) & (m.depends_on == po["ref"])].to_dict("records"):
+        out_ev(x, "Delivery notice")
+    labels = {"store_update": "Delivery change to store", "supplier_issue": "Note to line manager",
+              "supplier_answer": "Answer to supplier", "transfer": "Cover transfer"}
+    placed = set()
+    rs = r[r.matched_message == po_id].sort_values("id") if len(r) else r
+    for x in (rs.to_dict("records") if len(rs) else []):
+        ev.append({"at": x["received_at"], "direction": "in", "label": "Supplier reply", "reply_id": int(x["id"]),
+                   "title": x.get("summary") or "Supplier replied", "body": x.get("body"),
+                   "intent_label": INTENT.get(x.get("intent"), x.get("intent")),
+                   "to": f"From {x.get('from_addr')}", "status": "received", "status_label": "Received"})
+        ids = json.loads(x.get("actions") or "[]")
+        for y in m[m.id.isin(ids)].sort_values("id").to_dict("records"):
+            out_ev(y, labels.get(y["kind"], "Follow-up"))
+            placed.add(int(y["id"]))
+    for y in m[(m.parent_message == po_id) & ~m.id.isin(list(placed))].to_dict("records"):
+        out_ev(y, labels.get(y["kind"], "Follow-up"))
+    f = json.loads(po["facts"])
+    return clean({"po": po["ref"], "supplier": f.get("supplier"), "value": brief.money(f.get("total", 0)),
+                  "delivery_by": f.get("delivery_by"), "supplier_status": po.get("supplier_status"),
+                  "supplier_note": po.get("supplier_note"), "status_label": STATUS.get(po["status"], po["status"]),
+                  "events": ev})
 
 
 @app.get("/api/messages/{mid}")
@@ -427,6 +554,21 @@ def simulate_reply(body: SimReply, user=Depends(current_user)):
     try:
         out = workflow.process_reply(user, {"subject": f"Re: {body.po}", "body": body.text,
                                             "from_addr": po.iloc[-1].to_addr}, "simulated", use_llm=llm.available())
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
+    return clean(out)
+
+
+@app.post("/api/replies")
+def add_supplier_message(body: SimReply, user=Depends(current_user)):
+    """A supplier message that reached us another way (phone, another inbox): pasted in and read like any reply."""
+    m = store.messages(status="sent")
+    po = m[(m.kind == "supplier_po") & (m.ref == body.po)]
+    if po.empty:
+        raise HTTPException(400, "That order has not been sent.")
+    try:
+        out = workflow.process_reply(user, {"subject": f"Re: {body.po}", "body": body.text,
+                                            "from_addr": po.iloc[-1].to_addr}, "pasted", use_llm=llm.available())
     except NotAllowed as e:
         raise HTTPException(400, str(e))
     return clean(out)

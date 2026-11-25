@@ -266,7 +266,7 @@ def _draft(run_id, parent_id, d: dict, use_llm: bool) -> int:
 
 def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True) -> dict:
     """Match a reply to its purchase order, read it, update the PO and draft the follow-ups for review."""
-    if source == "simulated":
+    if source in ("simulated", "pasted"):
         require(user, "review")
     msgs = store.messages(status="sent")
     m = inbox.match(reply, msgs[msgs.kind == "supplier_po"])
