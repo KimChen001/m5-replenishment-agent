@@ -80,14 +80,47 @@ def go(p):
     st.session_state.nav = p
 
 
+NAV_ICON = {"Home": ":material/home:", "Upload & match": ":material/upload_file:", "Plan & alerts": ":material/insights:",
+            "Review drafts": ":material/edit_note:", "Approvals": ":material/task_alt:",
+            "Supplier inbox": ":material/inbox:", "Operations": ":material/monitoring:",
+            "Activity": ":material/history:", "Users & settings": ":material/settings:"}
+ROLE_LABEL = {"operator": "Operator", "line_manager": "Line manager", "admin": "Admin"}
+_all = store.messages()
+waiting = int((_all.status == "pending_manager").sum()) if len(_all) else 0
+to_review_all = int(_all.status.isin(["draft", "returned"]).sum()) if len(_all) else 0
+mine = {"operator": to_review_all, "line_manager": waiting, "admin": to_review_all + waiting}[role]
+
+
+def sign_out():
+    store.log(user, "signed out")
+    st.session_state.clear()
+
+
 with st.sidebar:
-    st.markdown(f"**{user['display_name']}**  \n`{role}`")
-    waiting = len(store.messages(status="pending_manager"))
+    ui.brand()
     if st.session_state.get("nav") not in PAGES[role]:
         st.session_state.nav = PAGES[role][0]
     page = st.radio("Go to", PAGES[role], label_visibility="collapsed", key="nav",
-                    format_func=lambda p: f"{p} ({waiting})" if p == "Approvals" and waiting else p)
-    with st.expander("Change my password"):
+                    format_func=lambda p: f"{NAV_ICON.get(p, '')}  {p}" + (f"  ({waiting})" if p == "Approvals" and waiting else ""))
+    with st.container(key="sidebottom"):
+        st.caption("Mail: " + ("dry run, saved to outbox/" if mailer.dry_run() else "live, from the agent mailbox"))
+        st.caption("LLM: " + (llm.model_name() if llm.available() else "off, templates only"))
+        st.button("Sign out", icon=":material/logout:", key="signout", on_click=sign_out, width="stretch")
+        st.markdown("<div class='copy'>© 2026 Replenishment Agent · 15.071</div>", unsafe_allow_html=True)
+
+# ---------------- top bar ----------------
+_runs = store.runs()
+tl, tr_ = st.columns([3, 2], vertical_alignment="center")
+with tl:
+    st.markdown(f"<div class='ws'><b>Replenishment workspace</b><span>" +
+                (f"Latest run {_runs.iloc[0].id} · stock as of {_runs.iloc[0].snapshot_date} · {_runs.iloc[0].source_name}"
+                 if len(_runs) else "No agent run yet") + "</span></div>", unsafe_allow_html=True)
+with tr_:
+    a_, b_ = st.columns([5, 1], vertical_alignment="center")
+    with a_:
+        ui.user_chip(str(user["display_name"]).split(" (")[0], ROLE_LABEL.get(role, role), mine)
+    with b_.popover("", icon=":material/manage_accounts:"):
+        st.markdown(f"**{user['display_name']}**  \n{user.get('email') or user['username']}")
         with st.form("pw"):
             old = st.text_input("Current password", type="password")
             new = st.text_input("New password", type="password")
@@ -102,13 +135,7 @@ with st.sidebar:
                     st.success("Password changed.")
                 else:
                     st.error("Current password is wrong.")
-    st.divider()
-    st.caption("Mail: " + ("**dry run**, saved to outbox/" if mailer.dry_run() else "**live**, sending from the agent mailbox"))
-    st.caption("LLM: " + (f"`{llm.model_name()}`" if llm.available() else "off, templates only"))
-    if st.button("Sign out"):
-        store.log(user, "signed out")
-        st.session_state.clear()
-        st.rerun()
+        st.button("Sign out", icon=":material/logout:", key="signout2", on_click=sign_out)
 
 
 def latest_run_picker(key):
@@ -479,71 +506,82 @@ def home():
     h = datetime.now().hour
     greet = "Good morning" if h < 12 else "Good afternoon" if h < 18 else "Good evening"
     name = str(user["display_name"]).split(" (")[0].split()[0]
-    m = store.messages()
-    runs = store.runs()
-    to_review = int(m.status.isin(["draft", "returned"]).sum()) if len(m) else 0
-    to_approve = int((m.status == "pending_manager").sum()) if len(m) else 0
-    head, act = st.columns([1, 1], vertical_alignment="bottom")
-    with head, st.container(key="hello"):
-        st.markdown(f"## {greet}, {name}")
-        st.caption(f"Latest run: stock as of {runs.iloc[0].snapshot_date}, {runs.iloc[0].source_name}, "
-                   f"{ui.ago(runs.iloc[0].created_at)}" if len(runs) else "No agent run yet.")
-    with act, st.container(key="acts"):
-        b = st.columns(3)
-        if role in workflow.CAN["run"]:
-            b[0].button("Upload workbook", on_click=go, args=("Upload & match",), width="stretch")
+    m, runs, r = _all, _runs, store.replies()
+    to_review = to_review_all
+    rid = int(runs.iloc[0].id) if len(runs) else None
+    pos = store.run_table(rid, "positions") if rid else pd.DataFrame()
+    pos_ = store.run_table(rid, "purchase_orders") if rid else pd.DataFrame()
+    st.markdown(f"<div class='greet'>{greet}, {name}</div><div class='greet-sub'>"
+                f"{'Here is what the agent found in the latest run.' if rid else 'Upload a workbook to start.'}</div>",
+                unsafe_allow_html=True)
+
+    row = st.columns([2, 1], gap="medium")
+    with row[0], st.container(key="card_today"):
+        ui.card_title("clock-and-home", f"Latest run · stock as of {runs.iloc[0].snapshot_date}" if rid else "Latest run")
+        ui.tiles([("g", "Run out before delivery", int((pos.status == "CRITICAL").sum()) if len(pos) else "–",
+                   "item-store positions"),
+                  ("l", "Sales at risk", money(pos.lost_sales_risk.sum()) if len(pos) else "–", "before new stock arrives"),
+                  ("m", "Purchase orders", f"{len(pos_)} · {money(pos_.total.sum())}" if len(pos_) else "–",
+                   "orders · total value")])
+    with row[1], st.container(key="card_queue"):
+        ui.card_title("box-check", "Waiting for you")
+        st.markdown(f"<div class='bigq'>{mine}</div><div class='greet-sub'>"
+                    + {"operator": "drafts to review", "line_manager": "items to approve",
+                       "admin": f"{to_review} drafts · {waiting} approvals"}[role] + "</div>", unsafe_allow_html=True)
         if role in ("operator", "admin"):
-            b[1].button(f"Review drafts ({to_review})", on_click=go, args=("Review drafts",), width="stretch")
+            st.button("Review drafts", on_click=go, args=("Review drafts",), type="primary", width="stretch",
+                      icon=":material/edit_note:")
         if role in ("line_manager", "admin"):
-            b[2].button(f"Approvals ({to_approve})", on_click=go, args=("Approvals",), type="primary", width="stretch")
-        elif role == "operator":
-            b[2].button("Plan & alerts", on_click=go, args=("Plan & alerts",), type="primary", width="stretch")
-    pos = store.run_table(int(runs.iloc[0].id), "positions") if len(runs) else pd.DataFrame()
-    r = store.replies()
-    k = st.columns(4)
-    ui.kpi(k[0], "bell", "Run out before delivery", int((pos.status == "CRITICAL").sum()) if len(pos) else "–",
-           "Item-store positions that run out before a new order can arrive (latest run)")
-    ui.kpi(k[1], "money", "Sales at risk", money(pos.lost_sales_risk.sum()) if len(pos) else "–",
-           "Expected lost sales before the planned stock arrives (latest run)")
-    ui.kpi(k[2], "mail", "Drafts to review · to approve", f"{to_review} · {to_approve}")
-    ui.kpi(k[3], "chat", "Supplier replies", len(r),
-           "; ".join(f"{v} {i}" for i, v in r.intent.value_counts().items()) if len(r) else None)
-    left, right = st.columns([2, 1], gap="medium")
-    with left:
-        with st.container(border=True, key="wide"):
-            ui.panel_header("bell", "Needs attention")
-            if len(pos):
-                a = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False).head(8).copy()
-                a["plan"] = [" + ".join(x for x in [f"transfer {int(t)}" if t > 0 else "", f"order {int(o)}" if o > 0 else ""]
-                                        if x) or "–" for t, o in zip(a.transfer_in, a.order_units)]
-                a["stockout_date"] = a.stockout_date.astype("string").str[:10]
-                st.dataframe(a[["item_id", "store_id", "stockout_date", "days_of_supply", "lost_sales_risk", "plan"]],
-                             hide_index=True, width="stretch", column_config={
-                                 "item_id": "Item", "store_id": "Store", "stockout_date": "Runs out",
-                                 "days_of_supply": st.column_config.NumberColumn("Days of supply", format="%.1f"),
-                                 "lost_sales_risk": st.column_config.ProgressColumn(
-                                     "Sales at risk", format="$%.0f", min_value=0,
-                                     max_value=float(max(a.lost_sales_risk.max(), 1))),
-                                 "plan": "Agent's plan"})
-                st.button("Open plan & alerts →", on_click=go, args=("Plan & alerts",), type="tertiary")
-            else:
-                st.caption("Upload a workbook and run the agent to see alerts here.")
-        with st.container(border=True):
-            ui.panel_header("box-check", "Waiting for a person")
-            q = m[m.status.isin(["draft", "returned", "pending_manager", "approved_waiting"])] if len(m) else m
-            if len(q):
-                t = (q.assign(kind=q.kind.map(KIND_LABEL), status=q.status.map(STATUS_LABEL))
-                       .groupby(["kind", "status"]).size().rename("emails").reset_index())
-                st.dataframe(t, hide_index=True, width="stretch",
-                             column_config={"kind": "Email", "status": "Status", "emails": "Count"})
-            else:
-                st.caption("Nothing waiting.")
-    with right:
-        with st.container(border=True):
-            ui.panel_header("chat", "Recent activity")
-            au = store.audit(60)
-            ui.feed(au[~au.action.isin(["signed in", "signed out"])].head(9).to_dict("records"))
-            st.button("Full activity log →", on_click=go, args=("Activity",), type="tertiary")
+            st.button("Open approvals", on_click=go, args=("Approvals",), type="primary", width="stretch",
+                      icon=":material/task_alt:")
+        if role in workflow.CAN["run"]:
+            st.button("Upload workbook", on_click=go, args=("Upload & match",), width="stretch",
+                      icon=":material/upload_file:")
+
+    row = st.columns([2, 1], gap="medium")
+    with row[0], st.container(key="card_attention"):
+        ui.card_title("bell", "Needs attention")
+        if len(pos):
+            a = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False).head(6).copy()
+            a["plan"] = [" + ".join(x for x in [f"transfer {int(t)}" if t > 0 else "", f"order {int(o)}" if o > 0 else ""]
+                                    if x) or "–" for t, o in zip(a.transfer_in, a.order_units)]
+            a["stockout_date"] = a.stockout_date.astype("string").str[:10]
+            st.dataframe(a[["item_id", "store_id", "stockout_date", "days_of_supply", "lost_sales_risk", "plan"]],
+                         hide_index=True, width="stretch", column_config={
+                             "item_id": "Item", "store_id": "Store", "stockout_date": "Runs out",
+                             "days_of_supply": st.column_config.NumberColumn("Days of supply", format="%.1f"),
+                             "lost_sales_risk": st.column_config.ProgressColumn(
+                                 "Sales at risk", format="$%.0f", min_value=0,
+                                 max_value=float(max(a.lost_sales_risk.max(), 1))),
+                             "plan": "Agent's plan"})
+            st.button("Open plan & alerts →", on_click=go, args=("Plan & alerts",), type="tertiary")
+        else:
+            st.caption("Upload a workbook and run the agent to see alerts here.")
+    with row[1], st.container(key="card_deliveries"):
+        ui.card_title("truck", "Deliveries")
+        rows = []
+        if len(pos_):
+            po_msg = m[(m.run_id == rid) & (m.kind == "supplier_po")].set_index("ref").status.to_dict() if len(m) else {}
+            pill = {"sent": ("Sent", "sent"), "pending_manager": ("Manager", "wait"), "returned": ("Returned", "wait"),
+                    "rejected": ("Rejected", "bad"), "send_failed": ("Failed", "bad")}
+            for po in pos_.sort_values("delivery_date").itertuples():
+                stt, cls = pill.get(po_msg.get(po.po_id), ("Draft", "draft"))
+                rows.append({"date": po.delivery_date, "supplier": po.supplier_name, "status": stt, "pill": cls,
+                             "note": f"{int(po.units)} units · {money(po.total)}"})
+        ui.deliveries(rows)
+
+    row = st.columns([2, 1], gap="medium")
+    with row[0], st.container(key="card_health"):
+        ui.card_title("package-up", "Stock health across item-store positions")
+        if len(pos):
+            ui.status_bars(pos.status.value_counts().to_dict())
+        else:
+            st.caption("No run yet.")
+    with row[1], st.container(key="card_activity"):
+        ui.card_title("chat", "Recent activity")
+        au = store.audit(60)
+        ui.feed(au[~au.action.isin(["signed in", "signed out"])].head(6).to_dict("records"))
+        st.button("Full activity log →", on_click=go, args=("Activity",), type="tertiary")
 
 
 # ---------------- activity ----------------

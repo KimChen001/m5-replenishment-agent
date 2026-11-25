@@ -3,7 +3,7 @@
 base = "light"
 primaryColor = "#1e8a52"
 linkColor = "#1e8a52"
-backgroundColor = "#f7fbf8"
+backgroundColor = "#f4f8f5"
 secondaryBackgroundColor = "#edf6f0"
 textColor = "#12291c"
 borderColor = "#cfe3d6"
@@ -15,8 +15,13 @@ buttonRadius = "0.5rem"
 showWidgetBorder = true
 
 [theme.sidebar]
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f2f8f4"
+backgroundColor = "#14532d"
+secondaryBackgroundColor = "#1c6a3c"
+textColor = "#e6f4eb"
+borderColor = "#2a7a50"
+
+[client]
+toolbarMode = "minimal"
 
 [server]
 headless = true

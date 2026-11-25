@@ -10,8 +10,11 @@ from pathlib import Path
 import streamlit as st
 
 # bright green theme (keep in step with .streamlit/config.toml)
-P = {"page": "#f7fbf8", "panel": "#edf6f0", "active": "#d8efe0", "text": "#12291c", "muted": "#557062",
-     "border": "#cfe3d6", "accent": "#1e8a52", "icon_dark": "#1e8a52", "icon_light": "#a6e3be"}
+P = {"page": "#f4f8f5", "panel": "#edf6f0", "active": "#d8efe0", "text": "#12291c", "muted": "#557062",
+     "border": "#dbe9df", "accent": "#1e8a52", "icon_dark": "#1e8a52", "icon_light": "#a6e3be"}
+SB = {"bg": "#14532d", "text": "#e6f4eb", "muted": "#9cc9ad", "hover": "#1c6a3c"}          # sidebar
+STATUS = [("CRITICAL", "Runs out before delivery", "#e0644f"), ("REORDER", "Reorder now", "#e3a23a"),
+          ("OK", "Healthy", "#1e8a52"), ("OVERSTOCK", "Overstocked", "#5b8bd9"), ("NO DATA", "No forecast", "#9aa8a0")]
 ICONS = Path(__file__).resolve().parent / "assets" / "icons"
 
 # the workflow, in order: (page, short name, what happens, icon)
@@ -27,13 +30,13 @@ def pal() -> dict:
 
 
 @lru_cache(maxsize=None)
-def icon(name: str, size: int = 28) -> str:
-    """Inline SVG in the theme's two tones."""
+def icon(name: str, size: int = 28, dark: str | None = None, light: str | None = None) -> str:
+    """Inline SVG in two tones (the theme's by default)."""
     try:
         svg = (ICONS / f"{name}.svg").read_text(encoding="utf-8")
     except OSError:
         return ""
-    svg = svg.replace("{DARK}", P["icon_dark"]).replace("{LIGHT}", P["icon_light"])
+    svg = svg.replace("{DARK}", dark or P["icon_dark"]).replace("{LIGHT}", light or P["icon_light"])
     return svg.replace("<svg ", f'<svg width="{size}" height="{size}" style="flex:none" ', 1)
 
 
@@ -85,6 +88,87 @@ h1, h2, h3 {{ letter-spacing: -0.01em; }}
 .feed:last-child {{ border-bottom: none; }}
 .feed .dot {{ width: 8px; height: 8px; margin-top: 7px; flex: none; background: {p['accent']}; border-radius: 50%; }}
 .feed .m {{ color: {p['muted']}; font-size: 0.8rem; }}
+[data-testid="stToolbar"] {{ display: none; }}
+[data-testid="stHeader"] {{ background: transparent; height: 2.2rem; }}
+
+/* ---------- sidebar: brand, icon nav with the selected item reaching into the page, sign-out at the bottom ---------- */
+[data-testid="stSidebar"] {{ background: {SB['bg']}; border-right: none; }}
+[data-testid="stSidebar"] p, [data-testid="stSidebar"] span, [data-testid="stSidebar"] small,
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {{ color: {SB['text']}; }}
+[data-testid="stSidebarUserContent"] {{ padding: 0 0 1rem 1.1rem; }}
+[data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {{ min-height: calc(100vh - 4.5rem); }}
+.brand {{ display: flex; align-items: center; gap: 10px; margin: 0 1.1rem 26px 4px; }}
+.brand b {{ display: block; font-size: 1.3rem; color: #fff; letter-spacing: -0.01em; }}
+.brand span {{ font-size: 0.78rem; color: {SB['muted']} !important; }}
+[data-testid="stSidebar"] [data-testid="stRadio"], [data-testid="stSidebar"] [role="radiogroup"],
+[data-testid="stSidebar"] [role="radiogroup"] > div {{ width: 100%; }}
+[data-testid="stSidebar"] [role="radiogroup"] {{ gap: 4px; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] {{ width: 100%; padding: 11px 16px; margin: 0;
+  border-radius: 14px 0 0 14px; position: relative; cursor: pointer; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:first-child:not([data-testid]) {{ display: none; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover {{ background: {SB['hover']}; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p {{ font-size: 0.97rem; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] {{ background: {p['page']}; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p,
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] span {{ color: {p['accent']} !important; font-weight: 600; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"]::before,
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"]::after {{ content: ""; position: absolute;
+  right: 0; width: 16px; height: 16px; pointer-events: none; }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"]::before {{ top: -16px;
+  background: radial-gradient(circle at 0 0, transparent 15.5px, {p['page']} 16px); }}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"]::after {{ bottom: -16px;
+  background: radial-gradient(circle at 0 100%, transparent 15.5px, {p['page']} 16px); }}
+[data-testid="stLayoutWrapper"]:has(> .st-key-sidebottom), .st-key-sidebottom {{ margin-top: auto; }}
+.st-key-sidebottom {{ padding-right: 1.1rem; }}
+.st-key-sidebottom button {{ background: #fff !important; border: none !important; }}
+.st-key-sidebottom button p, .st-key-sidebottom button span {{ color: {p['text']} !important; font-weight: 600; }}
+.copy {{ font-size: 0.75rem; color: {SB['muted']}; margin-top: 6px; }}
+
+/* ---------- top bar ---------- */
+.ws b {{ font-size: 1.15rem; }}
+.ws span {{ display: block; color: {p['muted']}; font-size: 0.82rem; }}
+.userchip {{ display: flex; align-items: center; justify-content: flex-end; gap: 14px; }}
+.userchip .bell {{ position: relative; display: flex; }}
+.userchip .bell i {{ position: absolute; top: -6px; right: -8px; background: #e0644f; color: #fff; font-style: normal;
+  font-size: 0.68rem; font-weight: 700; border-radius: 9px; padding: 1px 5px; }}
+.userchip .avatar {{ width: 38px; height: 38px; border-radius: 50%; background: {p['accent']}; color: #fff;
+  display: flex; align-items: center; justify-content: center; font-weight: 700; }}
+.userchip b {{ display: block; line-height: 1.1; }}
+.userchip small {{ color: {p['muted']}; }}
+
+/* ---------- cards ---------- */
+[class*="st-key-card_"] {{ background: #fff; border: 1px solid {p['border']}; border-radius: 18px; padding: 18px 20px;
+  box-shadow: 0 1px 2px rgba(18, 41, 28, .04), 0 6px 20px rgba(18, 41, 28, .05); }}
+.ct {{ display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 1.08rem; margin-bottom: 6px; }}
+.greet {{ font-size: 1.9rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.15; }}
+.greet-sub {{ color: {p['muted']}; margin: 2px 0 6px 0; }}
+.tiles {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }}
+.tile {{ border-radius: 14px; padding: 14px 16px; }}
+.tile .k {{ font-size: 0.9rem; }}
+.tile .v {{ font-size: 1.9rem; font-weight: 700; line-height: 1.2; margin: 4px 0 2px 0; }}
+.tile .s {{ font-size: 0.8rem; opacity: 0.8; }}
+.tile.g {{ background: {p['accent']}; color: #fff; }}
+.tile.l {{ background: #eef2ef; }}
+.tile.m {{ background: #d6f2e2; }}
+.bigq {{ font-size: 2.6rem; font-weight: 700; color: {p['accent']}; line-height: 1; }}
+.bars .row {{ display: grid; grid-template-columns: 14px 1fr 64px; gap: 12px; align-items: center; padding: 7px 0; }}
+.bars .sw {{ width: 14px; height: 14px; border-radius: 4px; }}
+.bars .track {{ height: 8px; background: #eef2ef; border-radius: 8px; overflow: hidden; margin-top: 4px; }}
+.bars .fill {{ height: 100%; border-radius: 8px; }}
+.bars .lab {{ font-size: 0.88rem; }}
+.bars .pc {{ text-align: right; font-size: 1.25rem; color: {p['muted']}; }}
+.dl {{ display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid {p['border']}; }}
+.dl:last-child {{ border-bottom: none; }}
+.dl .date {{ width: 46px; text-align: center; background: {p['panel']}; border-radius: 10px; padding: 4px 0; flex: none; }}
+.dl .date b {{ display: block; font-size: 1.15rem; line-height: 1.1; color: {p['accent']}; }}
+.dl .date span {{ font-size: 0.7rem; color: {p['muted']}; text-transform: uppercase; }}
+.dl .who {{ flex: 1; }}
+.dl .who small {{ display: block; color: {p['muted']}; }}
+.pill {{ font-size: 0.75rem; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }}
+.pill.sent {{ background: #d6f2e2; color: #145c37; }}
+.pill.wait {{ background: #fdf0d5; color: #7a5410; }}
+.pill.draft {{ background: #eef2ef; color: {p['muted']}; }}
+.pill.bad {{ background: #fbe1dc; color: #8a2c1c; }}
 </style>""", unsafe_allow_html=True)
 
 
@@ -124,14 +208,57 @@ def hero_icons(names=("truck", "package-up", "clock-and-home", "mail", "box-chec
                 unsafe_allow_html=True)
 
 
-def kpi(col, ic: str, label: str, value, help_text: str | None = None):
-    title = f" title='{html.escape(help_text)}'" if help_text else ""
-    col.markdown(f"<div class='kpi'{title}><div class='ic'>{icon(ic, 30)}</div><div><div class='v'>{value}</div>"
-                 f"<div class='l'>{html.escape(label)}</div></div></div>", unsafe_allow_html=True)
+def brand():
+    st.markdown(f"<div class='brand'>{icon('truck', 38, '#ffffff', '#8fd9ad')}<div><b>Replenish</b>"
+                "<span>Replenishment agent</span></div></div>", unsafe_allow_html=True)
 
 
-def panel_header(ic: str, text: str):
-    st.markdown(f"<div class='panel-h'>{icon(ic, 22)}<span>{html.escape(text)}</span></div>", unsafe_allow_html=True)
+def user_chip(name: str, role_label: str, waiting: int):
+    initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"
+    badge = f"<i>{waiting}</i>" if waiting else ""
+    st.markdown(f"<div class='userchip'><span class='bell' title='{waiting} waiting for you'>{icon('bell', 26)}{badge}"
+                f"</span><span class='avatar'>{html.escape(initials)}</span><div><b>{html.escape(name)}</b>"
+                f"<small>{html.escape(role_label)}</small></div></div>", unsafe_allow_html=True)
+
+
+def card_title(ic: str, text: str):
+    st.markdown(f"<div class='ct'>{icon(ic, 26)}<span>{html.escape(text)}</span></div>", unsafe_allow_html=True)
+
+
+def tiles(items):
+    """items: (style g|l|m, label, value, note)"""
+    st.markdown("<div class='tiles'>" + "".join(
+        f"<div class='tile {s}'><div class='k'>{html.escape(k)}</div><div class='v'>{v}</div>"
+        f"<div class='s'>{html.escape(n)}</div></div>" for s, k, v, n in items) + "</div>", unsafe_allow_html=True)
+
+
+def status_bars(counts: dict):
+    total = sum(counts.values()) or 1
+    rows = []
+    for key, label, colour in STATUS:
+        n = counts.get(key, 0)
+        if not n and key == "NO DATA":
+            continue
+        pc = n / total
+        rows.append(f"<div class='row'><span class='sw' style='background:{colour}'></span><div><div class='lab'>{label}"
+                    f" · {n}</div><div class='track'><div class='fill' style='width:{pc:.0%};background:{colour}'>"
+                    f"</div></div></div><div class='pc'>{pc:.0%}</div></div>")
+    st.markdown("<div class='bars'>" + "".join(rows) + "</div>", unsafe_allow_html=True)
+
+
+def deliveries(rows):
+    """rows: dicts with date (YYYY-MM-DD), supplier, note, status, pill"""
+    out = []
+    for r in rows:
+        try:
+            d = datetime.strptime(str(r["date"])[:10], "%Y-%m-%d")
+            day, mon = d.day, d.strftime("%b")
+        except ValueError:
+            day, mon = "–", ""
+        out.append(f"<div class='dl'><div class='date'><b>{day}</b><span>{mon}</span></div><div class='who'>"
+                   f"{html.escape(str(r['supplier']))}<small>{html.escape(str(r['note']))}</small></div>"
+                   f"<span class='pill {r['pill']}'>{html.escape(str(r['status']))}</span></div>")
+    st.markdown("".join(out) or "<div class='dl'>No purchase orders yet.</div>", unsafe_allow_html=True)
 
 
 def ago(ts: str) -> str:
