@@ -1,0 +1,456 @@
+"""HTTP API for the web app. The business logic stays in agent/; this only adds auth, JSON and file upload.
+
+    uvicorn api.main:app --port 8000 --reload
+"""
+import base64
+import hashlib
+import hmac
+import io
+import json
+import math
+import os
+import secrets
+import time
+import uuid
+from pathlib import Path
+
+import pandas as pd
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from agent import brief, llm, mailer, metrics, store, workflow
+from agent.emails import KIND_LABEL
+from agent.mapping import map_workbook, summary as map_summary
+from agent.workflow import NotAllowed
+
+from . import data as datasets
+
+ROOT = Path(__file__).resolve().parents[1]
+llm.load_env()
+store.bootstrap_users()
+SECRET = (os.getenv("APP_SECRET") or secrets.token_hex(32)).encode()
+app = FastAPI(title="Replenish API")
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http://localhost:3000").split(","),
+                   allow_methods=["*"], allow_headers=["*"])
+STATUS = {"draft": "Needs you", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
+          "approved_waiting": "Approved, waits for its order", "sent": "Sent", "rejected": "Rejected",
+          "send_failed": "Send failed"}
+
+
+# ---------------- helpers ----------------
+def clean(x):
+    """JSON-safe: NaN -> None, numpy -> python."""
+    if isinstance(x, dict):
+        return {k: clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [clean(v) for v in x]
+    if isinstance(x, float) and (math.isnan(x) or math.isinf(x)):
+        return None
+    if hasattr(x, "item") and not isinstance(x, (str, bytes)):
+        try:
+            return clean(x.item())
+        except (ValueError, AttributeError):
+            pass
+    return x
+
+
+def records(df: pd.DataFrame) -> list[dict]:
+    return clean(df.to_dict("records")) if len(df) else []
+
+
+def latest_run() -> int | None:
+    r = store.runs()
+    return int(r.iloc[0].id) if len(r) else None
+
+
+# ---------------- auth ----------------
+def make_token(username: str, hours=12) -> str:
+    body = f"{username}|{int(time.time()) + hours * 3600}"
+    sig = hmac.new(SECRET, body.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{body}|{sig}".encode()).decode()
+
+
+def current_user(authorization: str = Header(default="")) -> dict:
+    try:
+        raw = base64.urlsafe_b64decode(authorization.removeprefix("Bearer ").encode()).decode()
+        username, exp, sig = raw.rsplit("|", 2)
+        ok = hmac.compare_digest(sig, hmac.new(SECRET, f"{username}|{exp}".encode(), hashlib.sha256).hexdigest())
+    except Exception:
+        ok = False
+    if not ok or int(exp) < time.time():
+        raise HTTPException(401, "Sign in again.")
+    with store.conn() as c:
+        row = c.execute("select * from users where username=? and active=1", (username,)).fetchone()
+    if not row:
+        raise HTTPException(401, "Sign in again.")
+    u = dict(row)
+    return {k: u[k] for k in ("username", "display_name", "role", "email")}
+
+
+class Login(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/login")
+def login(body: Login):
+    u = store.check_login(body.username.strip(), body.password)
+    if not u:
+        raise HTTPException(401, "Wrong email, username or password.")
+    store.log(u, "signed in")
+    return {"token": make_token(u["username"]), "user": {k: u[k] for k in ("username", "display_name", "role", "email")}}
+
+
+@app.get("/api/me")
+def me(user=Depends(current_user)):
+    m = store.messages()
+    needs = int(m.status.isin(brief.NEEDS[user["role"]]).sum()) if len(m) else 0
+    s = store.settings()
+    return {"user": user, "needs_you": needs, "autonomy": autonomy_text(s),
+            "mail": "dry run" if mailer.dry_run() else "live", "llm": llm.model_name() if llm.available() else None}
+
+
+def autonomy_text(s: dict) -> str:
+    parts = []
+    if s.get("auto_store_notices"):
+        parts.append("store notices")
+    if s.get("auto_internal"):
+        parts.append("notes to the line manager")
+    lim = min(float(s.get("auto_po_limit") or 0), float(s["approval_threshold"]))
+    if lim > 0:
+        parts.append(f"orders up to {brief.money(lim)}")
+    if not parts:
+        return "Asks a person before every email."
+    return "Sends " + ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1] + " on its own."
+
+
+# ---------------- agent (conversation) ----------------
+@app.get("/api/agent")
+def agent_home(user=Depends(current_user)):
+    rid = latest_run()
+    if rid is None:
+        return {"run": None}
+    run = store.runs().iloc[0]
+    sm = brief.summary(rid)
+    events = []
+    m = store.messages(run_id=rid)
+    r = store.replies()
+    if len(r) and len(m):
+        r = r[r.matched_message.isin(m.id)]
+        for x in r.head(6).to_dict("records"):
+            events.append({"at": x["received_at"], "text": f"{x.get('summary') or 'Supplier replied.'}",
+                           "intent": x.get("intent"), "actions": json.loads(x.get("actions") or "[]")})
+    return clean({"run": {"id": rid, "snapshot": run.snapshot_date, "source": run.source_name, "at": run.created_at},
+                  "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"],
+                  "did": brief.did(rid), "decide": brief.decide(user["role"], rid), "noticed": brief.noticed(rid),
+                  "events": events, "autonomy": autonomy_text(store.settings())})
+
+
+class Ask(BaseModel):
+    question: str
+
+
+ASK_SYSTEM = ("You are Replenish, a replenishment agent for a grocery chain. Answer the user's question in 1-4 short "
+              "sentences, in the user's language, using ONLY the facts in CONTEXT (the latest plan). Quote numbers exactly "
+              "as they appear in CONTEXT; never compute new totals or invent dates, items or suppliers. If the facts do not "
+              "answer the question, say what you would need. Answer in JSON: {\"answer\": \"...\", \"items\": [item_id, ...]}.")
+
+
+@app.post("/api/agent/ask")
+def ask(body: Ask, user=Depends(current_user)):
+    rid = latest_run()
+    if rid is None:
+        return {"answer": "Upload a stock file first, then ask me about it."}
+    if not llm.available():
+        return {"answer": "The language model is off, so I can only show the plan. Open Inbox or Insights."}
+    pos = store.run_table(rid, "positions")
+    ctx = {"summary": {k: v for k, v in brief.summary(rid).items() if k != "top"},
+           "positions": records(pos[["item_id", "store_id", "status", "on_hand", "on_order", "avg_daily_forecast",
+                                     "days_of_supply", "lead_time_days", "stockout_date", "transfer_in", "order_units",
+                                     "lost_sales_risk", "excess_value"]].round(2)),
+           "purchase_orders": records(store.run_table(rid, "purchase_orders")),
+           "transfers": records(store.run_table(rid, "transfers")),
+           "waiting_for_people": [{k: c[k] for k in ("title", "value", "why", "status")}
+                                  for c in brief.decide("admin", rid)]}
+    try:
+        out = llm.chat_json(ASK_SYSTEM, json.dumps({"CONTEXT": ctx, "QUESTION": body.question[:500]}, default=str))
+    except Exception as e:
+        return {"answer": f"I couldn't reach the language model ({str(e)[:60]})."}
+    store.log(user, "asked the agent", run_id=rid, detail=body.question[:200])
+    return {"answer": str(out.get("answer", ""))[:1200], "items": out.get("items", [])[:10]}
+
+
+# ---------------- inbox ----------------
+TABS = {"needs": None, "waiting": ["pending_manager", "approved_waiting"], "done": ["sent", "rejected", "send_failed"]}
+
+
+@app.get("/api/inbox")
+def inbox(tab: str = "needs", user=Depends(current_user)):
+    m = store.messages()
+    if not len(m):
+        return {"items": [], "counts": {}}
+    s = store.settings()
+    needs = brief.NEEDS[user["role"]]
+    sel = {"needs": m.status.isin(needs), "waiting": m.status.isin(TABS["waiting"]) & ~m.status.isin(needs),
+           "done": m.status.isin(TABS["done"])}
+    counts = {k: int(v.sum()) for k, v in sel.items()}
+    q = m[sel.get(tab, sel["needs"])].sort_values("id", ascending=False).head(200)
+    items = [{**brief.describe(r, s), "status_label": STATUS.get(r["status"], r["status"]),
+              "by_agent": r.get("submitted_by") == "agent"} for r in q.to_dict("records")]
+    if tab == "needs":
+        items.sort(key=lambda c: -c["rank"])
+    return clean({"items": items, "counts": counts})
+
+
+@app.get("/api/messages/{mid}")
+def message(mid: int, user=Depends(current_user)):
+    try:
+        r = store.message(mid)
+    except TypeError:
+        raise HTTPException(404, "Not found")
+    card = brief.describe(r)
+    role = user["role"]
+    actions = []
+    if r["status"] in ("draft", "returned") and role in workflow.CAN["review"]:
+        actions = ["approve", "edit", "reject"]
+    elif r["status"] == "pending_manager" and role in workflow.CAN["approve"]:
+        actions = ["approve", "return"]
+    return clean({**card, "status_label": STATUS.get(r["status"], r["status"]), "kind_label": KIND_LABEL.get(r["kind"]),
+                  "to_name": r["to_name"], "to_addr": r["to_addr"], "subject": r["subject"], "opening": r["opening"],
+                  "closing": r["closing"], "table_html": r["table_html"], "attachment_name": r.get("attachment_name"),
+                  "comment": r.get("comment"), "check_note": r.get("check_note"), "llm_used": bool(r.get("llm_used")),
+                  "submitted_by": r.get("submitted_by"), "approved_by": r.get("approved_by"), "sent_at": r.get("sent_at"),
+                  "explain": brief.explain(mid), "actions": actions,
+                  "needs_answer": "[ANSWER" in (r["opening"] or "")})
+
+
+class Decision(BaseModel):
+    subject: str | None = None
+    opening: str | None = None
+    closing: str | None = None
+    comment: str | None = None
+
+
+@app.post("/api/messages/{mid}/approve")
+def approve(mid: int, body: Decision, user=Depends(current_user)):
+    r = store.message(mid)
+    try:
+        if r["status"] == "pending_manager":
+            res = workflow.manager_approve(user, mid, body.comment or "")
+        else:
+            edits = {k: getattr(body, k) for k in ("subject", "opening", "closing") if getattr(body, k) is not None}
+            changed = {k: v for k, v in edits.items() if v != r[k]}
+            res = workflow.operator_approve(user, mid, {**{k: r[k] for k in ("subject", "opening", "closing")}, **changed}
+                                            if changed else None)
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
+    return {"status": res, "label": STATUS.get(res, res)}
+
+
+@app.post("/api/messages/{mid}/reject")
+def reject(mid: int, body: Decision, user=Depends(current_user)):
+    try:
+        workflow.operator_reject(user, mid, body.comment or "")
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
+    return {"status": "rejected"}
+
+
+@app.post("/api/messages/{mid}/return")
+def send_back(mid: int, body: Decision, user=Depends(current_user)):
+    if not (body.comment or "").strip():
+        raise HTTPException(400, "Say what to change.")
+    try:
+        workflow.manager_return(user, mid, body.comment)
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
+    return {"status": "returned"}
+
+
+# ---------------- upload and run ----------------
+UPLOADS: dict[str, bytes] = {}
+
+
+def _mapping_json(maps) -> dict:
+    s = map_summary(maps)
+    return clean({"tables": [{"table": t, "sheet": tm.sheet, "errors": tm.errors, "warnings": tm.warnings,
+                              "fields": [{"field": m.field, "column": m.column, "method": m.method,
+                                          "confidence": round(float(m.confidence or 0), 2), "needs_review": bool(m.needs_review)}
+                                         for m in tm.matches]} for t, tm in maps.items()],
+                  "matched": int((s.method != "missing").sum()), "fields": len(s),
+                  "to_confirm": int((s.review.astype(bool) | (s.method == "missing")).sum()),
+                  "remembered": int((s.method == "remembered").sum()),
+                  "blocked": any(tm.errors for tm in maps.values())})
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...), user=Depends(current_user)):
+    workflow.require(user, "run")
+    data = await file.read()
+    uid = uuid.uuid4().hex
+    UPLOADS[uid] = data
+    maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile)
+    return {"upload_id": uid, "name": file.filename, **_mapping_json(maps)}
+
+
+class RunReq(BaseModel):
+    upload_id: str | None = None
+    demo: str | None = None          # "clean" | "messy"
+    name: str | None = None
+    overrides: dict | None = None    # {table: {field: column}}
+
+
+@app.post("/api/runs")
+def run(body: RunReq, user=Depends(current_user)):
+    workflow.require(user, "run")
+    if body.demo:
+        data, name = (ROOT / "data" / f"demo_{body.demo}.xlsx").read_bytes(), f"demo_{body.demo}.xlsx"
+    elif body.upload_id in UPLOADS:
+        data, name = UPLOADS[body.upload_id], body.name or "upload.xlsx"
+    else:
+        raise HTTPException(400, "Upload the workbook again.")
+    maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides, memory=store.find_profile)
+    mj = _mapping_json(maps)
+    if mj["blocked"]:
+        return {"run": None, "mapping": mj}
+    for t, tm in maps.items():
+        store.save_profile(t, tm.sheet, tm.headers, {m.field: m.column for m in tm.matches}, user["username"])
+    stats = map_summary(maps).method.value_counts().to_dict()
+    rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
+                             use_llm=llm.available(), mapping_stats=stats)
+    m = store.messages(run_id=rid)
+    return {"run": rid, "auto": int((m.submitted_by == "agent").sum()), "needs_you": int((m.status == "draft").sum())}
+
+
+class SimReply(BaseModel):
+    po: str
+    text: str
+
+
+@app.post("/api/replies/simulate")
+def simulate_reply(body: SimReply, user=Depends(current_user)):
+    m = store.messages(status="sent")
+    po = m[(m.kind == "supplier_po") & (m.ref == body.po)]
+    if po.empty:
+        raise HTTPException(400, "That order has not been sent.")
+    try:
+        out = workflow.process_reply(user, {"subject": f"Re: {body.po}", "body": body.text,
+                                            "from_addr": po.iloc[-1].to_addr}, "simulated", use_llm=llm.available())
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
+    return clean(out)
+
+
+@app.get("/api/orders/sent")
+def sent_orders(user=Depends(current_user)):
+    m = store.messages(status="sent")
+    m = m[m.kind == "supplier_po"].sort_values("id", ascending=False)
+    return records(m[["id", "run_id", "ref", "to_name", "sent_at", "supplier_status", "supplier_note"]])
+
+
+# ---------------- insights ----------------
+@app.get("/api/insights")
+def insights(user=Depends(current_user)):
+    k = metrics.compute()
+    m = store.messages()
+    rid = latest_run()
+    by_run = []
+    if len(m):
+        d = m[m.status.isin(["sent", "approved_waiting", "pending_manager", "rejected", "returned"])]
+        for run_id, g in d.groupby("run_id"):
+            agent_n = int((g.submitted_by == "agent").sum())
+            mgr = int((g.approved_by.notna() & (g.approved_by != "agent") & g.submitted_by.notna()
+                       & (g.approved_by != g.submitted_by)).sum() + (g.status == "returned").sum())
+            by_run.append({"run": f"Run {run_id}", "agent": agent_n, "manager": mgr,
+                           "operator": int(len(g) - agent_n - mgr)})
+    pos = store.run_table(rid, "positions") if rid else pd.DataFrame()
+    top = pos.sort_values("lost_sales_risk", ascending=False).head(6) if len(pos) else pos
+    sup = []
+    if rid:
+        mm = m[(m.run_id == rid) & (m.kind == "supplier_po")]
+        for x in mm.to_dict("records"):
+            f = json.loads(x["facts"])
+            sup.append({"supplier": f.get("supplier"), "po": x["ref"], "status": STATUS.get(x["status"], x["status"]),
+                        "supplier_status": x.get("supplier_status"), "note": x.get("supplier_note")})
+    return clean({"kpi": {"auto": k.get("auto", 0), "decided": k.get("decided", 0),
+                          "auto_share": (k.get("auto", 0) / k["decided"]) if k.get("decided") else None,
+                          "hours_saved": k.get("hours_saved"), "operator_minutes": k.get("operator_minutes"),
+                          "manager_minutes": k.get("manager_minutes"), "reply_hours": k.get("reply_hours"),
+                          "sales_at_risk": float(pos.lost_sales_risk.sum()) if len(pos) else None,
+                          "critical": int((pos.status == "CRITICAL").sum()) if len(pos) else None},
+                  "by_run": by_run, "health": pos.status.value_counts().to_dict() if len(pos) else {},
+                  "top_risks": [{"label": f"{t.item_id} · {t.store_id}", "value": round(float(t.lost_sales_risk), 2)}
+                                for t in top.itertuples() if t.lost_sales_risk > 0],
+                  "suppliers": sup, "positions": len(pos)})
+
+
+@app.get("/api/plan")
+def plan(user=Depends(current_user)):
+    rid = latest_run()
+    if rid is None:
+        return {"run": None}
+    out = {"run": rid}
+    for t in ("positions", "purchase_orders", "order_lines", "transfers", "overstock"):
+        df = store.run_table(rid, t)
+        for c in [c for c in df.columns if c.endswith("_date")]:
+            df[c] = df[c].astype("string").str[:10]
+        out[t] = records(df.round(2))
+    return out
+
+
+# ---------------- data: SKUs, stores, suppliers ----------------
+@app.get("/api/data/skus")
+def skus(user=Depends(current_user)):
+    return clean(datasets.skus(latest_run()))
+
+
+@app.get("/api/data/skus/{item_id}")
+def sku(item_id: str, user=Depends(current_user)):
+    return clean(datasets.sku(latest_run(), item_id))
+
+
+@app.get("/api/data/stores")
+def stores(user=Depends(current_user)):
+    return clean(datasets.stores(latest_run()))
+
+
+@app.get("/api/data/suppliers")
+def suppliers(user=Depends(current_user)):
+    return clean(datasets.suppliers(latest_run()))
+
+
+# ---------------- rules, team, activity ----------------
+class Rules(BaseModel):
+    auto_store_notices: int | None = None
+    auto_internal: int | None = None
+    auto_po_limit: float | None = None
+    service_level: float | None = None
+    review_days: int | None = None
+    healthy_weeks: float | None = None
+    approval_threshold: float | None = None
+
+
+@app.get("/api/rules")
+def get_rules(user=Depends(current_user)):
+    return {"settings": store.settings(), "summary": autonomy_text(store.settings()), "can_edit": user["role"] == "admin"}
+
+
+@app.put("/api/rules")
+def put_rules(body: Rules, user=Depends(current_user)):
+    workflow.require(user, "admin")
+    changed = {k: v for k, v in body.model_dump().items() if v is not None}
+    for k, v in changed.items():
+        store.save_setting(k, v)
+    store.log(user, "changed rules", detail=json.dumps(changed))
+    return {"settings": store.settings(), "summary": autonomy_text(store.settings())}
+
+
+@app.get("/api/team")
+def team(user=Depends(current_user)):
+    return records(store.users()[["username", "display_name", "role", "email", "active"]])
+
+
+@app.get("/api/activity")
+def activity(limit: int = 200, user=Depends(current_user)):
+    return records(store.audit(min(limit, 1000)))

@@ -78,45 +78,102 @@ def _po_reason(run_id, f) -> str:
     return f"Keeps {len(g)} item-store positions above safety stock."
 
 
-def decide(role: str, run_id: int) -> list[dict]:
-    """Items waiting for this role in the run, as one-line decisions, most urgent first."""
-    statuses = {"operator": ["draft", "returned"], "line_manager": ["pending_manager"],
-                "admin": ["draft", "returned", "pending_manager"]}[role]
+TITLES = {"store_arrival": "Delivery notice to {store}", "store_update": "Delivery change for {store}",
+          "escalation": "Run summary for the line manager", "supplier_issue": "Supplier change on {po_id}"}
+
+
+def describe(r: dict, s: dict | None = None) -> dict:
+    """One message as a card: title, amount, one-line reason, icon and urgency rank."""
+    s = s or store.settings()
+    f, k = _f(r), r["kind"]
+    c = {"id": int(r["id"]), "run_id": int(r["run_id"]), "kind": k, "status": r["status"],
+         "needs_manager": bool(r["needs_manager"]), "value": "", "rank": 0.0, "icon": "mail",
+         "title": TITLES.get(k, "").format(**{x: f.get(x, "") for x in ("store", "po_id")}) or r["subject"],
+         "why": "", "auto_reason": r.get("auto_reason") if isinstance(r.get("auto_reason"), str) else None,
+         "updated_at": r.get("updated_at"), "to": r.get("to_name")}
+    if k == "supplier_po":
+        c.update(icon="truck", title=f"Order {f.get('units')} units from {f.get('supplier')}",
+                 value=money(f.get("total", 0)), rank=float(f.get("total", 0)), why=_po_reason(int(r["run_id"]), f)
+                 + (f" Over the {money(s['approval_threshold'])} limit, so the line manager signs off."
+                    if r["needs_manager"] else ""))
+    elif k == "transfer":
+        dest = ", ".join(f.get("to_stores", []))
+        c.update(icon="transfer", title=f"Move {f.get('units')} units from {f.get('from_store')} to {dest}",
+                 value=money(f.get("value", 0)), rank=float(f.get("value", 0)) + 1,
+                 why=(f"{f['reason']}; {f.get('from_store')} has spare stock." if f.get("reason") else
+                      f"{f.get('from_store')} holds more than {s['healthy_weeks']} weeks of these items, "
+                      "so no new order is needed."))
+    elif k == "overstock_plan":
+        c.update(icon="package", title=f"Ask merchandising to clear {f.get('rows')} overstocked positions",
+                 value=money(f.get("excess_value", 0)), rank=float(f.get("excess_value", 0)) / 10,
+                 why=f"Stock above {f.get('weeks')} weeks of supply ties up this much at cost.")
+    elif k == "supplier_answer":
+        c.update(icon="chat", title=f"{f.get('supplier')} asked a question", rank=1e9,
+                 why=f"“{f.get('question', '')[:160]}” I don't answer for the company: write the answer and I'll send it.")
+    elif k in ("store_arrival", "store_update"):
+        c.update(icon="store", why=f"{f.get('units', '')} units from {f.get('supplier', '')}"
+                                   + (f", now on {f.get('new_date')}" if f.get("new_date") else
+                                      f", arriving {f.get('arrival', '')}"))
+    elif k == "supplier_issue":
+        c.update(icon="alert", why=str(f.get("summary", "")))
+    elif k == "escalation":
+        c.update(icon="mail", why=f"{f.get('critical', 0)} stock-outs before delivery, {f.get('pos', 0)} orders "
+                                  f"({money(f.get('po_total', 0))})")
+    if r["status"] in ("draft", "returned") and k not in ("supplier_po", "transfer", "overstock_plan", "supplier_answer"):
+        c["why"] = (c["why"] + " · " if c["why"] else "") + "Automatic sending is off for this kind of message."
+    if r["status"] == "returned":
+        c["why"] = f"Returned by the line manager: {r.get('comment') or ''}"
+        c["rank"] += 1e8
+    return c
+
+
+NEEDS = {"operator": ["draft", "returned"], "line_manager": ["pending_manager"],
+         "admin": ["draft", "returned", "pending_manager"]}
+
+
+def decide(role: str, run_id: int | None = None) -> list[dict]:
+    """Items waiting for this role (in one run, or all runs), most urgent first."""
     m = store.messages(run_id=run_id)
-    q = m[m.status.isin(statuses)] if len(m) else m
+    q = m[m.status.isin(NEEDS[role])] if len(m) else m
     s = store.settings()
-    cards = []
-    for r in q.to_dict("records"):
-        f, k = _f(r), r["kind"]
-        c = {"id": int(r["id"]), "kind": k, "status": r["status"], "needs_manager": bool(r["needs_manager"]),
-             "value": "", "rank": 0, "icon": "mail", "title": r["subject"], "why": ""}
-        if k == "supplier_po":
-            c.update(icon="truck", title=f"Order {f.get('units')} units from {f.get('supplier')}",
-                     value=money(f.get("total", 0)), rank=float(f.get("total", 0)), why=_po_reason(run_id, f)
-                     + (f" Over the {money(s['approval_threshold'])} limit, so the line manager signs off."
-                        if r["needs_manager"] else ""))
-        elif k == "transfer":
-            dest = ", ".join(f.get("to_stores", []))
-            c.update(icon="package-up", title=f"Move {f.get('units')} units from {f.get('from_store')} to {dest}",
-                     value=money(f.get("value", 0)), rank=float(f.get("value", 0)) + 1,
-                     why=(f"{f['reason']}; {f.get('from_store')} has spare stock." if f.get("reason") else
-                          f"{f.get('from_store')} holds more than {s['healthy_weeks']} weeks of these items, "
-                          "so no new order is needed."))
-        elif k == "overstock_plan":
-            c.update(icon="money", title=f"Ask merchandising to clear {f.get('rows')} overstocked positions",
-                     value=money(f.get("excess_value", 0)), rank=float(f.get("excess_value", 0)) / 10,
-                     why=f"Stock above {f.get('weeks')} weeks of supply ties up this much at cost.")
-        elif k == "supplier_answer":
-            c.update(icon="chat", title=f"Answer {f.get('supplier')} about {f.get('po_id')}", rank=1e9,
-                     why=f"They asked: “{f.get('question', '')[:160]}”. I don't answer for the company: "
-                         "write the answer and I will send it.")
-        else:
-            c.update(why="Automatic sending is off for this kind of message.")
-        if r["status"] == "returned":
-            c["why"] = f"Returned by the line manager: {r.get('comment') or ''}"
-            c["rank"] += 1e8
-        cards.append(c)
-    return sorted(cards, key=lambda c: -c["rank"])
+    return sorted((describe(r, s) for r in q.to_dict("records")), key=lambda c: -c["rank"])
+
+
+def explain(mid: int) -> dict:
+    """Why the agent drafted this message, step by step from the plan's own numbers."""
+    m = store.message(mid)
+    f, k, rid = _f(m), m["kind"], int(m["run_id"])
+    pos = store.run_table(rid, "positions")
+    steps = []
+    if k == "supplier_po":
+        po = store.run_table(rid, "purchase_orders")
+        lines = store.run_table(rid, "order_lines")
+        sid = po.loc[po.po_id == f.get("po_id"), "supplier_id"]
+        g = lines[lines.supplier_id == sid.iloc[0]] if len(sid) else lines.iloc[0:0]
+        for t in g.sort_values("lost_sales_risk", ascending=False).head(4).itertuples():
+            steps.append({"item": t.item_id, "store": t.store_id, "on_hand": int(t.on_hand), "on_order": int(t.on_order),
+                          "per_day": round(float(t.avg_daily_forecast), 1),
+                          "days_left": round(float(t.days_of_supply), 1) if pd.notna(t.days_of_supply) else None,
+                          "lead_time": int(t.lead_time_days), "safety_stock": round(float(t.safety_stock), 1),
+                          "transfer_in": int(t.transfer_in), "order": int(t.order_units),
+                          "risk": round(float(t.lost_sales_risk), 2), "note": t.moq_note if isinstance(t.moq_note, str) else ""})
+    elif k == "transfer":
+        dest = f.get("to_stores", [])
+        tr = store.run_table(rid, "transfers")
+        g = tr[tr.from_store == f.get("from_store")] if len(tr) else tr
+        if f.get("item"):
+            g = pd.DataFrame([{"item_id": f["item"], "to_store": dest[0], "units": f["units"]}])
+        for t in g.head(4).itertuples():
+            src = pos[(pos.item_id == t.item_id) & (pos.store_id == f.get("from_store"))]
+            dst = pos[(pos.item_id == t.item_id) & (pos.store_id == t.to_store)]
+            steps.append({"item": t.item_id, "from": f.get("from_store"), "to": t.to_store, "units": int(t.units),
+                          "from_weeks": round(float(src.days_of_supply.iloc[0]) / 7, 1) if len(src) else None,
+                          "to_days": round(float(dst.days_of_supply.iloc[0]), 1) if len(dst) else None})
+    elif k == "overstock_plan":
+        ov = store.run_table(rid, "overstock").sort_values("excess_value", ascending=False).head(4)
+        steps = [{"item": t.item_id, "store": t.store_id, "weeks": round(float(t.days_of_supply) / 7, 1),
+                  "excess": int(t.excess_after_transfers), "value": round(float(t.excess_value), 2)} for t in ov.itertuples()]
+    return {"kind": k, "steps": steps, "facts": f}
 
 
 def noticed(run_id: int) -> list[dict]:
