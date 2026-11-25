@@ -1,0 +1,83 @@
+# Replenishment Agent
+
+**15.071 Project 2 · Generative and agentic AI · December 8, 2026**
+
+A web platform that reads a store team's stock workbook, flags items that will run out or are overstocked, plans purchase orders and store-to-store transfers, and drafts the emails to suppliers, stores, merchandising and the line manager. **Nothing is sent without a person's approval**: an operator reviews every draft, a line manager approves purchase orders above $1,000, transfers and the overstock plan, and supplier replies come back into the platform as status updates and new drafts. Data: Kaggle M5 (Walmart) and the 28-day XGBoost forecast from [Project 1](https://github.com/KimChen001/m5-walmart-sales-forecasting).
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Excel upload] --> B[Field matching<br/>synonyms → fuzzy → LLM]
+  B -->|unsure fields| R1[Operator confirms]
+  B --> C[Planning engine<br/>deterministic]
+  C --> D[Email drafts<br/>tables by code, wording by LLM,<br/>number check]
+  D --> E{Operator review}
+  E -->|reject| X[Closed]
+  E -->|PO ≤ $1,000, store notices| S[Send]
+  E -->|PO > $1,000, transfers, overstock| F{Line manager}
+  F -->|return with comment| E
+  F -->|approve| S
+  S --> G[Supplier replies<br/>IMAP]
+  G --> H[Reply reader<br/>LLM + checks]
+  H -->|status + follow-up drafts| E
+```
+
+| Step | What decides | Why |
+|---|---|---|
+| Field matching | Rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent |
+| Stock-outs, reorders, overstock, order sizes, transfers, costs | Code (`agent/engine.py`): stock projection, safety stock = z × forecast-error SD × √lead time, order-up-to with MOQ and case rounding, 6 weeks of supply as the overstock line | Every number in an email is reproducible |
+| Email wording | The LLM writes subject, opening and closing; code writes the tables; any number not in the plan sends the draft back to the template | The LLM cannot change a quantity or a date |
+| Supplier replies | The LLM extracts intent, new date and quantity changes; code checks the date and that items are on the order | Replies become status updates and drafts, not actions |
+
+## Roles
+
+| Role | Can | Cannot |
+|---|---|---|
+| Operator | Upload, confirm fields, run the agent, reword drafts, approve or reject, answer suppliers | Send anything over the threshold; change a number in a plan draft; approve at the manager step |
+| Line manager | Approve and send, or return with a comment | Edit quantities; approve an item they submitted |
+| Admin | Users, roles, service level, review period, weeks of supply, approval threshold | — |
+
+Store delivery notices wait until their purchase order has been sent. Every action is in the audit log.
+
+## Run locally
+
+```bash
+python -m pip install -r requirements.txt
+cp .env.example .env                       # add LLM_API_KEY; leave DRY_RUN=1 to write emails to outbox/
+python seed_users.py <operator pw> <manager pw> <admin pw> [manager email]
+streamlit run app.py
+```
+
+Sign in as the operator and click **Use demo (clean)** or **Use demo (messy)**. The demo workbook (`data/demo_clean.xlsx`, rebuilt by `data/make_fixture.py`) holds 24 California FOODS items in 3 stores with the forecast made on 2016-03-31; stock, suppliers and contacts are invented. Without an LLM key the platform still runs on rules and templates.
+
+**Real email.** Create a Gmail account for the agent, turn on 2-step verification, create an app password, put the address and app password in `SMTP_USER` and `SMTP_PASSWORD`, and set `DRY_RUN=0`. The same credentials read replies over IMAP (Supplier inbox page, checked every minute).
+
+**Deploy.** On [Streamlit Community Cloud](https://share.streamlit.io), create an app from this repository with `app.py`, and paste the keys from `.env.example` into the app's Secrets; the demo accounts are created on first start. The SQLite database lives on the server's disk and resets when the app restarts.
+
+## Evaluation
+
+`python eval/run_eval.py` writes [`eval/report.md`](eval/report.md). Latest run (DeepSeek `deepseek-chat`):
+
+| Test | Result |
+|---|---|
+| Field matching, 20 renamed workbooks (about 580 field decisions per mode) | Rules + LLM right without any human step 90%, rules only 83%; silent wrong matches 0% in both; the 2 workbooks missing a required column blocked in both modes |
+| Planning logic, 10 hand-checked scenarios | 10 of 10 |
+| Email wording, 48 drafts | LLM wording passed the number check 100% |
+| Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; blocked at upload after it |
+| Supplier replies, 24 labelled (incl. Chinese and an injected instruction) | LLM everything right 100%; keyword rules 67% |
+
+The report also lists the problems the evaluation found and what changed, such as the LLM answering a supplier's question on the company's behalf (answers now need a person).
+
+## Limitations
+
+- Stock, suppliers and contacts are invented; quantities are only as good as the forecast and the uploaded stock count.
+- Safety stock assumes normally distributed forecast errors and fixed lead times; no supplier capacity or shelf space limits.
+- The LLM can still word an email awkwardly; the reviewer reads every draft. The number check does not catch a wrong *word* (e.g. "Tuesday" for a date), only numbers.
+- One Gmail inbox and a single SQLite file: fine for a pilot, not for many users at once.
+
+## Files
+
+`app.py` (platform) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `seed_users.py`
+
+**Team** · Workflow design and data prep by Kayla and Marco. AI agent by Zhixin.

@@ -1,0 +1,410 @@
+"""Replenishment agent platform.  Run:  streamlit run app.py
+
+Roles: operator (upload, run, review drafts), line_manager (approve or return), admin (users, settings).
+"""
+import hashlib
+import io
+import json
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from agent import llm, mailer, store, workflow
+from agent.emails import KIND_LABEL
+from agent.mapping import map_workbook, summary
+from agent.schema import TABLES
+from agent.workflow import NotAllowed
+
+ROOT = Path(__file__).resolve().parent
+st.set_page_config(page_title="Replenishment Agent", page_icon="📦", layout="wide")
+STATUS_LABEL = {"draft": "Draft", "pending_manager": "Waiting for line manager", "approved_waiting": "Approved, waits for its PO",
+                "returned": "Returned to operator", "rejected": "Rejected", "sent": "Sent", "send_failed": "Send failed"}
+
+
+# ---------------- login ----------------
+def login():
+    st.title("📦 Replenishment Agent")
+    st.caption("Stock-out and overstock alerts, replenishment plans, and supplier and store emails, "
+               "with human approval before anything is sent.")
+    with st.form("login"):
+        u = st.text_input("Username")
+        p = st.text_input("Password", type="password")
+        if st.form_submit_button("Sign in", type="primary"):
+            user = store.check_login(u.strip(), p)
+            if user:
+                st.session_state.user = user
+                store.log(user, "signed in")
+                st.rerun()
+            st.error("Wrong username or password.")
+
+
+if "user" not in st.session_state:
+    store.bootstrap_users()
+    login()
+    st.stop()
+user = st.session_state.user
+role = user["role"]
+
+# ---------------- sidebar ----------------
+PAGES = {"operator": ["Upload & match", "Plan & alerts", "Review drafts", "Supplier inbox", "Activity"],
+         "line_manager": ["Approvals", "Plan & alerts", "Supplier inbox", "Activity"],
+         "admin": ["Upload & match", "Plan & alerts", "Review drafts", "Approvals", "Supplier inbox", "Activity",
+                   "Users & settings"]}
+with st.sidebar:
+    st.markdown(f"**{user['display_name']}**  \n`{role}`")
+    waiting = len(store.messages(status="pending_manager"))
+    page = st.radio("Go to", PAGES[role], label_visibility="collapsed",
+                    format_func=lambda p: f"{p} ({waiting})" if p == "Approvals" and waiting else p)
+    st.divider()
+    st.caption("Mail: " + ("**dry run**, saved to outbox/" if mailer.dry_run() else "**live**, sending from the agent mailbox"))
+    st.caption("LLM: " + (f"`{llm.model_name()}`" if llm.available() else "off, templates only"))
+    if st.button("Sign out"):
+        store.log(user, "signed out")
+        st.session_state.clear()
+        st.rerun()
+
+
+def latest_run_picker(key):
+    r = store.runs()
+    if r.empty:
+        st.info("No agent run yet. An operator uploads a workbook and runs the agent first.")
+        st.stop()
+    labels = {int(x.id): f"Run {x.id} · stock as of {x.snapshot_date} · {x.source_name} · by {x.created_by} · {x.created_at}"
+              for x in r.itertuples()}
+    return st.selectbox("Run", list(labels), format_func=labels.get, key=key)
+
+
+def money(x):
+    return f"${x:,.0f}"
+
+
+# ---------------- operator: upload & match ----------------
+def page_upload():
+    st.header("1 · Upload and match fields")
+    st.caption("Upload one workbook with five sheets: inventory, forecast, items, suppliers and contacts. Sheet and "
+               "column names can differ from ours; the agent matches them and asks you to confirm anything unsure.")
+    c1, c2, c3 = st.columns([3, 1, 1])
+    up = c1.file_uploader("Excel workbook", type=["xlsx"])
+    if c2.button("Use demo (clean)"):
+        st.session_state.wb = ("demo_clean.xlsx", (ROOT / "data/demo_clean.xlsx").read_bytes())
+    if c3.button("Use demo (messy)"):
+        st.session_state.wb = ("demo_messy.xlsx", (ROOT / "data/demo_messy.xlsx").read_bytes())
+    if up is not None:
+        st.session_state.wb = (up.name, up.getvalue())
+    if "wb" not in st.session_state:
+        return
+    name, data = st.session_state.wb
+    key = hashlib.md5(data).hexdigest()
+    if st.session_state.get("map_key") != key:
+        st.session_state.map_key, st.session_state.overrides = key, {}
+        st.session_state.pop("maps", None)
+    if "maps" not in st.session_state:
+        with st.spinner("Matching sheets and columns…"):
+            st.session_state.maps = map_workbook(io.BytesIO(data), use_llm=llm.available(),
+                                                 overrides=st.session_state.overrides)
+    maps = st.session_state.maps
+    s = summary(maps)
+    n_err = sum(len(t.errors) for t in maps.values())
+    n_rev = int(s.review.sum())
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Workbook", name)
+    m2.metric("Fields matched", f"{int((s.method != 'missing').sum())} / {len(s)}")
+    m3.metric("To confirm", n_rev, help="Low-confidence or missing fields")
+    raw = pd.read_excel(io.BytesIO(data), sheet_name=None)
+    for table, tm in maps.items():
+        icon = "❌" if tm.errors else ("⚠️" if any(m.needs_review or m.method == "missing" for m in tm.matches) else "✅")
+        with st.expander(f"{icon} {table}  ←  sheet '{tm.sheet}'", expanded=bool(tm.errors) or icon == "⚠️"):
+            for e in tm.errors:
+                st.error(e)
+            for w in tm.warnings:
+                st.warning(w)
+            if tm.sheet is None:
+                continue
+            df = s[s.table == table][["field", "column", "method", "confidence", "note"]]
+            st.dataframe(df, hide_index=True, use_container_width=True)
+            unsure = [m for m in tm.matches if m.needs_review or m.method == "missing"]
+            if unsure:
+                cols = ["(none)"] + [str(c) for c in raw[tm.sheet].columns]
+                with st.form(f"fix_{table}"):
+                    picks = {}
+                    for m in unsure:
+                        f = next(x for x in TABLES[table] if x.name == m.field)
+                        picks[m.field] = st.selectbox(
+                            f"{m.field} — {f.description}{' (required)' if f.required else ''}", cols,
+                            index=cols.index(m.column) if m.column in cols else 0, key=f"pick_{table}_{m.field}")
+                    if st.form_submit_button("Confirm these fields"):
+                        st.session_state.overrides.setdefault(table, {}).update(
+                            {k: (None if v == "(none)" else v) for k, v in picks.items()})
+                        store.log(user, "confirmed field mapping", detail=json.dumps({table: picks}))
+                        st.session_state.pop("maps")
+                        st.rerun()
+            with st.popover("Preview data"):
+                st.dataframe(tm.data.head(20) if tm.data is not None else pd.DataFrame(), use_container_width=True)
+    st.divider()
+    if n_err:
+        st.error("Fix the errors above before running the agent.")
+        return
+    if st.button("Run agent", type="primary", disabled=role not in workflow.CAN["run"]):
+        with st.spinner("Planning and drafting emails…"):
+            rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
+                                     use_llm=llm.available())
+        st.success(f"Run {rid} is ready. Open **Plan & alerts**, then **Review drafts**.")
+
+
+# ---------------- plan & alerts ----------------
+def page_plan():
+    st.header("Plan and alerts")
+    rid = latest_run_picker("plan_run")
+    pos = store.run_table(rid, "positions")
+    pos_ = store.run_table(rid, "purchase_orders")
+    tr = store.run_table(rid, "transfers")
+    ov = store.run_table(rid, "overstock")
+    lines = store.run_table(rid, "order_lines")
+    c = st.columns(3)
+    c[0].metric("Run out before delivery", int((pos.status == "CRITICAL").sum()))
+    c[1].metric("Need reorder", int((pos.status == "REORDER").sum()))
+    c[2].metric("Overstocked", int((pos.status == "OVERSTOCK").sum()))
+    c = st.columns(3)
+    c[0].metric("Purchase orders", len(pos_))
+    c[1].metric("PO value", money(pos_.total.sum()) if len(pos_) else "$0")
+    c[2].metric("Sales at risk", money(pos.lost_sales_risk.sum()))
+    t1, t2, t3, t4, t5 = st.tabs(["Alerts", "Purchase orders", "Transfers", "Overstock", "All positions"])
+    with t1:
+        a = pos[pos.status.isin(["CRITICAL", "REORDER"])].sort_values(["status", "lost_sales_risk"], ascending=[True, False])
+        st.dataframe(a[["status", "store_id", "item_id", "on_hand", "on_order", "avg_daily_forecast", "days_of_supply",
+                        "safety_stock", "stockout_date", "transfer_in", "order_units", "lost_sales_risk", "moq_note"]],
+                     hide_index=True, use_container_width=True)
+    with t2:
+        st.dataframe(pos_, hide_index=True, use_container_width=True)
+        st.caption("Order lines")
+        st.dataframe(lines[["supplier_id", "store_id", "item_id", "need_units", "transfer_in", "order_units", "case_pack",
+                            "moq", "order_value", "moq_note"]], hide_index=True, use_container_width=True)
+    with t3:
+        st.dataframe(tr, hide_index=True, use_container_width=True)
+    with t4:
+        st.dataframe(ov[["store_id", "item_id", "on_hand", "days_of_supply", "excess_after_transfers", "excess_value"]],
+                     hide_index=True, use_container_width=True)
+    with t5:
+        st.dataframe(pos, hide_index=True, use_container_width=True)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf) as xw:
+        for name, df in {"alerts": pos[pos.status != "OK"], "purchase_orders": pos_, "order_lines": lines,
+                         "transfers": tr, "overstock": ov}.items():
+            df.to_excel(xw, sheet_name=name, index=False)
+    st.download_button("Download escalation report (Excel)", buf.getvalue(), f"replenishment_run_{rid}.xlsx")
+
+
+def show_message(m, editable=False):
+    st.markdown(f"**To:** {m['to_name']} &lt;{m['to_addr']}&gt;  ·  **Purpose:** {KIND_LABEL.get(m['kind'], m['kind'])}"
+                f"  ·  **Ref:** `{m['ref']}`")
+    badge = "🟢" if m["llm_used"] else "⚪"
+    st.caption(f"{badge} {m['check_note']}" + (f"  ·  needs line-manager approval" if m["needs_manager"] else "")
+               + (f"  ·  sent after {m['depends_on']}" if m["depends_on"] else ""))
+    if m.get("parent_message") and m["parent_message"] == m["parent_message"]:
+        st.caption(f"Follow-up to a supplier reply on message {int(m['parent_message'])}")
+    if "[ANSWER" in (m.get("opening") or ""):
+        st.info("Write your answer in place of the [ANSWER] placeholder. The agent does not answer suppliers' "
+                "questions on the company's behalf.")
+    if m.get("comment") and m["status"] in ("returned", "rejected", "send_failed"):
+        st.warning(f"Comment: {m['comment']}")
+    if editable:
+        subj = st.text_input("Subject", m["subject"], key=f"s{m['id']}")
+        op = st.text_area("Opening", m["opening"], key=f"o{m['id']}", height=120)
+    else:
+        subj, op = m["subject"], m["opening"]
+        st.markdown(f"**Subject:** {subj}")
+        st.markdown(op.replace("\n", "  \n"))
+    st.markdown(m["table_html"] or "", unsafe_allow_html=True)
+    if editable:
+        cl = st.text_area("Closing", m["closing"], key=f"c{m['id']}", height=80)
+    else:
+        cl = m["closing"]
+        st.markdown(cl.replace("\n", "  \n"))
+    if m.get("attachment_name"):
+        st.caption(f"📎 {m['attachment_name']}")
+    return {"subject": subj, "opening": op, "closing": cl}
+
+
+# ---------------- operator: review drafts ----------------
+def page_review():
+    st.header("2 · Review drafts")
+    st.caption("You can reword a draft, but numbers are locked to the plan. Purchase orders over the approval "
+               "threshold, transfers and the overstock plan go on to the line manager; store delivery notices are "
+               "sent only after their purchase order has gone out.")
+    rid = latest_run_picker("review_run")
+    m = store.messages(run_id=rid)
+    counts = m.status.map(STATUS_LABEL).value_counts()
+    st.write(" · ".join(f"{k}: **{v}**" for k, v in counts.items()))
+    todo = m[m.status.isin(["draft", "returned"])]
+    pending = int((m.status == "pending_manager").sum())
+    if pending and st.button(f"Notify line manager ({pending} waiting)"):
+        workflow.notify_managers(user, pending)
+        st.success("Line manager notified.")
+    if todo.empty:
+        st.success("Nothing left to review in this run.")
+    order = {"supplier_issue": 0, "supplier_answer": 0, "store_update": 0, "escalation": 1, "supplier_po": 2,
+             "transfer": 3, "overstock_plan": 4, "store_arrival": 5}
+    for _, row in todo.sort_values("kind", key=lambda s: s.map(order)).iterrows():
+        msg = store.message(int(row.id))
+        head = f"{'↩️ ' if msg['status'] == 'returned' else ''}{KIND_LABEL.get(msg['kind'])} · {msg['subject']}"
+        with st.expander(head):
+            edits = show_message(msg, editable=True)
+            b1, b2, b3 = st.columns([1, 1, 3])
+            label = "Approve & submit to line manager" if msg["needs_manager"] else "Approve & send"
+            if b1.button(label, key=f"a{msg['id']}", type="primary"):
+                changed = {k: v for k, v in edits.items() if v != msg[k]}
+                try:
+                    res = workflow.operator_approve(user, msg["id"], edits if changed else None)
+                    st.toast(f"{msg['ref']}: {STATUS_LABEL.get(res, res)}")
+                    st.rerun()
+                except NotAllowed as e:
+                    st.error(str(e))
+            reason = b3.text_input("Reason (for reject)", key=f"r{msg['id']}", label_visibility="collapsed",
+                                   placeholder="Reason for rejecting")
+            if b2.button("Reject", key=f"x{msg['id']}"):
+                workflow.operator_reject(user, msg["id"], reason)
+                st.rerun()
+
+
+# ---------------- line manager: approvals ----------------
+def page_approvals():
+    st.header("Approvals")
+    st.caption("Nothing in this list has been sent. Approve to send it, or return it to the operator with a comment.")
+    m = store.messages(status="pending_manager")
+    if m.empty:
+        st.success("No items waiting for approval.")
+        return
+    for _, row in m.iterrows():
+        msg = store.message(int(row.id))
+        facts = json.loads(msg["facts"])
+        value = facts.get("total") or facts.get("value") or facts.get("excess_value")
+        with st.expander(f"Run {msg['run_id']} · {KIND_LABEL.get(msg['kind'])} · {msg['subject']}"
+                         + (f" · ${value:,.2f}" if value else ""), expanded=True):
+            st.caption(f"Submitted by {msg['submitted_by']} at {msg['updated_at']}")
+            show_message(msg)
+            c1, c2, c3 = st.columns([1, 1, 3])
+            note = c3.text_input("Comment", key=f"mc{msg['id']}", label_visibility="collapsed", placeholder="Comment (required to return)")
+            if c1.button("Approve & send", key=f"ma{msg['id']}", type="primary"):
+                try:
+                    res = workflow.manager_approve(user, msg["id"], note)
+                    st.toast(f"{msg['ref']}: {STATUS_LABEL.get(res, res)}")
+                    st.rerun()
+                except NotAllowed as e:
+                    st.error(str(e))
+            if c2.button("Return", key=f"mr{msg['id']}"):
+                if not note:
+                    st.warning("Add a comment so the operator knows what to change.")
+                else:
+                    workflow.manager_return(user, msg["id"], note)
+                    st.rerun()
+
+
+# ---------------- supplier inbox ----------------
+EXAMPLES = {
+    "Confirms": "Hi, confirmed. All units will arrive on the requested date. Thanks!",
+    "Delays": "Sorry, our truck is late this week. We can deliver on 2016-04-10 instead.",
+    "Ships less": "We are short on one item. We can only ship 24 units of ITEM; the rest of the order is fine.",
+    "Asks a question": "Can you take delivery before 10am? Our driver starts early.",
+}
+
+
+def page_inbox():
+    st.header("Supplier inbox")
+    st.caption("Replies to purchase orders are matched to their order, read by the agent, and turned into status "
+               "updates and follow-up drafts. Follow-ups wait in Review drafts like every other email.")
+    msgs = store.messages(status="sent")
+    pos_ = msgs[msgs.kind == "supplier_po"]
+    st.subheader("Purchase orders sent")
+    if pos_.empty:
+        st.info("No purchase order has been sent yet.")
+    else:
+        st.dataframe(pos_[["run_id", "ref", "to_addr", "sent_at", "supplier_status", "supplier_note"]]
+                     .rename(columns={"ref": "PO", "supplier_status": "supplier status", "supplier_note": "what they said"}),
+                     hide_index=True, use_container_width=True)
+    can_act = role in workflow.CAN["review"]
+    if can_act:
+        c1, c2 = st.columns([1, 3])
+        if c1.button("Check mailbox now", disabled=mailer.dry_run()):
+            with st.spinner("Reading the agent mailbox…"):
+                res = workflow.check_mailbox(user)
+            st.success(f"{len(res)} new message(s) processed.")
+        if mailer.dry_run():
+            c2.caption("Dry-run mode: no mailbox connected. Use the simulator below to try replies.")
+        else:
+            @st.fragment(run_every="60s")
+            def auto_poll():
+                res = workflow.check_mailbox(user)
+                st.caption(f"Mailbox checked automatically at {store.now()}; {len(res)} new.")
+            auto_poll()
+        if not pos_.empty:
+            with st.expander("Simulate a supplier reply", expanded=mailer.dry_run()):
+                po = st.selectbox("Reply to purchase order", pos_.ref.tolist(), key="sim_po")
+                ex = st.radio("Example", list(EXAMPLES), horizontal=True, key="sim_ex")
+                body = st.text_area("Reply text", EXAMPLES[ex], key=f"sim_body_{ex}", height=90)
+                if st.button("Process reply", type="primary"):
+                    with st.spinner("Reading the reply…"):
+                        out = workflow.process_reply(user, {"subject": f"Re: {po}", "body": body,
+                                                            "from_addr": pos_[pos_.ref == po].to_addr.iloc[0]},
+                                                     "simulated", use_llm=llm.available())
+                    st.success(f"Read as **{out['intent']}**"
+                               + (f", new date {out['new_date']}" if out.get("new_date") else "")
+                               + (f", changes {out['changes']}" if out.get("changes") else "")
+                               + f". {len(out['actions'])} follow-up draft(s) added to Review drafts.")
+    st.subheader("Replies")
+    r = store.replies()
+    if r.empty:
+        st.caption("No replies yet.")
+    else:
+        st.dataframe(r[["received_at", "source", "from_addr", "intent", "new_date", "changes", "summary", "method",
+                        "actions"]], hide_index=True, use_container_width=True)
+
+
+# ---------------- activity ----------------
+def page_activity():
+    st.header("Activity")
+    rid = latest_run_picker("act_run")
+    m = store.messages(run_id=rid)
+    v = m[["id", "kind", "ref", "to_addr", "status", "submitted_by", "approved_by", "sent_at", "check_note", "comment"]].copy()
+    v["status"] = v.status.map(STATUS_LABEL)
+    v["kind"] = v.kind.map(KIND_LABEL)
+    st.subheader("Messages")
+    st.dataframe(v, hide_index=True, use_container_width=True)
+    st.subheader("Audit log")
+    st.dataframe(store.audit(), hide_index=True, use_container_width=True)
+
+
+# ---------------- admin ----------------
+def page_admin():
+    st.header("Users and settings")
+    st.subheader("Users")
+    st.dataframe(store.users(), hide_index=True, use_container_width=True)
+    with st.form("user"):
+        c = st.columns(5)
+        un = c[0].text_input("Username")
+        dn = c[1].text_input("Display name")
+        rl = c[2].selectbox("Role", store.ROLES)
+        em = c[3].text_input("Email")
+        pw = c[4].text_input("New password", type="password")
+        if st.form_submit_button("Add or update user") and un:
+            store.upsert_user(un.strip(), dn or un, rl, em.strip(), pw or None)
+            store.log(user, "updated user", detail=f"{un} as {rl}")
+            st.rerun()
+    st.subheader("Planning and approval settings")
+    s = store.settings()
+    with st.form("settings"):
+        c = st.columns(4)
+        sl = c[0].slider("Service level", 0.80, 0.99, float(s["service_level"]), 0.01)
+        rd = c[1].number_input("Review period (days)", 1, 28, int(s["review_days"]))
+        hw = c[2].number_input("Healthy weeks of supply", 1, 26, int(s["healthy_weeks"]))
+        th = c[3].number_input("PO approval threshold ($)", 0, 100000, int(s["approval_threshold"]), 100)
+        if st.form_submit_button("Save settings"):
+            for k, v in {"service_level": sl, "review_days": rd, "healthy_weeks": hw, "approval_threshold": th}.items():
+                store.save_setting(k, v)
+            store.log(user, "changed settings", detail=json.dumps({"service_level": sl, "review_days": rd,
+                                                                   "healthy_weeks": hw, "approval_threshold": th}))
+            st.success("Saved. New runs use these settings.")
+
+
+{"Upload & match": page_upload, "Plan & alerts": page_plan, "Review drafts": page_review, "Approvals": page_approvals,
+ "Supplier inbox": page_inbox, "Activity": page_activity, "Users & settings": page_admin}[page]()

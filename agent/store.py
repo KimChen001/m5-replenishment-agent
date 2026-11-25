@@ -1,0 +1,207 @@
+"""SQLite persistence: users and roles, agent runs, messages and their approval state, audit log."""
+import hashlib
+import io
+import json
+import os
+import secrets
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+from .schema import DEFAULTS
+
+DB = Path(os.getenv("APP_DB", Path(__file__).resolve().parents[1] / "data" / "app.db"))
+ROLES = ("operator", "line_manager", "admin")
+
+SCHEMA = """
+create table if not exists users (username text primary key, display_name text, role text, email text,
+    salt text, pw_hash text, active integer default 1);
+create table if not exists settings (key text primary key, value text);
+create table if not exists runs (id integer primary key autoincrement, created_at text, created_by text,
+    source_name text, snapshot_date text, params text, summary text);
+create table if not exists run_tables (run_id integer, name text, data text, primary key (run_id, name));
+create table if not exists messages (id integer primary key autoincrement, run_id integer, kind text,
+    ref text, recipient_role text, to_addr text, to_name text, subject text, opening text, table_html text,
+    table_text text, closing text, facts text, attachment_name text, attachment blob,
+    needs_manager integer, depends_on text, status text, drafted_by text, llm_used integer,
+    check_note text, comment text, submitted_by text, approved_by text, created_at text, updated_at text, sent_at text);
+create table if not exists audit (id integer primary key autoincrement, at text, username text, role text,
+    action text, message_id integer, run_id integer, detail text);
+create table if not exists replies (id integer primary key autoincrement, received_at text, source text,
+    from_addr text, subject text, body text, email_message_id text, matched_message integer, intent text,
+    new_date text, changes text, summary text, method text, actions text);
+"""
+# columns added after the first release; added in place on older databases
+MIGRATIONS = {"messages": {"email_message_id": "text", "supplier_status": "text", "supplier_note": "text",
+                           "parent_message": "integer"}}
+
+
+def now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def conn() -> sqlite3.Connection:
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(DB, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    c.executescript(SCHEMA)
+    for table, cols in MIGRATIONS.items():
+        have = {r["name"] for r in c.execute(f"pragma table_info({table})")}
+        for col, typ in cols.items():
+            if col not in have:
+                c.execute(f"alter table {table} add column {col} {typ}")
+    return c
+
+
+# ---------- users ----------
+def _hash(pw: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200_000).hex()
+
+
+def upsert_user(username, display_name, role, email, password=None):
+    assert role in ROLES, role
+    with conn() as c:
+        row = c.execute("select salt, pw_hash from users where username=?", (username,)).fetchone()
+        salt, h = (row["salt"], row["pw_hash"]) if row else (None, None)
+        if password:
+            salt = secrets.token_hex(16)
+            h = _hash(password, salt)
+        c.execute("insert or replace into users values (?,?,?,?,?,?,1)", (username, display_name, role, email, salt, h))
+
+
+def bootstrap_users():
+    """On a fresh server (empty database), create the demo accounts from secrets / environment variables."""
+    with conn() as c:
+        if c.execute("select count(*) from users").fetchone()[0]:
+            return
+    spec = [("operator", "Olivia (operator)", "operator", "", "DEMO_OPERATOR_PASSWORD"),
+            ("manager", "Max (line manager)", "line_manager", os.getenv("DEMO_MANAGER_EMAIL", ""), "DEMO_MANAGER_PASSWORD"),
+            ("admin", "Ada (admin)", "admin", "", "DEMO_ADMIN_PASSWORD")]
+    for u, name, role, email, var in spec:
+        if os.getenv(var):
+            upsert_user(u, name, role, email, os.environ[var])
+
+
+def check_login(username: str, password: str):
+    with conn() as c:
+        row = c.execute("select * from users where username=? and active=1", (username,)).fetchone()
+    if row and row["salt"] and secrets.compare_digest(_hash(password, row["salt"]), row["pw_hash"]):
+        return dict(row)
+    return None
+
+
+def users() -> pd.DataFrame:
+    with conn() as c:
+        return pd.read_sql("select username, display_name, role, email, active from users order by role", c)
+
+
+def users_with_role(role: str) -> list[dict]:
+    with conn() as c:
+        return [dict(r) for r in c.execute("select * from users where role=? and active=1", (role,))]
+
+
+# ---------- settings ----------
+def settings() -> dict:
+    with conn() as c:
+        stored = {r["key"]: json.loads(r["value"]) for r in c.execute("select * from settings")}
+    return {**DEFAULTS, **stored}
+
+
+def save_setting(key, value):
+    with conn() as c:
+        c.execute("insert or replace into settings values (?,?)", (key, json.dumps(value)))
+
+
+# ---------- runs ----------
+def save_run(user, source_name, snapshot, params, summary, tables: dict[str, pd.DataFrame]) -> int:
+    with conn() as c:
+        cur = c.execute("insert into runs (created_at, created_by, source_name, snapshot_date, params, summary) "
+                        "values (?,?,?,?,?,?)", (now(), user, source_name, str(snapshot), json.dumps(params),
+                                                 json.dumps(summary)))
+        rid = cur.lastrowid
+        for name, df in tables.items():
+            c.execute("insert into run_tables values (?,?,?)", (rid, name, df.to_json(orient="split", date_format="iso")))
+    return rid
+
+
+def runs() -> pd.DataFrame:
+    with conn() as c:
+        return pd.read_sql("select * from runs order by id desc", c)
+
+
+def run_table(run_id: int, name: str) -> pd.DataFrame:
+    with conn() as c:
+        row = c.execute("select data from run_tables where run_id=? and name=?", (run_id, name)).fetchone()
+    return pd.read_json(io.StringIO(row["data"]), orient="split") if row else pd.DataFrame()
+
+
+# ---------- messages ----------
+COLS = ("run_id kind ref recipient_role to_addr to_name subject opening table_html table_text closing facts "
+        "attachment_name attachment needs_manager depends_on status drafted_by llm_used check_note "
+        "parent_message").split()
+
+
+def add_message(**m) -> int:
+    m.setdefault("created_at", now())
+    m["updated_at"] = m["created_at"]
+    keys = [k for k in COLS if k in m] + ["created_at", "updated_at"]
+    with conn() as c:
+        cur = c.execute(f"insert into messages ({','.join(keys)}) values ({','.join('?' * len(keys))})",
+                        [m[k] for k in keys])
+        return cur.lastrowid
+
+
+def messages(run_id=None, status=None) -> pd.DataFrame:
+    q, args = "select * from messages where 1=1", []
+    if run_id is not None:
+        q += " and run_id=?"; args.append(run_id)
+    if status is not None:
+        statuses = [status] if isinstance(status, str) else list(status)
+        q += f" and status in ({','.join('?' * len(statuses))})"; args += statuses
+    with conn() as c:
+        return pd.read_sql(q + " order by id", c, params=args)
+
+
+def message(mid: int) -> dict:
+    with conn() as c:
+        return dict(c.execute("select * from messages where id=?", (mid,)).fetchone())
+
+
+def update_message(mid: int, **fields):
+    fields["updated_at"] = now()
+    with conn() as c:
+        c.execute(f"update messages set {', '.join(f'{k}=?' for k in fields)} where id=?", [*fields.values(), mid])
+
+
+# ---------- audit ----------
+def log(user: dict | None, action: str, message_id=None, run_id=None, detail=""):
+    with conn() as c:
+        c.execute("insert into audit (at, username, role, action, message_id, run_id, detail) values (?,?,?,?,?,?,?)",
+                  (now(), (user or {}).get("username", "system"), (user or {}).get("role", "system"), action,
+                   message_id, run_id, detail))
+
+
+def audit(limit=300) -> pd.DataFrame:
+    with conn() as c:
+        return pd.read_sql("select * from audit order by id desc limit ?", c, params=[limit])
+
+
+# ---------- supplier replies ----------
+def add_reply(**r) -> int:
+    r.setdefault("received_at", now())
+    keys = list(r)
+    with conn() as c:
+        return c.execute(f"insert into replies ({','.join(keys)}) values ({','.join('?' * len(keys))})",
+                         [r[k] for k in keys]).lastrowid
+
+
+def replies() -> pd.DataFrame:
+    with conn() as c:
+        return pd.read_sql("select * from replies order by id desc", c)
+
+
+def known_reply_ids() -> set[str]:
+    with conn() as c:
+        return {r[0] for r in c.execute("select email_message_id from replies where email_message_id is not null")}

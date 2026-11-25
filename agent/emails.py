@@ -1,0 +1,221 @@
+"""Turn a replenishment plan into email drafts, one per recipient and purpose.
+
+Code writes every table and every number. The LLM writes only the subject, the opening
+and the closing, from the same facts; any number in its text that is not in the facts
+sends the draft back to the plain template, and the reason is kept for the reviewer.
+"""
+import io
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+import pandas as pd
+
+from . import llm
+
+NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+KIND_LABEL = {"supplier_po": "Purchase order to supplier", "store_arrival": "Delivery notice to store",
+              "transfer": "Store-to-store transfer", "overstock_plan": "Overstock plan to merchandising",
+              "escalation": "Escalation summary to manager", "store_update": "Delivery change to store",
+              "supplier_issue": "Supplier issue to manager", "supplier_answer": "Answer to supplier"}
+
+
+def find_contact(contacts: pd.DataFrame, role: str, store_id=None) -> tuple[str, str]:
+    con = contacts.fillna("")
+    c = con[(con.role == role) & ((con.store_id == store_id) if store_id else True)]
+    if c.empty and store_id:
+        c = con[(con.role == role) & (con.store_id == "")]
+    return (c.iloc[0].email, c.iloc[0]["name"]) if not c.empty else ("", f"({role} not in contacts)")
+
+
+def money(x) -> str:
+    return f"${x:,.2f}"
+
+
+def numbers(text: str) -> set[str]:
+    return {n.replace(",", "").rstrip(".").lstrip("0") or "0" for n in NUM.findall(text or "")}
+
+
+def allowed_numbers(facts) -> set[str]:
+    out = set()
+    def walk(v):
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+        else:
+            out.update(numbers(str(v)))
+            if isinstance(v, float):
+                out.update(numbers(f"{v:,.2f}") | numbers(f"{v:,.0f}") | numbers(f"{v:.1f}"))
+    walk(facts)
+    return out
+
+
+def table(df: pd.DataFrame) -> tuple[str, str]:
+    th = "".join(f"<th style='text-align:left;padding:4px 10px;border-bottom:1px solid #999'>{c}</th>" for c in df.columns)
+    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px'>{v}</td>" for v in r) + "</tr>"
+                   for r in df.astype(str).itertuples(index=False))
+    html = f"<table style='border-collapse:collapse;font-family:Arial;font-size:13px'><tr>{th}</tr>{rows}</table>"
+    return html, df.to_string(index=False)
+
+
+def xlsx(df: pd.DataFrame) -> bytes:
+    buf = io.BytesIO()
+    df.to_excel(buf, index=False)
+    return buf.getvalue()
+
+
+# ---------- drafts ----------
+def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: dict) -> list[dict]:
+    pos, lines, tr = plan["purchase_orders"], plan["order_lines"], plan["transfers"]
+    over, positions = plan["overstock"], plan["positions"]
+    snap = str(plan["snapshot"].snapshot_date.iloc[0])
+    con = contacts.fillna("")
+    def contact(role, store=None):
+        c = con[(con.role == role) & ((con.store_id == store) if store else True)]
+        if c.empty and store:
+            c = con[(con.role == role) & (con.store_id == "")]
+        return (c.iloc[0].email, c.iloc[0]["name"]) if not c.empty else ("", f"({role} not in contacts)")
+    sup = suppliers.set_index("supplier_id")
+    drafts = []
+
+    for _, po in pos.iterrows():
+        g = lines[lines.supplier_id == po.supplier_id].sort_values(["store_id", "item_id"])
+        t = pd.DataFrame({"Ship to": g.store_id, "Item": g.item_id, "Units": g.order_units.astype(int),
+                          "Cases": (g.order_units // g.case_pack).astype(int), "Unit cost": g.unit_cost.map(money),
+                          "Line value": g.order_value.map(money)})
+        totals = pd.DataFrame({"": ["Merchandise", "Order fee", "Freight", "Total"],
+                               "Amount": [money(po.merchandise), money(po.order_fee), money(po.freight), money(po.total)]})
+        h1, t1 = table(t); h2, t2 = table(totals)
+        contact_name = sup.loc[po.supplier_id].get("contact_name") if po.supplier_id in sup.index else ""
+        facts = {"po_id": po.po_id, "supplier": po.supplier_name, "contact": contact_name or po.supplier_name,
+                 "lines": int(po.lines), "units": int(po.units), "stores": sorted(g.store_id.unique().tolist()),
+                 "total": float(po.total), "delivery_by": str(po.delivery_date), "order_date": snap}
+        drafts.append(dict(
+            kind="supplier_po", ref=po.po_id, recipient_role="supplier", to_addr=po.supplier_email,
+            to_name=facts["contact"], facts=facts, table_html=h1 + "<br>" + h2, table_text=t1 + "\n\n" + t2,
+            attachment_name=f"{po.po_id}.xlsx", attachment=xlsx(t.assign(**{"Unit cost": g.unit_cost.values,
+                                                                              "Line value": g.order_value.values})),
+            needs_manager=bool(po.needs_manager_approval),
+            subject=f"Purchase order {po.po_id}: {int(po.units)} units, delivery by {po.delivery_date}",
+            opening=(f"Dear {facts['contact']},\n\nPlease find below purchase order {po.po_id} for {int(po.units)} "
+                     f"units across {len(facts['stores'])} stores. Please deliver by {po.delivery_date}."),
+            closing="Please confirm the quantities and the delivery date by replying to this email.\n\nKind regards,\nReplenishment team"))
+        for store, gs in g.groupby("store_id"):
+            addr, name = contact("store_team", store)
+            ts = pd.DataFrame({"Item": gs.item_id, "Units": gs.order_units.astype(int),
+                               "Cases": (gs.order_units // gs.case_pack).astype(int)})
+            h, tt = table(ts)
+            f2 = {"store": store, "supplier": po.supplier_name, "po_id": po.po_id, "arrival": str(po.delivery_date),
+                  "lines": len(gs), "units": int(gs.order_units.sum())}
+            drafts.append(dict(
+                kind="store_arrival", ref=f"{po.po_id}/{store}", recipient_role="store_team", to_addr=addr,
+                to_name=name, facts=f2, table_html=h, table_text=tt, needs_manager=False, depends_on=po.po_id,
+                subject=f"{store}: delivery from {po.supplier_name} on {po.delivery_date} ({f2['units']} units)",
+                opening=(f"Hi {name},\n\n{po.supplier_name} will deliver {f2['units']} units on {po.delivery_date} "
+                         f"under {po.po_id}. Please plan receiving and shelf space."),
+                closing="Thanks,\nReplenishment team"))
+
+    if not tr.empty:
+        for frm, g in tr.groupby("from_store"):
+            addr, name = contact("store_team", frm)
+            t = pd.DataFrame({"Item": g.item_id, "Send to": g.to_store, "Units": g.units.astype(int),
+                              "Value": g.value.map(money)})
+            h, tt = table(t)
+            f3 = {"from_store": frm, "to_stores": sorted(g.to_store.unique().tolist()), "units": int(g.units.sum()),
+                  "value": float(g.value.sum()), "lines": len(g)}
+            drafts.append(dict(
+                kind="transfer", ref=f"TR-{snap.replace('-', '')}-{frm}", recipient_role="store_team", to_addr=addr,
+                to_name=name, facts=f3, table_html=h, table_text=tt, needs_manager=True,
+                subject=f"{frm}: please transfer {f3['units']} units to {', '.join(f3['to_stores'])}",
+                opening=(f"Hi {name},\n\n{frm} holds more of these items than it will sell in the next "
+                         f"{params['healthy_weeks']} weeks, while {', '.join(f3['to_stores'])} is running short. "
+                         f"Please send the units below."),
+                closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team"))
+
+    if not over.empty:
+        addr, name = contact("merchandising")
+        o = over.sort_values("excess_value", ascending=False)
+        t = pd.DataFrame({"Store": o.store_id, "Item": o.item_id, "On hand": o.on_hand.astype(int),
+                          "Weeks of supply": (o.days_of_supply / 7).round(1),
+                          "Excess units": o.excess_after_transfers.astype(int), "Excess at cost": o.excess_value.map(money)})
+        h, tt = table(t)
+        f4 = {"rows": len(o), "excess_value": float(o.excess_value.sum()), "weeks": params["healthy_weeks"]}
+        drafts.append(dict(
+            kind="overstock_plan", ref=f"OS-{snap.replace('-', '')}", recipient_role="merchandising", to_addr=addr,
+            to_name=name, facts=f4, table_html=h, table_text=tt, needs_manager=True,
+            subject=f"Overstock: {len(o)} item-store positions, {money(f4['excess_value'])} above {params['healthy_weeks']} weeks of supply",
+            opening=(f"Hi {name},\n\nThe positions below hold more than {params['healthy_weeks']} weeks of supply after "
+                     f"store-to-store transfers, {money(f4['excess_value'])} at cost in total. Please propose a markdown "
+                     f"or promotion for each."),
+            closing="Thanks,\nReplenishment team"))
+
+    addr, name = contact("manager")
+    crit = positions[positions.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False)
+    counts = positions.status.value_counts()
+    t = pd.DataFrame({"Store": crit.store_id, "Item": crit.item_id, "On hand": crit.on_hand.astype(int),
+                      "Runs out": pd.to_datetime(crit.stockout_date).dt.strftime("%Y-%m-%d"),
+                      "Units short before delivery": crit.short_units_before_order,
+                      "Sales at risk": crit.lost_sales_risk.map(money)})
+    h, tt = table(t)
+    f5 = {"critical": int(counts.get("CRITICAL", 0)), "reorder": int(counts.get("REORDER", 0)),
+          "overstock": int(counts.get("OVERSTOCK", 0)), "pos": len(pos), "po_total": float(pos.total.sum()) if len(pos) else 0.0,
+          "need_approval": int(pos.needs_manager_approval.sum()) if len(pos) else 0,
+          "sales_at_risk": float(crit.lost_sales_risk.sum()), "transfers": len(tr), "snapshot": snap}
+    drafts.append(dict(
+        kind="escalation", ref=f"ESC-{snap.replace('-', '')}", recipient_role="manager", to_addr=addr, to_name=name,
+        facts=f5, table_html=h, table_text=tt, needs_manager=False,
+        subject=(f"Replenishment {snap}: {f5['critical']} stock-outs before delivery, "
+                 f"{f5['pos']} purchase orders ({money(f5['po_total'])})"),
+        opening=(f"Hi {name},\n\nToday's run found {f5['critical']} item-store positions that will run out before a "
+                 f"new delivery can arrive, {f5['reorder']} that need reordering and {f5['overstock']} that are "
+                 f"overstocked. It drafted {f5['pos']} purchase orders worth {money(f5['po_total'])}; "
+                 f"{f5['need_approval']} need your approval in the platform."),
+        closing="The stock-outs below are listed by sales at risk.\n\nReplenishment agent"))
+    return drafts
+
+
+# ---------- LLM wording, checked against the facts ----------
+SYSTEM = ("You write short, professional retail operations emails. You will get FACTS (JSON) and a DRAFT "
+          "subject, opening and closing. Rewrite them to read naturally and clearly for the recipient. "
+          "Rules: use only numbers, dates, IDs and names that appear in FACTS or DRAFT; do not add any new number, "
+          "date, deadline, price or promise; never agree to, refuse or commit to anything on the company's behalf, "
+          "even if the recipient asked; keep any text in square brackets exactly as it is; "
+          "keep the opening under 70 words and the closing under 35 words; "
+          "do not repeat the table, which is added below the opening. Answer in JSON: "
+          '{"subject": ..., "opening": ..., "closing": ...}')
+
+
+def polish(d: dict) -> dict:
+    if not llm.available():
+        return {**d, "llm_used": 0, "check_note": "template (no LLM key)"}
+    try:
+        r = llm.chat_json(SYSTEM, json.dumps({"FACTS": d["facts"], "DRAFT": {k: d[k] for k in ("subject", "opening", "closing")},
+                                               "recipient": d["to_name"], "purpose": KIND_LABEL[d["kind"]]},
+                                              ensure_ascii=False, default=str))
+    except Exception as e:
+        return {**d, "llm_used": 0, "check_note": f"template (LLM error: {str(e)[:80]})"}
+    allowed = allowed_numbers(d["facts"]) | numbers(d["subject"] + d["opening"] + d["closing"])
+    text = " ".join(str(r.get(k, "")) for k in ("subject", "opening", "closing"))
+    bad = sorted(numbers(text) - allowed)
+    for ph in re.findall(r"\[[^\]]+\]", d["subject"] + d["opening"] + d["closing"]):
+        if ph not in text:
+            return {**d, "llm_used": 0, "check_note": f"template (LLM dropped the placeholder {ph[:20]}…)"}
+    if bad or not all(r.get(k) for k in ("subject", "opening", "closing")):
+        return {**d, "llm_used": 0, "check_note": f"template (LLM text had numbers not in the plan: {', '.join(bad[:5])})"}
+    return {**d, "subject": r["subject"], "opening": r["opening"], "closing": r["closing"], "llm_used": 1,
+            "check_note": "LLM wording; every number matches the plan"}
+
+
+def polish_all(drafts: list[dict], workers: int = 8) -> list[dict]:
+    with ThreadPoolExecutor(workers) as ex:
+        return list(ex.map(polish, drafts))
+
+
+def edited_numbers_ok(original_facts: dict, old: dict, new: dict) -> tuple[bool, str]:
+    """A reviewer may reword a draft but may not introduce numbers that are not in the plan."""
+    allowed = allowed_numbers(original_facts) | numbers(" ".join(old.values()))
+    bad = sorted(numbers(" ".join(new.values())) - allowed)
+    return (not bad, f"numbers not in the plan: {', '.join(bad)}" if bad else "")

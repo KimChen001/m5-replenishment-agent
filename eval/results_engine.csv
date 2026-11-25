@@ -1,0 +1,11 @@
+scenario,pass,detail
+Runs out before a new order can arrive,True,"status CRITICAL, runs out 2016-04-01 (2 units, 5 a day, 3-day lead time)"
+Falls below safety stock within lead time + review,True,"status REORDER, safety stock 4.4"
+More than 6 weeks of supply,True,"status OVERSTOCK, excess 416.0 (500 − 6×7×2)"
+"Order raised to an MOQ far above the need, and flagged",True,"need 11.8, order 48, note 'MOQ 48 units vs need 12'"
+Order rounded up to whole cases,True,"need 41.4, order 50"
+Excess in one store covers a shortage in another before buying,True,"transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 41.0}], order lines 0"
+A delivery due tomorrow prevents a stock-out,True,status OK
+"No forecast: reported, not guessed",True,status NO DATA
+"PO below the $1,000 threshold skips the line manager",True,"total $932.50, needs approval False"
+"PO above the $1,000 threshold needs the line manager",True,"total $1,520.50, needs approval True"

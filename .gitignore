@@ -1,0 +1,7 @@
+.env
+*.db
+outbox/
+__pycache__/
+.streamlit/secrets.toml
+data/demo_accounts.txt
+eval/run.log
