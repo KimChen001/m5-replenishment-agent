@@ -1,36 +1,22 @@
-# Look: charcoal / lavender, light and dark (Settings > Theme in the app menu, follows the system by default)
+# Look: bright green. Colours here and in ui.py (P); change both to re-skin the app.
 [theme]
+base = "light"
+primaryColor = "#1e8a52"
+linkColor = "#1e8a52"
+backgroundColor = "#f7fbf8"
+secondaryBackgroundColor = "#edf6f0"
+textColor = "#12291c"
+borderColor = "#cfe3d6"
+dataframeBorderColor = "#dcebe1"
 font = "\"Segoe UI\", \"Microsoft YaHei\", \"PingFang SC\", -apple-system, BlinkMacSystemFont, sans-serif"
-headingFontWeights = 500
-baseRadius = "0.25rem"
-buttonRadius = "0.125rem"
+headingFontWeights = 600
+baseRadius = "0.6rem"
+buttonRadius = "0.5rem"
 showWidgetBorder = true
 
-[theme.light]
-primaryColor = "#70478f"
-linkColor = "#70478f"
-backgroundColor = "#f4f0fa"
-secondaryBackgroundColor = "#e9e1f2"
-textColor = "#2f2342"
-borderColor = "#c7b9d4"
-dataframeBorderColor = "#d9c9eb"
-
-[theme.light.sidebar]
-backgroundColor = "#ece5f5"
-secondaryBackgroundColor = "#e5dcee"
-
-[theme.dark]
-primaryColor = "#8f63b8"
-linkColor = "#c4a3ee"
-backgroundColor = "#17181c"
-secondaryBackgroundColor = "#25272d"
-textColor = "#f0f0f2"
-borderColor = "#454750"
-dataframeBorderColor = "#30323a"
-
-[theme.dark.sidebar]
-backgroundColor = "#1d1f24"
-secondaryBackgroundColor = "#25272d"
+[theme.sidebar]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f2f8f4"
 
 [server]
 headless = true

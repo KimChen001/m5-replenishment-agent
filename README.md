@@ -82,6 +82,6 @@ The report also lists the problems the evaluation and end-to-end testing found a
 
 ## Files
 
-`app.py` (platform) · `ui.py` (light/dark theme, layout, step bar, activity feed) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `seed_users.py`
+`app.py` (platform) · `ui.py` (theme colours, layout, step bar, activity feed; icons from the Figma Community set *Shipping and delivery Company Icons*, recoloured, in `assets/icons`) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `seed_users.py`
 
 **Team** · Workflow design and data prep by Kayla and Marco. AI agent by Zhixin.

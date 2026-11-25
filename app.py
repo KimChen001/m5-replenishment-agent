@@ -33,7 +33,9 @@ def login():
 def landing():
     left, right = st.columns([1.4, 1], gap="large", vertical_alignment="center")
     with left:
-        st.markdown("<div class='hero'>Replenishment,<br>with a person on every decision.</div>", unsafe_allow_html=True)
+        ui.hero_icons()
+        st.markdown("<div class='hero'>Replenishment,<br>with <em>a person</em> on every decision.</div>",
+                    unsafe_allow_html=True)
         st.markdown("<div class='hero-sub'>The agent reads the stock workbook, flags stock-outs and overstock, plans "
                     "orders and transfers, and drafts every email. Operators and line managers approve before anything "
                     "is sent.</div>", unsafe_allow_html=True)
@@ -486,7 +488,7 @@ def home():
         st.markdown(f"## {greet}, {name}")
         st.caption(f"Latest run: stock as of {runs.iloc[0].snapshot_date}, {runs.iloc[0].source_name}, "
                    f"{ui.ago(runs.iloc[0].created_at)}" if len(runs) else "No agent run yet.")
-    with act:
+    with act, st.container(key="acts"):
         b = st.columns(3)
         if role in workflow.CAN["run"]:
             b[0].button("Upload workbook", on_click=go, args=("Upload & match",), width="stretch")
@@ -499,16 +501,17 @@ def home():
     pos = store.run_table(int(runs.iloc[0].id), "positions") if len(runs) else pd.DataFrame()
     r = store.replies()
     k = st.columns(4)
-    k[0].metric("Run out before delivery", int((pos.status == "CRITICAL").sum()) if len(pos) else "–", border=True,
-                help="Item-store positions that run out before a new order can arrive (latest run)")
-    k[1].metric("Sales at risk", money(pos.lost_sales_risk.sum()) if len(pos) else "–", border=True)
-    k[2].metric("Drafts to review · to approve", f"{to_review} · {to_approve}", border=True)
-    k[3].metric("Supplier replies", len(r), border=True,
-                help="; ".join(f"{v} {i}" for i, v in r.intent.value_counts().items()) if len(r) else None)
+    ui.kpi(k[0], "bell", "Run out before delivery", int((pos.status == "CRITICAL").sum()) if len(pos) else "–",
+           "Item-store positions that run out before a new order can arrive (latest run)")
+    ui.kpi(k[1], "money", "Sales at risk", money(pos.lost_sales_risk.sum()) if len(pos) else "–",
+           "Expected lost sales before the planned stock arrives (latest run)")
+    ui.kpi(k[2], "mail", "Drafts to review · to approve", f"{to_review} · {to_approve}")
+    ui.kpi(k[3], "chat", "Supplier replies", len(r),
+           "; ".join(f"{v} {i}" for i, v in r.intent.value_counts().items()) if len(r) else None)
     left, right = st.columns([2, 1], gap="medium")
     with left:
         with st.container(border=True, key="wide"):
-            st.markdown("**Needs attention**")
+            ui.panel_header("bell", "Needs attention")
             if len(pos):
                 a = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False).head(8).copy()
                 a["plan"] = [" + ".join(x for x in [f"transfer {int(t)}" if t > 0 else "", f"order {int(o)}" if o > 0 else ""]
@@ -526,7 +529,7 @@ def home():
             else:
                 st.caption("Upload a workbook and run the agent to see alerts here.")
         with st.container(border=True):
-            st.markdown("**Waiting for a person**")
+            ui.panel_header("box-check", "Waiting for a person")
             q = m[m.status.isin(["draft", "returned", "pending_manager", "approved_waiting"])] if len(m) else m
             if len(q):
                 t = (q.assign(kind=q.kind.map(KIND_LABEL), status=q.status.map(STATUS_LABEL))
@@ -537,7 +540,7 @@ def home():
                 st.caption("Nothing waiting.")
     with right:
         with st.container(border=True):
-            st.markdown("**Recent activity**")
+            ui.panel_header("chat", "Recent activity")
             au = store.audit(60)
             ui.feed(au[~au.action.isin(["signed in", "signed out"])].head(9).to_dict("records"))
             st.button("Full activity log →", on_click=go, args=("Activity",), type="tertiary")
