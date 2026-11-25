@@ -34,7 +34,8 @@ def require(user: dict, action: str):
         raise NotAllowed(f"{user['role']} cannot {action}")
 
 
-def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: dict, use_llm=True) -> int:
+def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: dict, use_llm=True,
+              mapping_stats: dict | None = None) -> int:
     require(user, "run")
     out = make_plan(tables, params)
     pos = out["positions"]
@@ -42,7 +43,7 @@ def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: d
                "overstock": int((pos.status == "OVERSTOCK").sum()), "ok": int((pos.status == "OK").sum()),
                "no_data": int((pos.status == "NO DATA").sum()),
                "po_total": round(float(out["purchase_orders"].total.sum()), 2) if len(out["purchase_orders"]) else 0.0,
-               "sales_at_risk": round(float(pos.lost_sales_risk.sum()), 2)}
+               "sales_at_risk": round(float(pos.lost_sales_risk.sum()), 2), "mapping": mapping_stats or {}}
     snap = out["snapshot"].snapshot_date.iloc[0]
     rid = store.save_run(user["username"], source_name, snap, params, summary,
                          {**{k: v for k, v in out.items()}, **{f"input_{k}": v for k, v in tables.items()}})

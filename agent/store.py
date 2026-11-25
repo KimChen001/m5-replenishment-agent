@@ -29,6 +29,9 @@ create table if not exists messages (id integer primary key autoincrement, run_i
     check_note text, comment text, submitted_by text, approved_by text, created_at text, updated_at text, sent_at text);
 create table if not exists audit (id integer primary key autoincrement, at text, username text, role text,
     action text, message_id integer, run_id integer, detail text);
+create table if not exists mapping_profiles (id integer primary key autoincrement, table_name text,
+    sheet_name text, signature text, headers text, mapping text, created_by text, created_at text,
+    last_used text, uses integer default 0);
 create table if not exists replies (id integer primary key autoincrement, received_at text, source text,
     from_addr text, subject text, body text, email_message_id text, matched_message integer, intent text,
     new_date text, changes text, summary text, method text, actions text);
@@ -82,14 +85,33 @@ def bootstrap_users():
     for u, name, role, email, var in spec:
         if os.getenv(var):
             upsert_user(u, name, role, email, os.environ[var])
+    if os.getenv("ADMIN_EMAIL") and os.getenv("ADMIN_PASSWORD"):
+        upsert_user(os.environ["ADMIN_EMAIL"], os.getenv("ADMIN_NAME", "Admin"), "admin", os.environ["ADMIN_EMAIL"],
+                    os.environ["ADMIN_PASSWORD"])
 
 
 def check_login(username: str, password: str):
+    """Sign in with the username or the email address (case-insensitive)."""
     with conn() as c:
-        row = c.execute("select * from users where username=? and active=1", (username,)).fetchone()
+        row = c.execute("select * from users where active=1 and (lower(username)=lower(?) or lower(email)=lower(?))",
+                        (username.strip(), username.strip())).fetchone()
     if row and row["salt"] and secrets.compare_digest(_hash(password, row["salt"]), row["pw_hash"]):
         return dict(row)
     return None
+
+
+def change_password(username: str, old: str, new: str) -> bool:
+    with conn() as c:
+        row = c.execute("select * from users where username=?", (username,)).fetchone()
+    if not row or not secrets.compare_digest(_hash(old, row["salt"]), row["pw_hash"]):
+        return False
+    upsert_user(row["username"], row["display_name"], row["role"], row["email"], new)
+    return True
+
+
+def set_active(username: str, active: bool):
+    with conn() as c:
+        c.execute("update users set active=? where username=?", (int(active), username))
 
 
 def users() -> pd.DataFrame:
@@ -205,3 +227,52 @@ def replies() -> pd.DataFrame:
 def known_reply_ids() -> set[str]:
     with conn() as c:
         return {r[0] for r in c.execute("select email_message_id from replies where email_message_id is not null")}
+
+
+# ---------- mapping memory ----------
+def _sig(headers) -> str:
+    from .mapping import norm
+    return "|".join(sorted(norm(h) for h in headers))
+
+
+def find_profile(table: str, headers: list[str]):
+    """A saved mapping for this table whose layout matches the uploaded sheet (same headers, or 90% the same)."""
+    sig = _sig(headers)
+    have = set(sig.split("|"))
+    with conn() as c:
+        rows = [dict(r) for r in c.execute("select * from mapping_profiles where table_name=? order by id desc", (table,))]
+    for r in rows:
+        mapping = json.loads(r["mapping"])
+        cols = {v for v in mapping.values() if v}
+        saved = set(r["signature"].split("|"))
+        overlap = len(have & saved) / max(len(have | saved), 1)
+        if (r["signature"] == sig or overlap >= 0.9) and cols <= set(headers):
+            with conn() as c:
+                c.execute("update mapping_profiles set uses=uses+1, last_used=? where id=?", (now(), r["id"]))
+            return r["id"], mapping
+    return None
+
+
+def save_profile(table: str, sheet: str, headers: list[str], mapping: dict, username: str) -> int:
+    sig = _sig(headers)
+    with conn() as c:
+        row = c.execute("select id from mapping_profiles where table_name=? and signature=?", (table, sig)).fetchone()
+        if row:
+            c.execute("update mapping_profiles set mapping=?, sheet_name=?, created_by=?, created_at=? where id=?",
+                      (json.dumps(mapping), sheet, username, now(), row["id"]))
+            return row["id"]
+        return c.execute("insert into mapping_profiles (table_name, sheet_name, signature, headers, mapping, created_by,"
+                         " created_at) values (?,?,?,?,?,?,?)",
+                         (table, sheet, sig, json.dumps(headers, ensure_ascii=False), json.dumps(mapping), username,
+                          now())).lastrowid
+
+
+def profiles() -> pd.DataFrame:
+    with conn() as c:
+        return pd.read_sql("select id, table_name, sheet_name, mapping, created_by, created_at, last_used, uses "
+                           "from mapping_profiles order by id desc", c)
+
+
+def delete_profile(pid: int):
+    with conn() as c:
+        c.execute("delete from mapping_profiles where id=?", (pid,))

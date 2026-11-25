@@ -55,6 +55,8 @@ class TableMap:
     errors: list[str] = field(default_factory=list)       # block the run
     warnings: list[str] = field(default_factory=list)
     data: pd.DataFrame | None = None
+    headers: list[str] = field(default_factory=list)
+    profile_id: int | None = None                         # saved mapping reused for this sheet
 
 
 def _score(header: str, f: Field) -> tuple[float, str]:
@@ -162,8 +164,10 @@ def _sheet_for(table: str, sheets: dict[str, pd.DataFrame]) -> tuple[str | None,
     return best, best_s
 
 
-def map_workbook(source, use_llm: bool = True, overrides: dict | None = None) -> dict[str, TableMap]:
-    """overrides: {table: {field: column or None}} confirmed by the reviewer; they win over every layer."""
+def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, memory=None) -> dict[str, TableMap]:
+    """overrides: {table: {field: column or None}} confirmed by the reviewer; they win over every layer.
+    memory: optional callable (table, headers) -> (profile_id, {field: column or None}) for a file layout
+    seen and confirmed before; its mapping is reused before any rule or LLM runs."""
     overrides = overrides or {}
     sheets = pd.read_excel(source, sheet_name=None)
     result, taken = {}, set()
@@ -178,12 +182,20 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None) ->
         df = sheets[tm.sheet]
         headers = [str(c) for c in df.columns]
         df.columns = headers
+        tm.headers = headers
         fields = TABLES[table]
-        forced = overrides.get(table, {})
+        mine = overrides.get(table, {})
+        saved = memory(table, headers) if memory else None
+        remembered = {}
+        if saved:
+            tm.profile_id, remembered = saved
+            remembered = {f: c for f, c in remembered.items() if c is None or c in headers}
+        forced = {**remembered, **mine}
         got = _assign([h for h in headers if h not in forced.values()], [f for f in fields if f.name not in forced])
         for fname, col in forced.items():
             if col in headers:
-                got[fname] = Match(fname, col, "confirmed", 1.0, "confirmed by reviewer")
+                got[fname] = (Match(fname, col, "confirmed", 1.0, "confirmed by reviewer") if fname in mine else
+                              Match(fname, col, "remembered", 1.0, f"saved mapping #{tm.profile_id}"))
         missing = [f for f in fields if f.name not in got and f.name not in forced]
         free = [h for h in headers if h not in {m.column for m in got.values()}]
         if use_llm:

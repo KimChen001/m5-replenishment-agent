@@ -25,7 +25,7 @@ flowchart LR
 
 | Step | What decides | Why |
 |---|---|---|
-| Field matching | Rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent |
+| Field matching | A saved mapping if this file layout was confirmed before; otherwise rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent; a layout is confirmed once, then reused |
 | Stock-outs, reorders, overstock, order sizes, transfers, costs | Code (`agent/engine.py`): stock projection, safety stock = z × forecast-error SD × √lead time, order-up-to with MOQ and case rounding, 6 weeks of supply as the overstock line | Every number in an email is reproducible |
 | Email wording | The LLM writes subject, opening and closing; code writes the tables; any number not in the plan sends the draft back to the template | The LLM cannot change a quantity or a date |
 | Supplier replies | The LLM extracts intent, new date and quantity changes; code checks the date and that items are on the order | Replies become status updates and drafts, not actions |
@@ -38,7 +38,9 @@ flowchart LR
 | Line manager | Approve and send, or return with a comment | Edit quantities; approve an item they submitted |
 | Admin | Users, roles, service level, review period, weeks of supply, approval threshold | — |
 
-Store delivery notices wait until their purchase order has been sent. Every action is in the audit log.
+Store delivery notices wait until their purchase order has been sent. Every action is in the audit log. Users sign in with their email or username and can change their own password; admins can deactivate accounts.
+
+**Operations dashboard.** Straight-through rate (drafts approved exactly as written), drafts edited, rejected or returned, median operator and manager decision times, supplier reply times and intents, how many fields each upload matched automatically, and an estimate of hours saved from editable minutes-per-task assumptions.
 
 ## Run locally
 
@@ -53,7 +55,7 @@ Sign in as the operator and click **Use demo (clean)** or **Use demo (messy)**. 
 
 **Real email.** Create a Gmail account for the agent, turn on 2-step verification, create an app password, put the address and app password in `SMTP_USER` and `SMTP_PASSWORD`, and set `DRY_RUN=0`. The same credentials read replies over IMAP (Supplier inbox page, checked every minute).
 
-**Deploy.** On [Streamlit Community Cloud](https://share.streamlit.io), create an app from this repository with `app.py`, and paste the keys from `.env.example` into the app's Secrets; the demo accounts are created on first start. The SQLite database lives on the server's disk and resets when the app restarts.
+**Deploy.** On [Streamlit Community Cloud](https://share.streamlit.io), create an app from this repository with `app.py`, and paste the keys from `.env.example` into the app's Secrets; the admin and demo accounts are created on first start. Use strong passwords on a public deployment. The SQLite database lives on the server's disk and resets when the app restarts.
 
 ## Evaluation
 

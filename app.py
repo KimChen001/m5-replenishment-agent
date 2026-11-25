@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from agent import llm, mailer, store, workflow
+from agent import llm, mailer, metrics, store, workflow
 from agent.emails import KIND_LABEL
 from agent.mapping import map_workbook, summary
 from agent.schema import TABLES
@@ -28,7 +28,7 @@ def login():
     st.caption("Stock-out and overstock alerts, replenishment plans, and supplier and store emails, "
                "with human approval before anything is sent.")
     with st.form("login"):
-        u = st.text_input("Username")
+        u = st.text_input("Email or username")
         p = st.text_input("Password", type="password")
         if st.form_submit_button("Sign in", type="primary"):
             user = store.check_login(u.strip(), p)
@@ -47,15 +47,30 @@ user = st.session_state.user
 role = user["role"]
 
 # ---------------- sidebar ----------------
-PAGES = {"operator": ["Upload & match", "Plan & alerts", "Review drafts", "Supplier inbox", "Activity"],
-         "line_manager": ["Approvals", "Plan & alerts", "Supplier inbox", "Activity"],
-         "admin": ["Upload & match", "Plan & alerts", "Review drafts", "Approvals", "Supplier inbox", "Activity",
-                   "Users & settings"]}
+PAGES = {"operator": ["Upload & match", "Plan & alerts", "Review drafts", "Supplier inbox", "Operations", "Activity"],
+         "line_manager": ["Approvals", "Plan & alerts", "Supplier inbox", "Operations", "Activity"],
+         "admin": ["Operations", "Upload & match", "Plan & alerts", "Review drafts", "Approvals", "Supplier inbox",
+                   "Activity", "Users & settings"]}
 with st.sidebar:
     st.markdown(f"**{user['display_name']}**  \n`{role}`")
     waiting = len(store.messages(status="pending_manager"))
     page = st.radio("Go to", PAGES[role], label_visibility="collapsed",
                     format_func=lambda p: f"{p} ({waiting})" if p == "Approvals" and waiting else p)
+    with st.expander("Change my password"):
+        with st.form("pw"):
+            old = st.text_input("Current password", type="password")
+            new = st.text_input("New password", type="password")
+            new2 = st.text_input("Repeat new password", type="password")
+            if st.form_submit_button("Change"):
+                if len(new) < 8:
+                    st.error("Use at least 8 characters.")
+                elif new != new2:
+                    st.error("The new passwords differ.")
+                elif store.change_password(user["username"], old, new):
+                    store.log(user, "changed own password")
+                    st.success("Password changed.")
+                else:
+                    st.error("Current password is wrong.")
     st.divider()
     st.caption("Mail: " + ("**dry run**, saved to outbox/" if mailer.dry_run() else "**live**, sending from the agent mailbox"))
     st.caption("LLM: " + (f"`{llm.model_name()}`" if llm.available() else "off, templates only"))
@@ -102,11 +117,15 @@ def page_upload():
     if "maps" not in st.session_state:
         with st.spinner("Matching sheets and columns…"):
             st.session_state.maps = map_workbook(io.BytesIO(data), use_llm=llm.available(),
-                                                 overrides=st.session_state.overrides)
+                                                 overrides=st.session_state.overrides, memory=store.find_profile)
     maps = st.session_state.maps
     s = summary(maps)
     n_err = sum(len(t.errors) for t in maps.values())
     n_rev = int(s.review.sum())
+    n_mem = int((s.method == "remembered").sum())
+    if n_mem:
+        st.info(f"Recognised this file layout: {n_mem} fields reused from a mapping confirmed earlier. "
+                "Admins can review or delete saved mappings in Users & settings.")
     m1, m2, m3 = st.columns(3)
     m1.metric("Workbook", name)
     m2.metric("Fields matched", f"{int((s.method != 'missing').sum())} / {len(s)}")
@@ -146,9 +165,13 @@ def page_upload():
         st.error("Fix the errors above before running the agent.")
         return
     if st.button("Run agent", type="primary", disabled=role not in workflow.CAN["run"]):
+        for t, tm in maps.items():                    # remember this layout for the next upload
+            pid = store.save_profile(t, tm.sheet, tm.headers, {m.field: m.column for m in tm.matches}, user["username"])
+            store.log(user, "saved field mapping", detail=f"{t} <- sheet '{tm.sheet}' (profile {pid})")
+        stats = s.method.value_counts().to_dict()
         with st.spinner("Planning and drafting emails…"):
             rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
-                                     use_llm=llm.available())
+                                     use_llm=llm.available(), mapping_stats=stats)
         st.success(f"Run {rid} is ready. Open **Plan & alerts**, then **Review drafts**.")
 
 
@@ -360,6 +383,54 @@ def page_inbox():
                         "actions"]], hide_index=True, width="stretch")
 
 
+# ---------------- operations dashboard ----------------
+def page_ops():
+    st.header("Operations")
+    st.caption("How the agent and the team work together, from the platform's own records.")
+    with st.expander("Time-saving assumptions (minutes per task done by hand today)"):
+        c = st.columns(4)
+        man = {k: c[i % 4].number_input(k.replace("_", " "), 0, 240, v, key=f"man_{k}")
+               for i, (k, v) in enumerate(metrics.MANUAL_MIN.items())}
+        c = st.columns(3)
+        rev = {k: c[i].number_input(f"review per {k}", 0.0, 60.0, float(v), 0.5, key=f"rev_{k}")
+               for i, (k, v) in enumerate(metrics.REVIEW_MIN.items())}
+    k = metrics.compute(man, rev)
+    if not k:
+        st.info("No agent run yet.")
+        return
+    c = st.columns(4)
+    c[0].metric("Straight-through", f"{k['straight_through']:.0%}" if k["straight_through"] is not None else "–",
+                help="Share of decided drafts approved exactly as the agent wrote them")
+    c[1].metric("Drafts decided", f"{k['decided']} / {k['drafts']}")
+    c[2].metric("Waiting: operator · manager", f"{k['waiting']} · {k['waiting_manager']}")
+    c[3].metric("Estimated hours saved", f"{k['hours_saved']:.1f}",
+                help=f"{k['manual_minutes']:.0f} min by hand vs {k['review_minutes']:.0f} min of review, "
+                     "from the assumptions above")
+    c = st.columns(4)
+    c[0].metric("Operator decision (median)", f"{k['operator_minutes']:.0f} min" if k["operator_minutes"] is not None else "–")
+    c[1].metric("Manager decision (median)", f"{k['manager_minutes']:.0f} min" if k["manager_minutes"] is not None else "–")
+    c[2].metric("Supplier reply (median)", f"{k['reply_hours']:.1f} h" if k.get("reply_hours") is not None else "–")
+    c[3].metric("Send failures", k["send_failed"])
+    a, b = st.columns(2)
+    with a:
+        st.subheader("Draft outcomes")
+        st.bar_chart(k["outcomes"], horizontal=True)
+        st.subheader("Emails sent")
+        st.dataframe(k["sent_by_kind"].rename(index=KIND_LABEL).rename("sent"), width="stretch")
+    with b:
+        st.subheader("Supplier replies")
+        if "reply_intents" in k:
+            st.bar_chart(k["reply_intents"], horizontal=True)
+        else:
+            st.caption("No replies yet.")
+        st.subheader("Field matching per run")
+        if len(k["mapping"]):
+            st.dataframe(k["mapping"], hide_index=True, width="stretch")
+            st.caption("Automatic = rules, LLM or a remembered mapping; confirmed = a person picked the column.")
+        else:
+            st.caption("Recorded for runs from now on.")
+
+
 # ---------------- activity ----------------
 def page_activity():
     st.header("Activity")
@@ -390,6 +461,26 @@ def page_admin():
             store.upsert_user(un.strip(), dn or un, rl, em.strip(), pw or None)
             store.log(user, "updated user", detail=f"{un} as {rl}")
             st.rerun()
+    with st.form("active"):
+        c = st.columns([3, 1, 1])
+        who = c[0].selectbox("Account", store.users().username.tolist())
+        if c[1].form_submit_button("Deactivate") and who != user["username"]:
+            store.set_active(who, False); store.log(user, "deactivated user", detail=who); st.rerun()
+        if c[2].form_submit_button("Reactivate"):
+            store.set_active(who, True); store.log(user, "reactivated user", detail=who); st.rerun()
+    st.subheader("Saved field mappings")
+    st.caption("Created when an operator runs the agent on a workbook; reused automatically for the same file layout.")
+    pr = store.profiles()
+    if pr.empty:
+        st.caption("None yet.")
+    else:
+        st.dataframe(pr, hide_index=True, width="stretch")
+        with st.form("del_profile"):
+            pid = st.selectbox("Delete saved mapping", pr.id.tolist(),
+                               format_func=lambda i: f"#{i} · {pr.set_index('id').loc[i, 'table_name']} · "
+                                                     f"sheet '{pr.set_index('id').loc[i, 'sheet_name']}'")
+            if st.form_submit_button("Delete"):
+                store.delete_profile(int(pid)); store.log(user, "deleted saved mapping", detail=str(pid)); st.rerun()
     st.subheader("Planning and approval settings")
     s = store.settings()
     with st.form("settings"):
@@ -407,4 +498,4 @@ def page_admin():
 
 
 {"Upload & match": page_upload, "Plan & alerts": page_plan, "Review drafts": page_review, "Approvals": page_approvals,
- "Supplier inbox": page_inbox, "Activity": page_activity, "Users & settings": page_admin}[page]()
+ "Supplier inbox": page_inbox, "Operations": page_ops, "Activity": page_activity, "Users & settings": page_admin}[page]()
