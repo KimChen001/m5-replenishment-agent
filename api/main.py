@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -64,8 +64,9 @@ def poll_mailbox() -> list[dict]:
 
 
 def mailbox_info() -> dict:
-    live = not mailer.dry_run()
-    return {"mode": "live" if live else "dry run", "address": os.getenv("SMTP_USER") if live else None,
+    live, c = not mailer.dry_run(), mailer.config()
+    return {"mode": "live" if live else "dry run", "address": c["user"] if live else None,
+            "saved_address": c["user"] or None, "test_inbox": c["redirect"] or None,
             "every_s": int(os.getenv("MAIL_POLL_SECONDS", "60")), **MAILBOX}
 
 
@@ -82,6 +83,11 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Replenish API", lifespan=lifespan)
+
+
+@app.exception_handler(NotAllowed)
+def _not_allowed(_req, e: NotAllowed):
+    return JSONResponse(status_code=403, content={"detail": f"Your role can't do this ({e})."})
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http://localhost:3000").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 STATUS = {"draft": "Needs you", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
@@ -381,11 +387,40 @@ def mailbox_status(user=Depends(current_user)):
 @app.post("/api/mailbox/check")
 def mailbox_check(user=Depends(current_user)):
     if mailer.dry_run():
-        raise HTTPException(400, "Email is in test mode. Set SMTP_USER, SMTP_PASSWORD and DRY_RUN=0 to read the agent mailbox.")
+        raise HTTPException(400, "Email is in test mode. An admin can connect the agent's Gmail on the Rules page.")
     out = poll_mailbox()
     if MAILBOX["error"]:
         raise HTTPException(502, f"Couldn't read the mailbox: {MAILBOX['error']}")
     return clean({"new": len(out), "reply_ids": [r["reply_id"] for r in out], **mailbox_info()})
+
+
+class MailConnect(BaseModel):
+    address: str
+    app_password: str
+    test_inbox: str | None = None
+
+
+@app.post("/api/mailbox/connect")
+def mailbox_connect(body: MailConnect, user=Depends(current_user)):
+    """Admin connects the agent's Gmail: we log in once to SMTP and IMAP, then switch email to live."""
+    workflow.require(user, "admin")
+    addr, pw = body.address.strip(), body.app_password.replace(" ", "").strip()
+    if "@" not in addr or len(pw) < 8:
+        raise HTTPException(400, "Enter the Gmail address and its 16-letter app password.")
+    err = mailer.test_login(addr, pw)
+    if err:
+        raise HTTPException(400, err)
+    mailer.save(user=addr, password=pw, live=True, redirect=(body.test_inbox or "").strip())
+    store.log(user, "connected the agent mailbox", detail=addr + (f", test inbox {body.test_inbox}" if body.test_inbox else ""))
+    return clean(mailbox_info())
+
+
+@app.post("/api/mailbox/disconnect")
+def mailbox_disconnect(user=Depends(current_user)):
+    workflow.require(user, "admin")
+    mailer.save(live=False, password="")
+    store.log(user, "disconnected the agent mailbox")
+    return clean(mailbox_info())
 
 
 @app.get("/api/replies/{rid}")

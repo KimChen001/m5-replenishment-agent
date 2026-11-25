@@ -442,9 +442,13 @@ def check_mailbox(user) -> list[dict]:
     sent = store.messages(status="sent")
     pos = sent[sent.kind == "supplier_po"] if len(sent) else sent
     ours = {str(a).strip().lower() for a in sent.to_addr.dropna()} if len(sent) else set()
+    if mailer.config()["redirect"]:
+        ours.add(mailer.config()["redirect"].strip().lower())
     out = []
     for r in inbox.fetch_imap(store.known_reply_ids() | _SKIPPED):
-        if inbox.match(r, pos) is None and (r.get("from_addr") or "").strip().lower() not in ours:
+        frm = (r.get("from_addr") or "").strip().lower()
+        bounce = frm.split("@")[0] in ("mailer-daemon", "postmaster") or frm == mailer.config()["user"].lower()
+        if bounce or (inbox.match(r, pos) is None and frm not in ours):
             if r.get("email_message_id"):
                 _SKIPPED.add(r["email_message_id"])
             continue

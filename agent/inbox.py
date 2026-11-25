@@ -8,13 +8,12 @@ checks the date parses and every item is on that purchase order. Without an LLM,
 import email
 import imaplib
 import json
-import os
 import re
 from email import policy
 
 import pandas as pd
 
-from . import llm
+from . import llm, mailer
 
 INTENTS = ("confirmed", "delay", "quantity_change", "cannot_supply", "question", "other")
 PO_RE = re.compile(r"PO-\d{8}-[A-Z0-9]+(?:-[A-Z0-9]+)?")
@@ -37,12 +36,13 @@ def strip_quoted(body: str) -> str:
 
 def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
     """New messages in the agent inbox (Gmail IMAP, same app password as SMTP)."""
-    user, pw = os.getenv("SMTP_USER"), os.getenv("SMTP_PASSWORD")
+    c = mailer.config()
+    user, pw = c["user"], c["password"]
     if not (user and pw):
         return []
     since = (pd.Timestamp.now() - pd.Timedelta(days=days)).strftime("%d-%b-%Y")
     out = []
-    with imaplib.IMAP4_SSL(os.getenv("IMAP_HOST", "imap.gmail.com")) as im:
+    with imaplib.IMAP4_SSL(c["imap_host"]) as im:
         im.login(user, pw)
         im.select("INBOX")
         _, ids = im.search(None, f'(SINCE "{since}")')

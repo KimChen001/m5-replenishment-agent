@@ -1,12 +1,12 @@
 "use client";
 
 import clsx from "clsx";
-import { History, Lock } from "lucide-react";
+import { History, Lock, Mail } from "lucide-react";
 import { BrandIcon } from "@/components/brand-icon";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { Button, Card, Spinner } from "@/components/ui";
-import { ago, fetcher, put } from "@/lib/api";
+import { ago, agoText, fetcher, post, put } from "@/lib/api";
 
 type Settings = {
   auto_store_notices: number; auto_internal: number; auto_po_limit: number; service_level: number; review_days: number;
@@ -35,6 +35,69 @@ function Num({ value, onChange, disabled, suffix, prefix, step = 1 }: { value: n
         className="w-16 bg-transparent outline-none text-center" />
       {suffix}
     </span>
+  );
+}
+
+type Mailbox = { mode: string; address: string | null; saved_address: string | null; test_inbox: string | null; checked_at: string | null; error: string | null };
+
+function EmailCard({ admin }: { admin: boolean }) {
+  const { data: mb, mutate } = useSWR<Mailbox>("/mailbox", fetcher);
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ address: "", app_password: "", test_inbox: "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (!mb) return null;
+  const live = mb.mode === "live";
+  async function connect() {
+    setBusy(true);
+    setErr("");
+    try {
+      await mutate(await post<Mailbox>("/mailbox/connect", f), false);
+      setOpen(false);
+      setF({ address: "", app_password: "", test_inbox: "" });
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const input = "mt-1 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500 bg-white";
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-3">
+        <span className={clsx("size-9 rounded-xl grid place-items-center", live ? "bg-brand-50 text-brand-700" : "bg-canvas text-mute")}><Mail className="size-4.5" /></span>
+        <div className="flex-1 min-w-0">
+          <div className="text-[14.5px] font-medium">{live ? `Sending and reading as ${mb.address}` : "Test mode: emails stay on this computer"}</div>
+          <div className="text-[12.5px] text-mute">
+            {live ? <>Supplier replies are read every minute{mb.checked_at ? ` (last ${agoText(mb.checked_at)})` : ""}.
+              {mb.test_inbox ? <> Every email goes to the test inbox <b className="font-medium text-ink">{mb.test_inbox}</b>, labelled with who it was for.</> : " Emails go to the real addresses in your workbook."}</>
+              : "Approved emails are saved to the outbox folder. Connect the agent's Gmail to really send them and read replies."}
+          </div>
+        </div>
+        {admin && (live
+          ? <Button variant="ghost" onClick={async () => mutate(await post<Mailbox>("/mailbox/disconnect"), false)}>Disconnect</Button>
+          : !open && <Button variant="primary" onClick={() => setOpen(true)}>Connect Gmail</Button>)}
+      </div>
+      {mb.error && live && <div className="mt-3 text-[12.5px] text-risk-700">Last check failed: {mb.error}</div>}
+      {open && !live && (
+        <div className="mt-4 pt-4 border-t border-line grid gap-3 text-[13px]">
+          <label>Agent&apos;s Gmail address
+            <input className={input} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="replenish.agent@gmail.com" autoComplete="off" /></label>
+          <label>App password
+            <input className={input} type="password" value={f.app_password} onChange={(e) => setF({ ...f, app_password: e.target.value })} placeholder="16 letters" autoComplete="new-password" />
+            <span className="text-[12px] text-mute">Not the normal password. In that Google account: turn on 2-Step Verification, then{" "}
+              <a className="text-brand-700 underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">create an app password</a>.</span></label>
+          <label>Test inbox <span className="text-mute">(optional, for the demo)</span>
+            <input className={input} value={f.test_inbox} onChange={(e) => setF({ ...f, test_inbox: e.target.value })} placeholder="your-own@gmail.com" autoComplete="off" />
+            <span className="text-[12px] text-mute">Every email goes here instead of the workbook&apos;s addresses, so nothing reaches a real supplier. Reply from it to play the supplier.</span></label>
+          {err && <div className="text-risk-700">{err}</div>}
+          <div className="flex gap-2">
+            <Button variant="primary" loading={busy} disabled={!f.address || !f.app_password} onClick={connect}>Test and connect</Button>
+            <Button variant="ghost" onClick={() => { setOpen(false); setErr(""); }}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -113,6 +176,9 @@ export default function RulesPage() {
             {saved && <span className="text-[13px] text-brand-700">{saved}</span>}
           </div>
         )}
+
+        <div className="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Email</div>
+        <EmailCard admin={!ro} />
 
         <div className="text-[12px] font-semibold text-mute uppercase tracking-wider mt-8 mb-2.5">Team</div>
         <Card className="divide-y divide-line text-[14px]">

@@ -7,3 +7,4 @@ data/demo_accounts.txt
 eval/run.log
 data/.app_secret
 web/scripts/__pycache__/
+data/.mail.json
