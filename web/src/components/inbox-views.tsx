@@ -20,8 +20,11 @@ type ReplyDetail = InCard & {
 };
 type Ev = { at: string; direction: "in" | "out"; label: string; id?: number; reply_id?: number; title: string; why?: string; body?: string;
   to: string; status: string; status_label: string; by_agent?: boolean; intent_label?: string; value?: string };
+type Step = { id: number; agent: string; step: string; detail: string; status: string; at: string; actor?: string };
 type Thread = { po: string; supplier: string; value: string; delivery_by: string; supplier_status?: string; supplier_note?: string;
-  status_label: string; events: Ev[]; files: FileCard[] };
+  status_label: string; events: Ev[]; files: FileCard[]; run_id: number; steps: Step[] };
+const AGENT_NAME: Record<string, string> = { intake: "Intake", stock: "Stock", planner: "Planner", writer: "Writer", policy: "Rules",
+  reply: "Reply reader", chat: "Chat" };
 type Msg = { id: number; opening: string; subject: string; closing: string; status: string; actions: string[] };
 
 export const INTENT_TONE: Record<string, "amber" | "red" | "blue" | "green" | "gray"> = {
@@ -143,6 +146,31 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
   );
 }
 
+function Steps({ steps }: { steps: Step[] }) {
+  const [open, setOpen] = useState(false);
+  if (!steps.length) return null;
+  return (
+    <div className="mt-2">
+      <button onClick={() => setOpen(!open)} className="text-[13px] text-brand-700 font-medium flex items-center gap-1">
+        <ChevronRight className={clsx("size-4 transition", open && "rotate-90")} />Show the agent&apos;s steps on this order ({steps.length})
+      </button>
+      {open && (
+        <Card className="mt-2 px-5 py-3">
+          <ol className="text-[12.5px] space-y-1.5">
+            {steps.map((e) => (
+              <li key={e.id} className="flex gap-3">
+                <span className="text-mute w-[44px] shrink-0 font-mono">{e.at.slice(11, 16)}</span>
+                <span className={clsx("shrink-0 w-[92px]", e.status === "warn" ? "text-warn-700" : e.status === "hold" ? "text-info-700" : "text-brand-700")}>{AGENT_NAME[e.agent] ?? e.agent}</span>
+                <span className="flex-1 min-w-0 text-ink/80">{e.detail}{e.actor && e.actor !== "agent" ? <span className="text-mute"> · {e.actor}</span> : null}</span>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 export function ThreadView({ id, openMessage, openReply }: { id: number; openMessage: (id: number) => void; openReply: (id: number) => void }) {
   const { data: t } = useSWR<Thread>(`/threads/${id}`, fetcher);
   if (!t) return <Spinner />;
@@ -175,6 +203,7 @@ export function ThreadView({ id, openMessage, openReply }: { id: number; openMes
           </li>
         ))}
       </ol>
+      <Steps steps={t.steps} />
     </div>
   );
 }

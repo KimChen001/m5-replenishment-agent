@@ -210,6 +210,42 @@ def polish(d: dict) -> dict:
             "check_note": "LLM wording; every number matches the plan"}
 
 
+REDRAFT = ("You revise a retail operations email on a reviewer's instruction. You get FACTS (JSON), the current "
+           "DRAFT (subject, opening, closing) and the INSTRUCTION. Follow the instruction for tone, wording, length and "
+           "what to mention. Rules: use only numbers, dates, IDs and names that appear in FACTS or DRAFT; never add or "
+           "change a quantity, price, date or deadline (the table below the opening is fixed); never commit the company "
+           "to anything; keep any text in square brackets exactly as it is. If the instruction asks for a number that "
+           "is not in FACTS or DRAFT, return the draft unchanged and set \"refused\" to a one-sentence reason. Answer "
+           'in JSON: {"subject": ..., "opening": ..., "closing": ..., "refused": null or "..."}')
+
+
+def redraft(d: dict, instruction: str) -> tuple[dict | None, str]:
+    """The reviewer says what to change; the LLM rewrites the wording and the number check still applies.
+    Returns (new subject/opening/closing or None, a note for the reviewer)."""
+    if not llm.available():
+        return None, "Rewriting needs the LLM, which isn't set up. Edit the wording yourself."
+    try:
+        r = llm.chat_json(REDRAFT, json.dumps({"FACTS": d["facts"], "INSTRUCTION": instruction[:500],
+                                                "DRAFT": {k: d[k] for k in ("subject", "opening", "closing")}},
+                                               ensure_ascii=False, default=str))
+    except Exception as e:
+        return None, f"The LLM didn't answer ({str(e)[:60]}). Try again or edit it yourself."
+    if r.get("refused"):
+        return None, f"I can only change the wording here: {r['refused']} Quantities and dates come from the plan."
+    allowed = allowed_numbers(d["facts"]) | numbers(d["subject"] + d["opening"] + d["closing"])
+    text = " ".join(str(r.get(k, "")) for k in ("subject", "opening", "closing"))
+    bad = sorted(numbers(text) - allowed)
+    if bad:
+        return None, (f"My rewrite had numbers that aren't in the plan ({', '.join(bad[:4])}), so I kept the draft. "
+                      "Quantities and dates come from the plan.")
+    for ph in re.findall(r"\[[^\]]+\]", d["subject"] + d["opening"] + d["closing"]):
+        if ph not in text:
+            return None, "My rewrite dropped a part a person must fill in, so I kept the draft."
+    if not all(r.get(k) for k in ("subject", "opening", "closing")):
+        return None, "My rewrite came back incomplete, so I kept the draft."
+    return {k: r[k] for k in ("subject", "opening", "closing")}, "Rewritten as you asked; every number still matches the plan."
+
+
 def polish_all(drafts: list[dict], workers: int = 8) -> list[dict]:
     with ThreadPoolExecutor(workers) as ex:
         return list(ex.map(polish, drafts))

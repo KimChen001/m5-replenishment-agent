@@ -159,6 +159,8 @@ def _send(user, mid):
 
 def auto_reason(m: dict, s: dict) -> str | None:
     """Why the agent may send this message without a person, or None."""
+    if not s.get("auto_enabled", 1):
+        return None
     k = m["kind"]
     if k in ("store_arrival", "store_update") and s.get("auto_store_notices"):
         return "store notices go out automatically"
@@ -186,6 +188,7 @@ def autopilot(run_id=None, ids=None) -> list[dict]:
         why = auto_reason(msg, s) if msg["status"] == "draft" else None
         if not why or "[ANSWER" in (msg["opening"] or "") or not msg["to_addr"]:
             reason = ("a person must write the answer" if "[ANSWER" in (msg["opening"] or "") else
+                      "automatic sending is switched off" if not s.get("auto_enabled", 1) else
                       "no email address" if not msg["to_addr"] else
                       "line-manager approval needed" if msg["needs_manager"] else "no rule allows sending it")
             trace.log(msg["run_id"], "policy", "needs_person", f"{msg['ref']} ({msg['kind']}): {reason}", status="hold")
@@ -235,6 +238,59 @@ def operator_approve(user, mid, edits: dict | None = None):
     store.log(user, "approved", message_id=mid, run_id=m["run_id"])
     ok, note = _send(user, mid)
     return "sent" if ok else note
+
+
+def redraft(user, mid, instruction: str) -> dict:
+    """A reviewer tells the agent what to change; the wording is rewritten, numbers stay locked."""
+    require(user, "review")
+    m = store.message(mid)
+    if m["status"] not in ("draft", "returned"):
+        raise NotAllowed(f"message is {m['status']}")
+    d = {**m, "facts": json.loads(m["facts"])}
+    new, note = emails.redraft(d, instruction)
+    trace.log(m["run_id"], "writer", "redraft", f"{m['ref']}: \"{instruction[:80]}\" -> {note}",
+              status="ok" if new else "warn", actor=user["username"])
+    if new:
+        store.update_message(mid, **new, llm_used=1, check_note="LLM rewrite on request; every number matches the plan")
+        store.log(user, "asked the agent to rewrite", message_id=mid, run_id=m["run_id"], detail=instruction[:200])
+    return {"ok": bool(new), "note": note}
+
+
+def gate(m: dict, s: dict) -> dict:
+    """In plain words: why this item waits for a person, who that is, and what approving does."""
+    k, st = m["kind"], m["status"]
+    f = json.loads(m["facts"]) if isinstance(m.get("facts"), str) else (m.get("facts") or {})
+    lim = min(float(s.get("auto_po_limit") or 0), float(s["approval_threshold"]))
+    thr = float(s["approval_threshold"])
+    if st == "pending_manager":
+        why, who = "Signed off by the operator; it needs the line manager too.", "Line manager"
+    elif not s.get("auto_enabled", 1) and k not in ("transfer", "overstock_plan", "supplier_answer"):
+        why, who = "Automatic sending is switched off in Settings.", "Operator"
+    elif k == "supplier_po":
+        total = float(f.get("total", 0))
+        why = (f"${total:,.2f} is over the ${thr:,.0f} limit: the operator, then the line manager, approve it."
+               if m["needs_manager"] else
+               f"${total:,.2f} is over your ${lim:,.0f} limit for orders I send on my own." if lim > 0 else
+               "Automatic orders are switched off in Settings.")
+        who = "Operator"
+    elif k in ("transfer", "overstock_plan"):
+        why, who = "Store transfers and overstock plans always need the operator, then the line manager.", "Operator"
+    elif k == "supplier_answer":
+        why, who = "Only a person may answer a supplier for the company.", "Operator"
+    elif k in ("store_arrival", "store_update"):
+        why, who = "Automatic store notices are switched off in Settings.", "Operator"
+    elif k in ("escalation", "supplier_issue"):
+        why, who = "Automatic notes to the line manager are switched off in Settings.", "Operator"
+    elif k == "doc_request":
+        why, who = "Automatic requests for documents are switched off in Settings.", "Operator"
+    else:
+        why, who = "No rule lets me send this on my own.", "Operator"
+    if st == "pending_manager" or not m["needs_manager"]:
+        nxt = (f"Goes out with {m['depends_on']}." if m.get("depends_on") and not _po_sent(m["run_id"], m["depends_on"])
+               else f"Sends to {m.get('to_name') or m.get('to_addr')} right away.")
+    else:
+        nxt = "Goes to the line manager; it sends once they approve."
+    return {"why": why, "who": who, "next": nxt}
 
 
 def operator_reject(user, mid, comment=""):

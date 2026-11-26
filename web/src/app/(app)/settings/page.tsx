@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Archive, FileQuestion, FileSearch, History, Lock, Mail } from "lucide-react";
+import { Archive, FileQuestion, FileSearch, History, Lock, Mail, Power } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
 import { BrandIcon } from "@/components/brand-icon";
@@ -9,11 +9,11 @@ import { Button, Card, Spinner } from "@/components/ui";
 import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 
 type Settings = {
-  auto_store_notices: number; auto_internal: number; auto_po_limit: number; service_level: number; review_days: number;
+  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; service_level: number; review_days: number;
   healthy_weeks: number; approval_threshold: number; keep_months: number; read_attachments: number; ask_for_document: number;
   ask_document_over: number;
 };
-type Rules = { settings: Settings; summary: string; can_edit: boolean };
+type Rules = { settings: Settings; summary: string; can_edit: boolean; preview: { po_totals: number[]; runs: number } };
 type Member = { username: string; display_name: string; role: string; email: string; active: number };
 type Audit = { id: number; at: string; username: string; action: string; detail?: string };
 type Mailbox = { mode: string; address: string | null; test_inbox: string | null; checked_at: string | null; error: string | null };
@@ -124,6 +124,10 @@ export default function SettingsPage() {
   const dirty = (Object.keys(edits) as (keyof Settings)[]).some((k) => edits[k] !== data.settings[k]);
   const set = (k: keyof Settings, v: number) => { setEdits({ ...edits, [k]: v }); setSaved(""); };
   const lim = Math.min(s.auto_po_limit, s.approval_threshold);
+  // what the automatic-order limit would have done on the latest stock counts
+  const tot = data.preview.po_totals;
+  const auto = s.auto_enabled && lim > 0 ? tot.filter((t) => t <= lim) : [];
+  const off = !s.auto_enabled;
 
   async function save() {
     setBusy(true);
@@ -155,13 +159,24 @@ export default function SettingsPage() {
         <div className="text-[26px] font-semibold">Settings</div>
         <div className="text-[13.5px] text-mute mt-1">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</div>
 
+        <Card className={clsx("mt-6 px-5 py-4 flex items-center gap-4", off ? "border-warn-700/30 bg-warn-50/50" : "")}>
+          <span className={clsx("size-9 rounded-xl grid place-items-center shrink-0", off ? "bg-warn-50 text-warn-700" : "bg-brand-50 text-brand-700")}><Power className="size-4" /></span>
+          <div className="flex-1">
+            <div className="text-[14.5px] font-medium">{off ? "The agent sends nothing on its own" : "The agent may send on its own, within the rules below"}</div>
+            <div className="text-[12.5px] text-mute">{off ? "Everything it drafts waits for a person. Turn this on when you trust the rules." : "Turn this off and every email waits for a person, whatever the rules say."}</div>
+          </div>
+          <Toggle on={!off} disabled={ro} onChange={(v) => set("auto_enabled", +v)} />
+        </Card>
+
         <H>Do it without asking</H>
-        <Card className="divide-y divide-line">
+        <Card className={clsx("divide-y divide-line", off && "opacity-50")}>
           <div className={row}><BrandIcon name="store-pin" size={28} />
             <div className="flex-1 text-[14.5px]">Tell stores about deliveries and date changes</div>
             <Toggle on={!!s.auto_store_notices} disabled={ro} onChange={(v) => set("auto_store_notices", +v)} /></div>
           <div className={row}><BrandIcon name="truck" size={28} />
-            <div className="flex-1 text-[14.5px]">Send purchase orders up to<Num value={s.auto_po_limit} prefix="$" step={50} disabled={ro} onChange={(v) => set("auto_po_limit", v)} /></div>
+            <div className="flex-1"><div className="text-[14.5px]">Send purchase orders up to<Num value={s.auto_po_limit} prefix="$" step={50} disabled={ro} onChange={(v) => set("auto_po_limit", v)} /></div>
+              {!!tot.length && <div className="text-[12.5px] text-mute">On the latest stock count{data.preview.runs > 1 ? "s" : ""}, this sends {auto.length} of {tot.length} orders on its own
+                {auto.length ? ` (${money(auto.reduce((a, b) => a + b, 0))})` : ""}; the rest wait for a person.</div>}</div>
             <Toggle on={s.auto_po_limit > 0} disabled={ro} onChange={(v) => set("auto_po_limit", v ? 700 : 0)} /></div>
           <div className={row}><BrandIcon name="mail" size={28} />
             <div className="flex-1 text-[14.5px]">Keep the line manager posted</div>
@@ -171,12 +186,14 @@ export default function SettingsPage() {
         <H tag="placeholder · the team's approval flow replaces this">Who approves what</H>
         <Card className="overflow-hidden text-[13.5px]">
           <div className="grid grid-cols-[1.4fr_1fr] px-5 py-2.5 bg-canvas text-[12px] text-mute font-medium"><span>When</span><span>Who approves</span></div>
-          {approvals.map(([when, who, auto], i) => (
+          {approvals.map(([when, who, byAgent], i) => (
             <div key={i} className="grid grid-cols-[1.4fr_1fr] items-center px-5 py-3 border-t border-line">
-              <span>{when}</span><span className={clsx(auto && "text-brand-700")}>{who}</span>
+              <span>{when}</span><span className={clsx(byAgent && !off && "text-brand-700")}>{off && byAgent ? "Operator (automatic sending is off)" : who}</span>
             </div>
           ))}
         </Card>
+        <div className="mt-2 text-[12.5px] text-mute flex items-start gap-1.5"><Lock className="size-3.5 mt-0.5 shrink-0" />
+          Always need a person, whatever the settings: answers to suppliers, store transfers, overstock plans and orders over {money(s.approval_threshold)}.</div>
 
         <H>Email</H>
         <EmailCard admin={!ro} />

@@ -193,6 +193,30 @@ def _with_reply(cards: list[dict], r: pd.DataFrame) -> list[dict]:
     return [{**c, "reply_id": owner.get(int(c["id"]))} for c in cards]
 
 
+def plan_counts(m: pd.DataFrame) -> dict:
+    """What this run drafted, by kind (the week's plan)."""
+    if not len(m):
+        return {}
+    first = m[m.drafted_by == "agent"]
+    k = lambda kind: int((first.kind == kind).sum())   # noqa: E731
+    val = sum(json.loads(f).get("total", 0) for f in first[first.kind == "supplier_po"].facts)
+    return {"orders": k("supplier_po"), "order_value": brief.money(val), "transfers": k("transfer"),
+            "notices": k("store_arrival"), "overstock": k("overstock_plan")}
+
+
+def outcome_counts(m: pd.DataFrame, user) -> dict:
+    """Where every message of this run is now: sent by the agent, approved by people, waiting, needs you, failed."""
+    if not len(m):
+        return {}
+    needs = brief.NEEDS[user["role"]]
+    sent = m[m.status == "sent"]
+    return {"auto": int((sent.approved_by == "agent").sum()), "approved": int((sent.approved_by != "agent").sum()),
+            "needs": int(m.status.isin(needs).sum()),
+            "waiting": int((m.status.isin(["pending_manager", "approved_waiting", "draft", "returned"])
+                            & ~m.status.isin(needs)).sum()),
+            "failed": int((m.status == "send_failed").sum())}
+
+
 def _n(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -231,6 +255,8 @@ def agent_home(user=Depends(current_user)):
                            "intent": x.get("intent"), "actions": json.loads(x.get("actions") or "[]")})
     return clean({"run": {"id": rid, "snapshot": run.snapshot_date, "source": run.source_name, "at": run.created_at},
                   "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"], "done": done_counts(m),
+                  "plan": plan_counts(m), "outcome": outcome_counts(m, user),
+                  "auto_enabled": bool(store.settings().get("auto_enabled", 1)),
                   "did": brief.did(rid), "decide": _with_reply(brief.decide(user["role"], rid), r), "noticed": brief.noticed(rid),
                   "events": events, "autonomy": autonomy_text(store.settings()),
                   "pipeline": {k: v for k, v in trace.pipeline(rid).items() if k != "events"}})
@@ -454,9 +480,37 @@ def mailbox_disconnect(user=Depends(current_user)):
     return clean(mailbox_info())
 
 
+def _names() -> dict:
+    u = store.users()
+    return dict(zip(u.username, u.display_name.str.split(" (", regex=False).str[0])) if len(u) else {}
+
+
+def _audit(row: dict, names: dict) -> str:
+    """One line a reviewer can trust: who let this go out, or what it is waiting for."""
+    st = row["status"]
+    who = lambda u: "the agent" if u == "agent" else names.get(u, u)   # noqa: E731
+    if st == "sent":
+        if row.get("approved_by") == "agent":
+            return f"Sent automatically · rule: {row.get('auto_reason') or 'your settings'}"
+        return f"Approved by {who(row.get('approved_by'))}" + (f" after {who(row.get('submitted_by'))}"
+                                                               if row.get("submitted_by") not in (None, row.get("approved_by")) else "")
+    if st == "approved_waiting":
+        return f"Approved; goes out when {row.get('depends_on')} is sent"
+    if st == "pending_manager":
+        return f"Waiting for the line manager since {str(row.get('updated_at') or '')[:16]}"
+    if st == "rejected":
+        return f"Rejected{': ' + row['comment'] if row.get('comment') else ''}"
+    if st == "send_failed":
+        return f"Couldn't send: {row.get('comment') or 'unknown error'}"
+    if st == "returned":
+        return f"Returned by the line manager: {row.get('comment') or ''}"
+    return ""
+
+
 def inbox_items(user) -> tuple[list[dict], dict]:
     m, r = store.messages(), store.replies()
     s = store.settings()
+    names = _names()
     needs = brief.NEEDS[user["role"]]
     owned = {}
     for x in (r.to_dict("records") if len(r) else []):
@@ -467,8 +521,10 @@ def inbox_items(user) -> tuple[list[dict], dict]:
         if int(row["id"]) in owned:
             continue                                       # shown inside the supplier reply it answers
         st = row["status"]
-        tab = "needs" if st in needs else "waiting" if st in ("draft", "returned", *TABS["waiting"]) else "done"
-        items.append({**brief.describe(row, s), "type": "message", "tab": tab,
+        tab = ("problems" if st == "send_failed" else "needs" if st in needs
+               else "waiting" if st in ("draft", "returned", *TABS["waiting"]) else "done")
+        items.append({**brief.describe(row, s), "type": "message", "tab": tab, "audit": _audit(row, names),
+                      "ask": "answer" if row["kind"] == "supplier_answer" else "approve",
                       "at": row.get("updated_at") or row.get("created_at"),
                       "status_label": STATUS.get(st, st), "counterpart": counterpart(row),
                       "by_agent": row.get("submitted_by") == "agent"})
@@ -476,10 +532,12 @@ def inbox_items(user) -> tuple[list[dict], dict]:
         c = _reply_card(x, m)
         fu = [i for i, rid in owned.items() if rid == c["id"]]
         mine = int(m[m.id.isin(fu) & m.status.isin(needs)].shape[0]) if len(m) else 0
-        tab = "needs" if (c["status"] == "unmatched" and "draft" in needs) or mine else \
+        tab = "problems" if c["status"] == "unmatched" else "needs" if mine else \
               "waiting" if c["status"] == "needs" else "done"
-        items.append({**c, "type": "reply", "tab": tab, "at": c["received_at"], "open_for_me": mine})
-    counts = {t: sum(i["tab"] == t for i in items) for t in ("needs", "waiting", "done")}
+        ans = bool(len(m[m.id.isin(fu) & (m.kind == "supplier_answer") & m.status.isin(needs)])) if len(m) else False
+        items.append({**c, "type": "reply", "tab": tab, "at": c["received_at"], "open_for_me": mine,
+                      "ask": "answer" if ans else "approve" if mine else "fyi"})
+    counts = {t: sum(i["tab"] == t for i in items) for t in ("needs", "waiting", "done", "problems")}
     return items, counts
 
 
@@ -584,7 +642,9 @@ def thread(po_id: int, user=Depends(current_user)):
     return clean({"po": po["ref"], "supplier": f.get("supplier"), "value": brief.money(f.get("total", 0)),
                   "delivery_by": f.get("delivery_by"), "supplier_status": po.get("supplier_status"),
                   "supplier_note": po.get("supplier_note"), "status_label": STATUS.get(po["status"], po["status"]),
-                  "events": ev, "files": [files.card(f) for f in files.for_order(po_id)]})
+                  "events": ev, "files": [files.card(f) for f in files.for_order(po_id)], "run_id": int(po["run_id"]),
+                  "steps": [e for e in trace.events(int(po["run_id"])).to_dict("records")
+                            if po["ref"] in str(e.get("detail", ""))]})
 
 
 @app.get("/api/messages/{mid}")
@@ -607,6 +667,8 @@ def message(mid: int, user=Depends(current_user)):
                   "submitted_by": r.get("submitted_by"), "approved_by": r.get("approved_by"), "sent_at": r.get("sent_at"),
                   "explain": brief.explain(mid), "actions": actions,
                   "needs_answer": "[ANSWER" in (r["opening"] or ""), "po_message_id": workflow._po_of(r),
+                  "gate": workflow.gate(r, store.settings()) if r["status"] in ("draft", "returned", "pending_manager") else None,
+                  "audit": _audit(r, _names()),
                   "files": [files.card(f) for f in (files.for_order(workflow._po_of(r)) if workflow._po_of(r)
                                                      else [])]})
 
@@ -632,6 +694,20 @@ def approve(mid: int, body: Decision, user=Depends(current_user)):
     except NotAllowed as e:
         raise HTTPException(400, str(e))
     return {"status": res, "label": STATUS.get(res, res)}
+
+
+class Redraft(BaseModel):
+    instruction: str
+
+
+@app.post("/api/messages/{mid}/redraft")
+def redraft(mid: int, body: Redraft, user=Depends(current_user)):
+    if not body.instruction.strip():
+        raise HTTPException(400, "Say what to change.")
+    try:
+        return workflow.redraft(user, mid, body.instruction.strip())
+    except NotAllowed as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/messages/{mid}/reject")
@@ -876,6 +952,7 @@ class Rules(BaseModel):
     review_days: int | None = None
     healthy_weeks: float | None = None
     approval_threshold: float | None = None
+    auto_enabled: int | None = None
     keep_months: int | None = None
     read_attachments: int | None = None
     ask_for_document: int | None = None
@@ -884,7 +961,12 @@ class Rules(BaseModel):
 
 @app.get("/api/rules")
 def get_rules(user=Depends(current_user)):
-    return {"settings": store.settings(), "summary": autonomy_text(store.settings()), "can_edit": user["role"] == "admin"}
+    totals = []
+    for rid in store.runs().id.head(4).astype(int) if len(store.runs()) else []:
+        po = store.run_table(rid, "purchase_orders")
+        totals += [round(float(t), 2) for t in po.total] if len(po) else []
+    return {"settings": store.settings(), "summary": autonomy_text(store.settings()), "can_edit": user["role"] == "admin",
+            "preview": {"po_totals": totals, "runs": int(min(4, len(store.runs())))}}
 
 
 @app.put("/api/rules")
