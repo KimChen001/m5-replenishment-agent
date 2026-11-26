@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 // The browser calls /api/* on this origin; Next forwards it to the FastAPI service (no CORS, one URL to deploy).
@@ -7,6 +8,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
+    root: path.resolve(__dirname),   // watch only this app, not a stray lockfile further up
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
