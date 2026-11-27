@@ -69,7 +69,7 @@ export type Me = { user: User; needs_you: number; autonomy: string; mail: string
 export type Card = {
   id: number; run_id: number; kind: string; status: string; status_label?: string; needs_manager: boolean;
   value: string; icon: string; title: string; why: string; auto_reason?: string | null; updated_at?: string;
-  by_agent?: boolean; to?: string;
+  by_agent?: boolean; to?: string; has_address?: boolean;
 };
 export type Step = Record<string, string | number | null>;
 export type ToolStep = { tool: string; args: Record<string, unknown>; summary: string; ms: number };

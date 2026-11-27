@@ -96,7 +96,6 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12.5px]">
             <button className="text-brand-700 hover:underline" onClick={() => download("/template", "upload_template.xlsx").catch((e) => setErr(e.message))}>Download the blank template</button>
             <button className="text-brand-700 hover:underline" onClick={() => download("/template?filled=true", "sample_data.xlsx").catch((e) => setErr(e.message))}>Download the sample</button>
-            <button className="text-mute hover:text-ink ml-auto" disabled={!!busy} onClick={() => run({ demo: "messy" })}>Try a file with renamed columns</button>
           </div>
           {err && <div className="text-[13px] text-risk-700 mt-3">{err}</div>}
         </div>

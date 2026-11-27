@@ -89,6 +89,11 @@ def compose(m: dict) -> EmailMessage:
     msg["To"] = formataddr((m.get("to_name") or "", to_addr))
     msg["Message-ID"] = make_msgid(domain="replenishment-agent")
     msg["X-Replenishment-Ref"] = m.get("ref") or ""
+    f = json.loads(m["facts"]) if isinstance(m.get("facts"), str) else (m.get("facts") or {})
+    if f.get("cc") and not c["redirect"]:           # e.g. the stores receiving a transfer
+        msg["Cc"] = ", ".join(f["cc"])
+    if f.get("replaces_message_id"):               # a changed order threads under the one it replaces
+        msg["In-Reply-To"] = msg["References"] = f["replaces_message_id"]
     text = "\n\n".join(x for x in (m["opening"], m.get("table_text") or "", m["closing"]) if x)
     msg.set_content(text)
     para = lambda p: f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>"    # text from a file is never markup
@@ -106,7 +111,10 @@ def compose(m: dict) -> EmailMessage:
 def send(m: dict) -> tuple[bool, str]:
     if not m.get("to_addr"):
         return False, "no recipient address"
-    msg = compose(m)
+    try:
+        msg = compose(m)
+    except Exception as e:                         # a malformed header must fail the send, not the request
+        return False, f"could not build the email: {str(e)[:120]}"
     if dry_run():
         OUTBOX.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

@@ -37,10 +37,47 @@ def unit_hint(header) -> str | None:
 
 
 def to_number(col: pd.Series) -> pd.Series:
-    """Numbers as people type them in Excel: "$3.10", "1,200", " 48 "."""
+    """Numbers as people type them in Excel: "$3.10", "1,200", " 48 ". A comma counts only as a thousands
+    separator (exactly three digits after it); "1,5" is not a number and is reported."""
     if col.dtype != object and not pd.api.types.is_string_dtype(col):
         return pd.to_numeric(col, errors="coerce")
-    return pd.to_numeric(col.astype("string").str.replace(r"[$€£¥,\s]", "", regex=True), errors="coerce")
+    t = col.astype("string").str.strip().str.replace(r"[$€£¥\s]", "", regex=True)
+    t = t.str.replace(r",(?=\d{3}(?!\d))", "", regex=True)
+    return pd.to_numeric(t, errors="coerce")
+
+
+def to_date(col: pd.Series) -> pd.Series:
+    """Dates as exports write them: real dates, 2016-03-31, 31/03/2016, 2016年3月31日, 20160331, Excel serials."""
+    if pd.api.types.is_datetime64_any_dtype(col):
+        return col
+    s_ = col.dropna()
+    if s_.map(lambda v: hasattr(v, "year")).all() or s_.astype(str).str.match(r"^\d{4}-\d{2}-\d{2}").all():
+        return pd.to_datetime(col, errors="coerce")         # real dates or ISO text: the fast path
+    out = pd.Series(pd.NaT, index=col.index, dtype="datetime64[ns]")
+    for i, v in col.items():
+        if v is None or (not isinstance(v, str) and pd.isna(v)):
+            continue
+        if isinstance(v, (pd.Timestamp,)) or hasattr(v, "year"):
+            out[i] = pd.Timestamp(v)
+            continue
+        t = str(v).strip()
+        if re.fullmatch(r"\d+(\.0)?", t):
+            n = int(float(t))
+            if 19000101 <= n <= 21001231:
+                out[i] = pd.to_datetime(str(n), format="%Y%m%d", errors="coerce")
+            elif 20000 <= n <= 80000:
+                out[i] = pd.Timestamp("1899-12-30") + pd.Timedelta(days=n)
+            continue
+        t = re.sub(r"[年月]", "-", t).replace("日", "").replace("/", "-").replace(".", "-")
+        m = re.fullmatch(r"(\d{1,2})-(\d{1,2})-(\d{4})", t)        # 31-03-2016: day first unless that can't be
+        if m:
+            d, mo, y = (int(x) for x in m.groups())
+            if mo > 12 and d <= 12:
+                d, mo = mo, d
+            out[i] = pd.to_datetime(f"{y}-{mo:02d}-{d:02d}", errors="coerce")
+            continue
+        out[i] = pd.to_datetime(t, errors="coerce")
+    return out
 
 
 ROLES = {"store_team": ("store team", "store", "receiving", "store receiving", "门店"),
@@ -144,7 +181,7 @@ def _check_type(series: pd.Series, f: Field) -> tuple[float, str]:
     if f.dtype in ("float", "int"):
         ok = to_number(s).notna().mean()
     elif f.dtype == "date":
-        ok = pd.to_datetime(s, errors="coerce").notna().mean()
+        ok = to_date(s).notna().mean()
     elif f.name.endswith("email"):
         ok = s.astype(str).str.contains(r"^[^@\s]+@[^@\s]+\.[^@\s]+$").mean()
     else:
@@ -203,7 +240,8 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
     memory: optional callable (table, headers) -> (profile_id, {field: column or None}) for a file layout
     seen and confirmed before; its mapping is reused before any rule or LLM runs."""
     overrides = overrides or {}
-    sheets = pd.read_excel(source, sheet_name=None)
+    sheets = pd.read_excel(source, sheet_name=None, dtype=object)       # text stays text: "007" keeps its zeros
+    sheets = {k: v.dropna(how="all") for k, v in sheets.items()}         # blank rows (and merged-cell padding) out
     result, taken = {}, set()
     for table in TABLES:
         sheet, s = _sheet_for(table, {k: v for k, v in sheets.items() if k not in taken})
@@ -266,12 +304,22 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 if (col < 0).any():
                     tm.warnings.append(f"'{m.column}' has {(col < 0).sum()} negative values")
             elif f.dtype == "date":
-                col = pd.to_datetime(col, errors="coerce")
+                raw_col, col = col, to_date(col)
+                bad = _bad_rows(raw_col, col)
+                if bad:
+                    (tm.errors if f.required else tm.warnings).append(f"'{m.column}' has values that are not dates: {bad}")
             else:
                 col = col.astype("string").str.strip()
+                if f.name in ID_FIELDS:
+                    col = col.str.replace(r"\.0$", "", regex=True).str.upper()   # 100001.0 -> 100001, ca_4 -> CA_4
                 bad = _text_guard(f, col)
                 if bad:
                     tm.errors.append(f"'{m.column}' has values that do not look like {f.description.lower()}: {bad}")
+            if f.required and f.name != "forecast_units":     # a missing forecast day is allowed (not zero)
+                blank = col.isna() | col.astype("string").str.strip().eq("")
+                if blank.any():
+                    rows_ = ", ".join(str(i + 2) for i in col.index[blank][:4])
+                    tm.errors.append(f"'{m.column}' is blank on row(s) {rows_}: fill it in")
             out[f.name] = col
             tm.matches.append(m)
         if table == "contacts" and "role" in out:
@@ -281,6 +329,8 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 tm.errors.append("several store teams but no store column: I can't tell which team gets which store's "
                                  "notices (add a store_id column)")
         keys = [k for k in KEYS.get(table, []) if k in out and out[k].notna().any()]
+        if table == "inventory" and len(out) == 0:
+            tm.errors.append("the stock sheet has no rows")
         if keys and not tm.errors:
             dup = out.duplicated(subset=keys, keep=False) & out[keys].notna().all(axis=1)
             if dup.any():

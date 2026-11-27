@@ -100,7 +100,9 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
         contact_name = contact_name.strip() if isinstance(contact_name, str) else ""
         facts = {"po_id": po.po_id, "supplier": po.supplier_name, "contact": contact_name or po.supplier_name,
                  "lines": int(po.lines), "units": int(po.units), "stores": sorted(g.store_id.unique().tolist()),
-                 "total": float(po.total), "delivery_by": str(po.delivery_date), "order_date": snap}
+                 "total": float(po.total), "delivery_by": str(po.delivery_date), "order_date": snap,
+                 "line_sig": sorted([str(a), str(b), int(c), str(d)] for a, b, c, d in
+                                    zip(g.store_id, g.item_id, g.order_units, due))}
         drafts.append(dict(
             kind="supplier_po", ref=po.po_id, recipient_role="supplier", to_addr=po.supplier_email,
             to_name=facts["contact"], facts=facts, table_html=h1 + "<br>" + h2, table_text=t1 + "\n\n" + t2,
@@ -119,7 +121,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                                "Cases": (gs.order_units // gs.case_pack).astype(int)})
             h, tt = table(ts)
             f2 = {"store": store, "supplier": po.supplier_name, "po_id": po.po_id, "arrival": arrive,
-                  "lines": len(gs), "units": int(gs.order_units.sum())}
+                  "lines": len(gs), "units": int(gs.order_units.sum()),
+                  "line_sig": sorted([str(a), int(b)] for a, b in zip(gs.item_id, gs.order_units))}
             drafts.append(dict(
                 kind="store_arrival", ref=f"{po.po_id}/{store}", recipient_role="store_team", to_addr=addr,
                 to_name=name, facts=f2, table_html=h, table_text=tt, needs_manager=False, depends_on=po.po_id,
@@ -138,14 +141,17 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             h, tt = table(t)
             f3 = {"from_store": frm, "to_stores": sorted(g.to_store.unique().tolist()), "units": int(g.units.sum()),
                   "value": float(g.value.sum()), "lines": len(g), "transport_cost": round(cost, 2),
-                  "buy_cost": round(buy, 2)}
+                  "buy_cost": round(buy, 2),
+                  "cc": sorted({contact("store_team", x)[0] for x in g.to_store} - {"", addr}),
+                  "line_sig": sorted([str(a), str(b), int(c)] for a, b, c in zip(g.item_id, g.to_store, g.units))}
             drafts.append(dict(
                 kind="transfer", ref=f"TR-{snap.replace('-', '')}-{frm}", recipient_role="store_team", to_addr=addr,
                 to_name=name, facts=f3, table_html=h, table_text=tt, needs_manager=True,
                 subject=f"{frm}: please transfer {f3['units']} units to {', '.join(f3['to_stores'])}",
                 opening=(f"Hi {name},\n\n{frm} holds more of these items than it will sell in the next "
-                         f"{params['overstock_weeks']:g} weeks, while {', '.join(f3['to_stores'])} is running short. "
-                         f"Please send the units below."),
+                         f"{params['overstock_weeks']:g} weeks, while {', '.join(f3['to_stores'])} "
+                         f"{'is' if len(f3['to_stores']) == 1 else 'are'} running short. Please send the units below; "
+                         f"the receiving stores get a copy of this email."),
                 closing="Thanks,\nReplenishment team"))
 
     if not over.empty:
@@ -181,14 +187,16 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                            + (int(tr.from_store.nunique()) if len(tr) else 0) + (0 if over.empty else 1),
           "orders_over": int(pos.needs_manager_approval.sum()) if len(pos) else 0,
           "transfer_mails": int(tr.from_store.nunique()) if len(tr) else 0,
-          "sales_at_risk": float(crit.lost_sales_risk.sum()), "transfers": len(tr), "snapshot": snap}
+          "sales_at_risk": float(crit.lost_sales_risk.sum()), "transfers": len(tr), "snapshot": snap,
+          "risk_after": float((crit.risk_after_transfers if "risk_after_transfers" in crit else crit.lost_sales_risk).sum())}
     drafts.append(dict(
         kind="escalation", ref=f"ESC-{snap.replace('-', '')}", recipient_role="manager", to_addr=addr, to_name=name,
         facts=f5, table_html=h, table_text=tt, needs_manager=False,
         subject=(f"Replenishment {snap}: {f5['critical']} stock-outs before delivery, "
                  f"{f5['pos']} purchase orders ({money(f5['po_total'])})"),
-        opening=(f"Hi {name},\n\nToday's run found {f5['critical']} item-store positions that will run out before a "
-                 f"new delivery can arrive, {f5['reorder']} that need reordering and {f5['overstock']} that are "
+        opening=(f"Hi {name},\n\nToday's run found {f5['critical']} item-store positions that would run out before a "
+                 f"new delivery can arrive ({money(f5['sales_at_risk'])} of sales; after this plan's next-day transfers "
+                 f"{money(f5['risk_after'])} stays at risk), {f5['reorder']} that need reordering and {f5['overstock']} that are "
                  f"overstocked. It drafted {f5['pos']} purchase orders worth {money(f5['po_total'])} and "
                  f"{f5['transfer_mails']} store-to-store transfer requests. After the operator's review, "
                  f"{f5['need_approval']} will need your approval: {f5['orders_over']} orders over the limit, "
@@ -270,13 +278,24 @@ def polish_all(drafts: list[dict], workers: int = 8) -> list[dict]:
         return list(ex.map(polish, drafts))
 
 
-def edited_numbers_ok(old: dict, new: dict, table_text: str = "") -> tuple[bool, str]:
+def seq(text: str) -> list[str]:
+    """The numbers of a text in the order they appear."""
+    return [n if "-" in n else (n.replace(",", "").rstrip(".").lstrip("0") or "0") for n in NUM.findall(text or "")]
+
+
+def edited_numbers_ok(old: dict, new: dict, table_text: str = "", extra: set | None = None) -> tuple[bool, str]:
     """A reviewer may reword a draft but may only use numbers (and dates) already in the draft or its table:
     a quantity or a date can't be swapped for a fragment of another number."""
-    before, after = numbers(" ".join(old.values())), numbers(" ".join(new.values()))
-    gone = sorted({n for k in old for n in numbers(old[k]) - numbers(new.get(k, ""))})   # field by field
-    if gone:
-        return False, (f"the edit removed {', '.join(gone[:4])}: keep the plan's quantities and dates and change the "
-                       "wording only")
-    bad = sorted(after - before - numbers(table_text))
-    return (not bad, f"numbers not in the plan: {', '.join(bad)}" if bad else "")
+    if extra is not None:                     # a reply read by keyword rules: the supplier's own numbers may be used
+        allowed = numbers(" ".join(old.values())) | numbers(table_text) | extra
+        bad = sorted(numbers(" ".join(new.values())) - allowed)
+        return (not bad, f"numbers not in the draft or the supplier's message: {', '.join(bad)}" if bad else "")
+    for k in old:                             # field by field, in order: no number moved, dropped or swapped
+        a, b = seq(old[k]), seq(new.get(k, ""))
+        if a != b:
+            gone = [n for n in a if n not in b]
+            added = [n for n in b if n not in a]
+            what = (f"removed {', '.join(gone[:3])}" if gone else f"added {', '.join(added[:3])}" if added else
+                    "moved numbers around")
+            return False, f"the edit {what} in the {k}: keep the plan's quantities and dates and change the wording only"
+    return True, ""

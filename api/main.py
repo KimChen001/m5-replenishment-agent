@@ -73,6 +73,8 @@ def mailbox_info() -> dict:
 
 @asynccontextmanager
 async def lifespan(_app):
+    every = int(os.getenv("MAIL_POLL_SECONDS", "60"))
+
     async def loop():
         last_purge = 0.0
         while True:
@@ -81,10 +83,13 @@ async def lifespan(_app):
                 await asyncio.to_thread(files.purge, int(store.settings().get("keep_months") or 0))
             if not mailer.dry_run():
                 await asyncio.to_thread(poll_mailbox)
-            await asyncio.sleep(int(os.getenv("MAIL_POLL_SECONDS", "60")))
-    task = asyncio.create_task(loop())
+            await asyncio.sleep(max(every, 5))
+    probe = asyncio.create_task(asyncio.to_thread(llm.probe))     # so the sidebar knows at once if the model is off
+    task = asyncio.create_task(loop()) if every > 0 else None       # 0 = no polling (tests)
     yield
-    task.cancel()
+    probe.cancel()
+    if task:
+        task.cancel()
 
 
 app = FastAPI(title="Replenish API", lifespan=lifespan)
@@ -208,13 +213,15 @@ def plan_counts(m: pd.DataFrame) -> dict:
     if not len(m):
         return {}
     first = m[(m.drafted_by == "agent") & (m.status != "superseded")]
+    already = m[(m.drafted_by == "agent") & (m.status == "superseded") & (m.kind == "supplier_po")
+                & m.comment.fillna("").str.startswith("already sent")]
     k = lambda kind: int((first.kind == kind).sum())   # noqa: E731
     val = sum(json.loads(f).get("total", 0) for f in first[first.kind == "supplier_po"].facts)
     tr = [json.loads(f) for f in first[first.kind == "transfer"].facts]
     saved = sum(t.get("buy_cost", 0) - t.get("transport_cost", 0) for t in tr if t.get("buy_cost"))
     return {"orders": k("supplier_po"), "order_value": brief.money(val), "transfers": k("transfer"),
             "transfer_saving": brief.money(saved) if saved > 0 else None,
-            "notices": k("store_arrival"), "overstock": k("overstock_plan")}
+            "notices": k("store_arrival"), "overstock": k("overstock_plan"), "already_sent": int(len(already))}
 
 
 def outcome_counts(m: pd.DataFrame, user) -> dict:
@@ -414,9 +421,11 @@ def _reply_card(x: dict, msgs: pd.DataFrame) -> dict:
     ids = json.loads(x.get("actions") or "[]")
     fu = msgs[msgs.id.isin(ids)] if len(msgs) else msgs
     open_ = fu[fu.status.isin(["draft", "returned", "pending_manager"])] if len(fu) else fu
-    status = "unmatched" if po_row is None else "needs" if len(open_) else "handled"
+    status = ("unmatched" if po_row is None else "stranger" if x.get("method") == "-" else
+              "needs" if len(open_) else "handled")
     label = {"needs": f"{len(open_)} follow-up(s) need a person", "handled": "Handled",
-             "unmatched": "Couldn't match it to an order"}[status]
+             "unmatched": "Couldn't match it to an order",
+             "stranger": "Not from the supplier: read it yourself"}[status]
     return {"id": int(x["id"]), "direction": "in", "received_at": x.get("received_at"), "source": x.get("source"),
             "from": x.get("from_addr"), "supplier": f.get("supplier") or x.get("from_addr"),
             "po": po_row["ref"] if po_row else None, "po_message_id": int(po_row["id"]) if po_row else None,
@@ -551,7 +560,7 @@ def inbox_items(user) -> tuple[list[dict], dict]:
         fu = [i for i, rid in owned.items() if rid == c["id"]]
         mine = int(m[m.id.isin(fu) & m.status.isin(needs) & ~((m.status == "pending_manager")
                                                                & (m.submitted_by == user["username"]))].shape[0]) if len(m) else 0
-        tab = "problems" if c["status"] == "unmatched" else "needs" if mine else \
+        tab = "problems" if c["status"] in ("unmatched", "stranger") else "needs" if mine else \
               "waiting" if c["status"] == "needs" else "done"
         ans = bool(len(m[m.id.isin(fu) & (m.kind == "supplier_answer") & m.status.isin(needs)])) if len(m) else False
         items.append({**c, "type": "reply", "tab": tab, "at": c["received_at"], "open_for_me": mine,
@@ -590,7 +599,8 @@ def reply_detail(rid: int, user=Depends(current_user)):
     card["po_value"] = brief.money(json.loads(po_row["facts"]).get("total", 0)) if po_row else None
     card["po_supplier_status"] = po_row.get("supplier_status") if po_row else None
     return clean({**card, "subject": x.get("subject"), "body": x.get("body"), "method": x.get("method"),
-                  "changes": json.loads(x.get("changes") or "[]"), "follow": follow,
+                  "changes": json.loads(x["changes"]) if isinstance(x.get("changes"), str) and x["changes"] else [],
+                  "follow": follow,
                   "files": [files.card(f) for f in po_files]})
 
 
@@ -772,10 +782,14 @@ def _mapping_json(maps) -> dict:
 
 
 @app.post("/api/upload")
-async def upload(file: UploadFile = File(...), user=Depends(current_user)):
+def upload(file: UploadFile = File(...), user=Depends(current_user)):
     workflow.require(user, "run")
-    data = await file.read()
+    data = file.file.read()                       # a plain def runs in a worker thread: one big file can't block others
+    if len(data) > 25_000_000:
+        raise HTTPException(413, "This file is over 25 MB. Send one week's stock count and a 28-day forecast.")
     uid = uuid.uuid4().hex
+    while len(UPLOADS) >= 8:                      # keep the last few uploads only
+        UPLOADS.pop(next(iter(UPLOADS)))
     UPLOADS[uid] = data
     try:
         maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile)

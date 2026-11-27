@@ -27,7 +27,10 @@ def summary(run_id: int) -> dict:
     tr = store.run_table(run_id, "transfers")
     m = store.messages(run_id=run_id)
     crit = pos[pos.status == "CRITICAL"].sort_values("lost_sales_risk", ascending=False)
+    after = crit.risk_after_transfers if "risk_after_transfers" in crit else crit.lost_sales_risk
+    covered = int(((crit.transfer_in > 0) & (after < 1)).sum()) if "transfer_in" in crit else 0
     return {"positions": len(pos), "critical": len(crit), "risk": float(crit.lost_sales_risk.sum()),
+            "risk_after": float(after.sum()), "covered": covered,
             "top": crit.iloc[0].to_dict() if len(crit) else None, "pos": len(pos_),
             "po_total": float(pos_.total.sum()) if len(pos_) else 0.0, "transfers": int(tr.from_store.nunique()) if len(tr) else 0,
             "auto": int((m.submitted_by == "agent").sum()) if len(m) else 0}
@@ -139,7 +142,7 @@ def describe(r: dict, s: dict | None = None) -> dict:
          "needs_manager": bool(r["needs_manager"]), "value": "", "rank": 0.0, "icon": "mail",
          "title": TITLES.get(k, "").format(**{x: f.get(x, "") for x in ("store", "po_id")}) or r["subject"],
          "why": "", "auto_reason": r.get("auto_reason") if isinstance(r.get("auto_reason"), str) else None,
-         "updated_at": r.get("updated_at"), "to": r.get("to_name")}
+         "updated_at": r.get("updated_at"), "to": r.get("to_name"), "has_address": bool(r.get("to_addr"))}
     if k == "supplier_po":
         c.update(icon="truck", title=f"Order {f.get('units')} units from {f.get('supplier')}",
                  value=money(f.get("total", 0)), rank=float(f.get("total", 0)), why=_po_reason(int(r["run_id"]), f)
@@ -269,10 +272,11 @@ def noticed(run_id: int) -> list[dict]:
     sm = summary(run_id)
     if sm["critical"]:
         t = sm["top"]
-        out.append({"icon": "bell", "text": f"{sm['critical']} item-store positions run out before any delivery can "
-                                            f"arrive: {money(sm['risk'])} of sales at risk. The biggest is "
+        out.append({"icon": "bell", "text": f"{sm['critical']} item-store positions would run out before an order can "
+                                            f"arrive ({money(sm['risk'])} of sales). The biggest is "
                                             f"{t['item_id']} at {t['store_id']} ({money(t['lost_sales_risk'])}).",
-                    "done": "Ordered or moved stock for each; the gap before delivery cannot be closed."})
+                    "done": (f"Tomorrow's transfers cover {sm['covered']}; {money(sm['risk_after'])} stays at risk."
+                             if sm["covered"] else "Ordered stock for each; the days before delivery can't be covered.")})
     m = store.messages(run_id=run_id)
     r = store.replies()
     if len(r) and len(m):

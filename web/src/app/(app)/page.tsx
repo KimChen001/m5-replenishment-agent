@@ -14,10 +14,12 @@ type Need = CardT & { reply_id?: number | null; type?: string; supplier?: string
   summary?: string; ask?: string };
 type Agent = {
   run: { id: number; snapshot: string; source: string; at: string } | null;
-  summary?: { positions: number; critical: number; risk: number; pos: number; po_total: number; transfers: number; auto: number };
+  summary?: { positions: number; critical: number; risk: number; risk_after?: number; covered?: number; pos: number; po_total: number;
+    transfers: number; auto: number };
   decide?: Need[];
   events?: { at: string; text: string; intent: string }[];
-  plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number };
+  plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number;
+    already_sent?: number };
   notes?: string[];
   outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
   forecast?: { used: string; why: string; models: number; disagree: number } | null;
@@ -97,6 +99,7 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
         <div className={clsx("text-[12.5px] line-clamp-1", failed ? "text-risk-700" : "text-mute")}>{msg || (many ? items.map((x) => x.title).join(" · ") : c.why)}</div>
       </Link>
       {msg && !failed ? <Check className="size-5 text-brand-600 shrink-0" />
+        : items.some((x) => x.has_address === false) ? <Link href={href}><Button>Review</Button></Link>
         : answer ? <Link href={href}><Button variant="primary">Answer</Button></Link>
         : c.kind === "overstock_plan" ? <Link href={href}><Button>Review</Button></Link>
         : <Button variant={sure ? "dark" : "primary"} loading={busy} onClick={approve} className="whitespace-nowrap"
@@ -213,8 +216,10 @@ export default function HomePage() {
                     {p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}
                   </div>
                   <div className="text-[14px] text-ink/80 leading-6">
-                    <b className="font-semibold">{o.auto} went out under your rules</b>; <b className="font-semibold">{o.needs} need you</b>.
-                    {s.critical > 0 && <> {s.critical} item-store positions run short ({money(s.risk)} of sales at risk).</>}
+                    <b className="font-semibold">{o.auto} went out under your rules</b>; <b className="font-semibold">{decide.length} need you</b>.
+                    {p.already_sent ? <span className="text-mute"> {plural(p.already_sent, "order")} already went out earlier this week.</span> : null}
+                    {s.critical > 0 && <> {s.critical} item-store positions would run out before an order can arrive ({money(s.risk)} of sales)
+                      {s.covered ? <>; tomorrow&apos;s transfers cover {s.covered}, leaving {money(s.risk_after ?? 0)} at risk.</> : "."}</>}
                   </div>
                   {data.forecast && (
                     <Link href="/data?tab=forecast" className="block text-[13px] text-mute mt-2 leading-5 hover:text-ink">
@@ -244,19 +249,6 @@ export default function HomePage() {
                 </Card>
               ) : <Card className="mt-3 px-5 py-6 text-[14px] text-mute">Nothing right now. I&apos;ll bring you the next thing that needs a person.</Card>}
 
-              {/* where everything ended up; each number opens that list */}
-              <div className="mt-6 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-mute">
-                <span className="mr-1">This run:</span>
-                {([[o.auto, "sent automatically", "done"], [o.approved, "approved by people", "done"], [o.needs, "need you", "needs"],
-                  [o.waiting, "waiting", "waiting"], [o.failed, "failed", "problems"]] as const).map(([n, l, tab], i) => (
-                  <span key={l} className="flex items-center gap-1.5">
-                    {i > 0 && <span>·</span>}
-                    <Link href={`/inbox#${tab}`} className={clsx("hover:text-brand-700", l === "failed" && n > 0 && "text-risk-700 font-medium", l === "need you" && n > 0 && "text-ink font-medium")}>
-                      {n} {l}
-                    </Link>
-                  </span>
-                ))}
-              </div>
             </>
           )}
 

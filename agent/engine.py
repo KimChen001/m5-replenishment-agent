@@ -60,6 +60,18 @@ def _simulate(on_hand: float, arrivals: np.ndarray, daily: np.ndarray) -> tuple[
     return end, lost
 
 
+def _unplanned(pos: pd.DataFrame) -> list[str]:
+    """A plain sentence for stock-count rows the plan could not cover, so they aren't silently left out."""
+    nd = pos[pos.status == "NO DATA"]
+    if nd.empty:
+        return []
+    no_fc = nd[nd.reason == "no forecast"]
+    no_item = nd[nd.reason != "no forecast"]
+    parts = ([f"{len(no_fc)} have no forecast (e.g. {', '.join(sorted(set(no_fc.store_id.astype(str)))[:3])})"]
+             if len(no_fc) else []) + ([f"{len(no_item)} are not in the item list"] if len(no_item) else [])
+    return [f"{len(nd)} of {len(pos)} stock-count rows were not planned: {'; '.join(parts)}."]
+
+
 def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[str, pd.DataFrame]:
     p = {**DEFAULTS, **(params or {})}
     inv, fc, items, sup = (tables[k].copy() for k in ("inventory", "forecast", "items", "suppliers"))
@@ -83,11 +95,11 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     sup = sup.set_index("supplier_id")
     first = lambda mask: days[np.argmax(mask)] if mask.any() else pd.NaT
 
-    rows = []
+    rows, sims = [], {}
     for _, r in inv.iterrows():
         key = (r.item_id, r.store_id)
         if key not in grid.index or r.item_id not in items.index:
-            rows.append({"item_id": r.item_id, "store_id": r.store_id, "status": "NO DATA",
+            rows.append({"item_id": r.item_id, "store_id": r.store_id, "status": "NO DATA", "on_hand": _f(r.on_hand),
                          "reason": "no forecast" if key not in grid.index else "item not in item master"})
             continue
         it = items.loc[r.item_id]
@@ -96,7 +108,8 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         raw = grid.loc[key].to_numpy(dtype=float)
         n_fc = int(np.isfinite(raw).sum())
         if n_fc == 0:
-            rows.append({"item_id": r.item_id, "store_id": r.store_id, "status": "NO DATA", "reason": "no forecast"})
+            rows.append({"item_id": r.item_id, "store_id": r.store_id, "status": "NO DATA", "on_hand": _f(r.on_hand),
+                         "reason": "no forecast"})
             continue
         avg = float(np.nanmean(raw))
         daily = np.where(np.isfinite(raw), raw, avg)  # days without a forecast take the average of the days with one
@@ -111,6 +124,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         if idx < len(days):
             arrivals[idx] = on_order
         end, lost = _simulate(on_hand, arrivals, daily)
+        sims[key] = (on_hand, arrivals, daily)
 
         n = max(0, ceil(lt) - 1)                       # whole days of sales before a new order arrives
         if n < len(days):
@@ -215,6 +229,19 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             ok.loc[i, "transfer_in"] += q
             if want < 2:
                 break
+    # sales still at risk once this plan's transfers arrive (next day): what the manager really has to worry about
+    risk_after = []
+    for r in ok.itertuples():
+        if r.transfer_in > 0 and (r.item_id, r.store_id) in sims and r.short_units_before_order > 0:
+            oh, arr, dl = sims[(r.item_id, r.store_id)]
+            arr = arr.copy()
+            arr[0] += r.transfer_in
+            _, lost2 = _simulate(oh, arr, dl)
+            n2 = max(0, ceil(r.lead_time_days) - 1)
+            risk_after.append(round(float(lost2[:n2].sum()) * r.unit_price, 2))
+        else:
+            risk_after.append(r.lost_sales_risk)
+    ok["risk_after_transfers"] = risk_after
     moved = pd.DataFrame(transfers).groupby(["item_id", "from_store"]).units.sum().to_dict() if transfers else {}
     ok["moved_out"] = [float(moved.get((a, b), 0.0)) for a, b in zip(ok.item_id, ok.store_id)]
     ok["excess_after_transfers"] = [max(0.0, e - moved.get((a, b), 0.0)) for a, b, e in
@@ -274,4 +301,4 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             "overstock": ok[(ok.status == "OVERSTOCK") & (ok.excess_after_transfers >= 1)],
             "notes": pd.DataFrame({"note": notes + [
                 f"{int((ok.forecast_days < 21).sum())} item-store positions have fewer than 21 forecast days; "
-                "the missing days use the average of the others."] * bool((ok.forecast_days < 21).any())})}
+                "the missing days use the average of the others."] * bool((ok.forecast_days < 21).any()) + _unplanned(pos)})}

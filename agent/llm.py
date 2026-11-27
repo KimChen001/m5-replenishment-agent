@@ -49,6 +49,16 @@ def _note_failure(e: Exception):
                                                    else "the key was refused"))
 
 
+def probe():
+    """One tiny call at start-up, so an empty balance or a bad key shows at once (and not after the first upload)."""
+    if not os.getenv("LLM_API_KEY"):
+        return
+    try:
+        chat_json('Reply with the JSON {"ok": true}.', "{}")
+    except Exception:
+        pass                                     # _note_failure has recorded why
+
+
 def model_name() -> str:
     return os.getenv("LLM_MODEL", "deepseek-chat")
 

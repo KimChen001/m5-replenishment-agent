@@ -213,13 +213,20 @@ def sent_copy(m: dict) -> dict | None:
     if m.get("drafted_by") != "agent":
         return None
     s = store.messages(status="sent")
-    s = s[(s.ref == m["ref"]) & (s.kind == m["kind"]) & (s.id != int(m["id"]))] if len(s) else s
+    if not len(s):
+        return None
+    same_ref = (s.ref == m["ref"]) | s.ref.str.fullmatch(re.escape(str(m["ref"])) + r"-\d+").fillna(False)
+    s = s[same_ref & (s.kind == m["kind"]) & (s.id != int(m["id"]))].sort_values("sent_at")
     return s.iloc[-1].to_dict() if len(s) else None
 
 
 def same_content(a: dict, b: dict) -> bool:
     fa, fb = _facts(a), _facts(b)
-    return all(fa.get(k) == fb.get(k) for k in SAME_KEYS) and (a.get("table_text") or "") == (b.get("table_text") or "")
+    if not all(fa.get(k) == fb.get(k) for k in SAME_KEYS):
+        return False
+    if fa.get("line_sig") is not None and fb.get("line_sig") is not None:   # the lines themselves, not the layout
+        return fa["line_sig"] == fb["line_sig"] and str(fa.get("arrival", "")) == str(fb.get("arrival", ""))
+    return True
 
 
 def sent_before(m: dict) -> str | None:
@@ -229,22 +236,33 @@ def sent_before(m: dict) -> str | None:
 
 
 def _renumber(m: dict, copy: dict) -> str:
-    """A changed order for a week whose order already went out gets its own number, and its notices follow."""
-    old = m["ref"]
+    """A changed order for a week whose order already went out gets its own number, says which order it replaces,
+    and its store notices follow (a store whose lines and date didn't change isn't told again)."""
+    old, prev = m["ref"], copy["ref"]
     taken = store.messages()
     n = 2
     while ((taken.ref == f"{old}-{n}") & (taken.kind == "supplier_po")).any():
         n += 1
     new = f"{old}-{n}"
-    f = {**_facts(m), "po_id": new}
+    f = {**_facts(m), "po_id": new, "replaces": prev, "replaces_message_id": copy.get("email_message_id")}
     fo = _facts(copy)
-    note = (f"Changes {old} sent on {str(copy['sent_at'])[:16]}: {fo.get('units')} → {f.get('units')} units, "
+    when = str(copy["sent_at"])[:16]
+    note = (f"Changes {prev} sent on {when}: {fo.get('units')} → {f.get('units')} units, "
             f"${float(fo.get('total', 0)):,.2f} → ${float(f.get('total', 0)):,.2f}. Send it as {new}, or reject it.")
-    store.update_message(int(m["id"]), ref=new, subject=m["subject"].replace(old, new), opening=m["opening"].replace(old, new),
-                         attachment_name=(m.get("attachment_name") or "").replace(old, new), facts=json.dumps(f, default=str),
-                         comment=note)
+    greet, _, rest = m["opening"].partition("\n\n")
+    opening = (f"{greet}\n\nThis replaces {prev} sent on {when[:10]}: please cancel {prev} and ship only the lines "
+               f"below.\n\n{rest.replace(old, new)}")
+    store.update_message(int(m["id"]), ref=new, subject=f"Change to {prev}: " + m["subject"].replace(old, new),
+                         opening=opening, attachment_name=(m.get("attachment_name") or "").replace(old, new),
+                         facts=json.dumps(f, default=str), comment=note)
+    sent = store.messages(status="sent")
     deps = store.messages(run_id=m["run_id"])
     for d in deps[deps.depends_on == old].to_dict("records"):
+        told = sent[(sent.kind == "store_arrival") & (sent.ref == d["ref"].replace(old, prev))] if len(sent) else sent
+        if len(told) and same_content(told.iloc[-1].to_dict(), d):
+            store.update_message(int(d["id"]), status="superseded", comment=f"this store was already told on "
+                                 f"{str(told.iloc[-1].sent_at)[:16]}; its lines didn't change")
+            continue
         fd = {**_facts(d), "po_id": new}
         store.update_message(int(d["id"]), depends_on=new, ref=d["ref"].replace(old, new), subject=d["subject"].replace(old, new),
                              opening=d["opening"].replace(old, new), facts=json.dumps(fd, default=str))
@@ -332,35 +350,57 @@ def operator_approve(user, mid, edits: dict | None = None):
         raise NotAllowed(f"this item is already {STATUS_WORD.get(m['status'], m['status'])}")
     if sent_before(m):
         raise NotAllowed(f"{m['ref']} already went out on {sent_before(m)}; this copy is not sent again")
+    if not m.get("to_addr"):
+        raise NotAllowed(f"there is no email address for {m.get('to_name') or 'this recipient'}: add it to the "
+                         "contacts sheet and upload again, or reject this item")
+    if edits:
+        edits = {**edits, "subject": " ".join(str(edits.get("subject", m["subject"])).split())}
     final = edits or {k: m[k] for k in ("subject", "opening", "closing")}
     if "[ANSWER" in " ".join(final.values()):
         raise NotAllowed("replace the [ANSWER] placeholder with your answer before approving")
     if edits:
         old = {k: m[k] for k in ("subject", "opening", "closing")}
-        ok, why = emails.edited_numbers_ok(old, edits, m.get("table_text") or "")
+        extra = _reply_numbers(mid) if str(m.get("comment") or "").startswith("Read by keyword rules") else None
+        ok, why = emails.edited_numbers_ok(old, edits, m.get("table_text") or "", extra)
         if not ok and m["kind"] != "supplier_answer":     # a person's own answer may contain new facts
             raise NotAllowed(f"edit rejected: {why}")
-        who = user["display_name"].split(" (")[0]
-        store.update_message(mid, **edits, check_note=f"edited by {who}; no number added that isn't in the draft")
-        store.log(user, "edited draft", message_id=mid, run_id=m["run_id"])
+
+    def save_edit():                                  # only once this person has won the item
+        if edits:
+            who = user["display_name"].split(" (")[0]
+            store.update_message(mid, **edits, check_note=(f"answer written by {who}" if m["kind"] == "supplier_answer"
+                                                            else f"edited by {who}; the plan's numbers are unchanged"))
+            store.log(user, "edited draft", message_id=mid, run_id=m["run_id"])
     if needs_mgr(m, store.settings()):
         if not store.claim(mid, ("draft", "returned"), "pending_manager"):
             raise NotAllowed("someone else just acted on this item")
+        save_edit()
         store.update_message(mid, submitted_by=user["username"], needs_manager=1)
         store.log(user, "submitted for manager approval", message_id=mid, run_id=m["run_id"])
         return "pending_manager"
     if m["depends_on"] and not _po_sent(m["run_id"], m["depends_on"]):
         if not store.claim(mid, ("draft", "returned"), "approved_waiting"):
             raise NotAllowed("someone else just acted on this item")
+        save_edit()
         store.update_message(mid, submitted_by=user["username"])
         store.log(user, "approved; waits for its purchase order", message_id=mid, run_id=m["run_id"])
         return "approved_waiting"
     if not store.claim(mid, ("draft", "returned")):
         raise NotAllowed("someone else just acted on this item")
+    save_edit()
     store.update_message(mid, submitted_by=user["username"], approved_by=user["username"])
     store.log(user, "approved", message_id=mid, run_id=m["run_id"])
     ok, note = _send(user, mid)
     return "sent" if ok else note
+
+
+def _reply_numbers(mid: int) -> set:
+    """The numbers in the supplier message a follow-up was drafted from (so a person can correct a misreading)."""
+    r = store.replies()
+    for x in (r.to_dict("records") if len(r) else []):
+        if int(mid) in json.loads(x.get("actions") or "[]"):
+            return emails.numbers(x.get("body") or "")
+    return set()
 
 
 def redraft(user, mid, instruction: str) -> dict:
@@ -505,14 +545,14 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     read = [files.read_text(n, t, d) if s.get("read_attachments") else (None, "kept (reading attachments is off)")
             for n, t, d in atts]
     extra = "".join(f"\n\n[Attached file {n}]\n{txt}" for (n, _, _), (txt, _) in zip(atts, read) if txt)
-    reading = {**reply, "body": (reply.get("body") or "") + extra}        # attachments count as part of the reply
+    reading = {**reply, "body": inbox.strip_quoted(reply.get("body") or "") + extra}   # attachments count; quotes don't
     msgs = store.messages(status="sent")
     m = inbox.match(reading, msgs[msgs.kind == "supplier_po"])
     if m is None:
         rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                               body=reply.get("body"), email_message_id=reply.get("email_message_id"),
                               intent="unmatched", summary="no purchase order found in headers, subject, body or files",
-                              method="-", actions="[]")
+                              method="-", actions="[]", changes="[]")
         _keep_reply(reply, source, rid, None, atts, read)
         store.log(user, "reply not matched", detail=f"reply {rid}: {reply.get('subject', '')[:80]}")
         return {"reply_id": rid, "intent": "unmatched", "actions": []}
@@ -520,13 +560,13 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     frm = (reply.get("from_addr") or "").strip().lower()
     po_addr = str(m.get("to_addr") or "").strip().lower()
     known = {po_addr, (mailer.config().get("redirect") or "").strip().lower()} - {""}
-    if source == "imap" and frm and frm not in known and frm.split("@")[-1] != po_addr.split("@")[-1]:
+    if source == "imap" and (not frm or (frm not in known and frm.split("@")[-1] != po_addr.split("@")[-1])):
         # e.g. a store answering a delivery notice that quotes the PO number: not the supplier speaking
         rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                               body=reply.get("body"), email_message_id=reply.get("email_message_id"),
                               matched_message=int(m["id"]), intent="other",
                               summary=f"From {frm}, not {facts.get('supplier', 'the supplier')}: kept for a person to read",
-                              method="-", actions="[]")
+                              method="-", actions="[]", changes="[]")
         _keep_reply(reply, source, rid, int(m["id"]), atts, read)
         store.log(user, "reply from someone other than the supplier", message_id=int(m["id"]), detail=f"reply {rid}")
         return {"reply_id": rid, "po": m["ref"], "intent": "other", "actions": []}
@@ -544,6 +584,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     ordered = lines.groupby("item_id").order_units.sum()
     cls["changes"] = [c for c in cls["changes"] if int(c["units"]) < int(ordered.get(c["item_id"], 10**9))]
     reliable = method == "llm"                    # keyword rules miss quantities: nothing goes out on their reading
+    if cls["intent"] == "confirmed" and cls["new_date"] and cls["new_date"] <= str(facts["delivery_by"])[:10]:
+        cls["new_date"] = None                    # "delivery by 2016-04-09 confirmed" is not a new date
     if reliable and cls["intent"] == "quantity_change" and not cls["changes"]:
         cls["intent"] = "delay" if cls["new_date"] else "confirmed"
     trace.log(run_id, "reply", "read_reply", f"{method}: {cls['intent']}"
@@ -606,7 +648,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                 n = "" if u == o else ("not coming" if u == 0 else f"short: {u} of {o}")
                 cv = cover_by.get((i, st_id))
                 if cv:
-                    n += f"; {cv['units']} from {cv['from_store']} instead (if approved)"
+                    n += f"; we are asking {cv['from_store']} to send {cv['units']}"
                 notes.append(n.strip("; "))
             tbl = pd.DataFrame({"Item": g.item_id, "Units": g.units})
             if any(notes):
@@ -633,7 +675,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
                 to_name=name, facts=f, table_html=h, table_text=t, subject=subject, opening=opening,
                 closing="Thanks,\nReplenishment team"), use_llm)
             actions.append(mid_)
-            if cls.get("question") or (can_ship and date_moved):
+            if cls.get("question") or (can_ship and date_moved) or cls["intent"] == "confirmed":
                 hold.add(mid_)
     cover_text = "; ".join(f"{f_['units']} units of {f_['item']} from {f_['from_store']}" for f_ in cover_facts)
     if cls["intent"] in ("delay", "quantity_change", "cannot_supply"):
@@ -648,6 +690,10 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
         f = {"po_id": m["ref"], "supplier": supplier, "intent": STATUS_TEXT[cls["intent"]],
              "old_date": facts["delivery_by"], "new_date": cls["new_date"] or "", "changes": cls["changes"],
              "summary": cls["summary"]}
+        open_ = run_msgs[(run_msgs.ref == f"{m['ref']}/issue") & run_msgs.status.isin(["draft", "returned"])] \
+            if len(run_msgs) else run_msgs
+        for old in open_.id.astype(int):          # the newest reply's note replaces an unsent older one
+            store.update_message(int(old), status="superseded", comment="replaced by a note on a newer reply")
         actions.append(_draft(run_id, int(m["id"]), dict(
             kind="supplier_issue", ref=f"{m['ref']}/issue", recipient_role="manager", to_addr=addr, to_name=name,
             facts=f, table_html=h, table_text=t,
@@ -750,6 +796,13 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
         if p.empty:
             continue
         sent_out = planned[planned.item_id == item].groupby("from_store").units.sum() if len(planned) else pd.Series(dtype=float)
+        mine = store.messages(run_id=run_id)
+        mine = mine[mine.ref == f"{po_ref}/cover/{item}"] if len(mine) else mine
+        for old in mine[mine.status.isin(["draft", "returned"])].id.astype(int):
+            store.update_message(int(old), status="superseded", comment="replaced by a newer reading of the supplier's reply")
+        for x in mine[mine.status.isin(["sent", "pending_manager", "approved_waiting"])].to_dict("records"):
+            fx_ = _facts(x)                         # what earlier cover transfers already take from that store
+            sent_out = sent_out.add(pd.Series({fx_.get("from_store"): float(fx_.get("units", 0))}), fill_value=0)
         # spare = what sits on the shelf above the overstock line, minus what this plan already moves out
         p["spare"] = (p.on_hand - p.avg_daily_forecast * healthy - p.store_id.map(sent_out).fillna(0)) \
             .clip(lower=0).astype(int)
@@ -767,6 +820,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
         h, t = emails.table(pd.DataFrame({"Item": [item], "Send to": [dest], "Units": [qty],
                                           "Value": [f"${value:,.2f}"]}))
         f = {"from_store": src.store_id, "to_stores": [dest], "units": qty, "value": value, "lines": 1, "item": item,
+             "cc": [x for x in [emails.find_contact(contacts, "store_team", dest)[0]] if x and x != addr],
              "transport_cost": round(qty * float(src.route), 2), "buy_cost": round(qty * buy, 2),
              "po_id": po_ref, "supplier": supplier, "ordered": int(need.order_units.sum()), "can_ship": int(ships),
              "reason": f"{supplier} can ship only {int(ships)} of {int(need.order_units.sum())} units of {item}"}

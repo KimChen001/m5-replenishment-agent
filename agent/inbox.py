@@ -26,9 +26,13 @@ def short(t: str, n: int = 240) -> str:
 
 
 def strip_quoted(body: str) -> str:
-    out = []
-    for line in body.splitlines():
-        if line.startswith(">") or re.match(r"^On .+wrote:\s*$", line) or line.strip() == "-----Original Message-----":
+    """The new part of a reply: stop at quoted text, an Outlook separator or a forwarded header."""
+    out, lines = [], (body or "").splitlines()
+    for i, line in enumerate(lines):
+        t = line.strip()
+        if (line.startswith(">") or re.match(r"^On .+wrote:\s*$", t) or t == "-----Original Message-----"
+                or re.fullmatch(r"_{10,}", t) or re.match(r"^-+ ?Forwarded message ?-+$", t, re.I)
+                or (re.match(r"^From:\s", t) and any(re.match(r"^(Sent|Date):\s", x.strip()) for x in lines[i + 1:i + 3]))):
             break
         out.append(line)
     return "\n".join(out).strip()
@@ -84,15 +88,40 @@ def match(reply: dict, sent: pd.DataFrame) -> dict | None:
     return None
 
 
-SHIP_ONLY = re.compile(r"(?:only|just)\s+(?:ship|send|deliver|supply|have)\s+(\d[\d,]*)\s*(?:units?|pcs|pieces|cases)?\s*"
-                       r"(?:of\s+)?([A-Z]+_\d+_\d+)", re.I)
+ITEM_RE = r"([A-Z]+_\d+_\d+)"
+SHIP_ONLY = [re.compile(x, re.I) for x in (
+    r"(?:only|just)\s+(?:ship|send|deliver|supply|have)\s+(\d[\d,]*)\s*(?:units?|pcs|pieces|cases)?\s*(?:of\s+)?" + ITEM_RE,
+    r"(?:ship|send|deliver|supply)\s+only\s+(\d[\d,]*)\s*(?:units?|pcs|pieces)?\s*(?:of\s+)?" + ITEM_RE,
+    r"(\d[\d,]*)\s*(?:units?\s*)?of\s+(?:the\s+)?\d[\d,]*\s*(?:units?\s*)?(?:of\s+)?" + ITEM_RE,
+)]
+SHIP_ITEM_FIRST = re.compile(ITEM_RE + r"\s*[:：]\s*(?:only\s+)?(\d[\d,]*)\s*(?:units?|pcs)?", re.I)
+DATE_RE = re.compile(r"(?<!\d)(20\d\d-\d\d-\d\d)(?!\d)")
 
 
-def rules(text: str, items: list[str] | None = None) -> dict:
+def _new_date(text: str, after: str | None) -> str | None:
+    """The date the supplier is moving to: the one after "to / until / instead of / 改为", else the last one;
+    never a date from a file name or one before the order was placed."""
+    body = "\n".join(x for x in text.splitlines() if not x.startswith("[Attached file"))
+    dates = [d for d in DATE_RE.findall(body) if not after or d > str(after)[:10]]
+    m = re.search(r"(?:\bto\b|\buntil\b|\btill\b|\bon\b|改为|改到|推迟到)\s*(20\d\d-\d\d-\d\d)", body, re.I)
+    if m and (not after or m.group(1) > str(after)[:10]):
+        before_m = re.search(r"instead of\s*(20\d\d-\d\d-\d\d)", body, re.I)
+        if not (before_m and before_m.group(1) == m.group(1)):
+            return m.group(1)
+    old = set(re.findall(r"(?:instead of|from|原定|原来)\s*(20\d\d-\d\d-\d\d)", body, re.I))
+    rest = [d for d in dates if d not in old]
+    return (rest or dates or [None])[-1]
+
+
+def rules(text: str, items: list[str] | None = None, after: str | None = None) -> dict:
     t = text.lower()
-    changes = [{"item_id": i.upper(), "units": int(n.replace(",", ""))} for n, i in SHIP_ONLY.findall(text)
-               if not items or i.upper() in items]
-    date = re.search(r"(?<!\d)(20\d\d-\d\d-\d\d)(?!\d)", text)
+    found = [(i, n) for rx in SHIP_ONLY for n, i in rx.findall(text)] + SHIP_ITEM_FIRST.findall(text)
+    changes, seen = [], set()
+    for i, n in found:
+        if i.upper() not in seen and (not items or i.upper() in items):
+            seen.add(i.upper())
+            changes.append({"item_id": i.upper(), "units": int(n.replace(",", ""))})
+    nd = _new_date(text, after)
     if re.search(r"(?:cannot|can't|can not|unable to)\s+(?:deliver|ship|send)\s+(?:it\s+|them\s+)?(?:until|before|till)", t):
         intent = "delay"
     elif re.search(r"not confirmed|unconfirmed", t):
@@ -101,19 +130,25 @@ def rules(text: str, items: list[str] | None = None) -> dict:
         intent = "cannot_supply"
     elif re.search(r"\bonly\b|\bshort(?:fall|age)?\b|\bpartial\b|\breduce", t):
         intent = "quantity_change"
-    elif re.search(r"delay|late|postpone|push|reschedul", t) or (date and "confirm" not in t):
+    elif re.search(r"\bdelay|\blate\b|\blater\b|postpon|\bpush(?:ed)? back|reschedul|推迟|延迟", t):
         intent = "delay"
-    elif "?" in t:
+    elif re.search(r"confirm|\bok\b|okay|accepted|on track|noted|all good|looks good|see you|确认|收到", t):
+        intent = "confirmed"
+    elif "?" in t or "？" in t:
         intent = "question"
-    elif re.search(r"confirm|ok\b|okay|will deliver|accepted|on track|noted", t):
+    elif nd:
+        intent = "delay"                          # a new date with no other words: most likely a delay
+    elif re.search(r"will deliver", t):
         intent = "confirmed"
     else:
         intent = "other"
     q = next((s.strip() for s in re.split(r"(?<=[.!?。！？])\s+", text) if s.strip().endswith(("?", "？"))), None)
     if changes and intent in ("delay", "other", "confirmed"):
         intent = "quantity_change"
-    return {"intent": intent, "new_date": date.group(1) if date else None, "changes": changes, "question": q,
-            "summary": short(text.strip().splitlines()[0], 160) if text.strip() else ""}
+    lines_ = [x.strip() for x in text.strip().splitlines() if x.strip()]
+    lines_ = [x for x in lines_ if not re.match(r"^(dear|hi|hello|您好|你好)\b", x, re.I)] or lines_
+    return {"intent": intent, "new_date": nd, "changes": changes, "question": q,
+            "summary": short(lines_[0], 160) if lines_ else ""}
 
 
 SYSTEM = ("You read a supplier's reply to a purchase order and extract what it means for replenishment. "
@@ -133,9 +168,9 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
                                                   "reply": body}, ensure_ascii=False, default=str))
             method = "llm"
         except Exception:
-            r, method = rules(body, po_items), "keyword rules (language model unavailable)"
+            r, method = rules(body, po_items, po_facts.get("order_date")), "keyword rules (language model unavailable)"
     else:
-        r, method = rules(body, po_items), "keyword rules"
+        r, method = rules(body, po_items, po_facts.get("order_date")), "keyword rules"
     intent = r.get("intent") if r.get("intent") in INTENTS else "other"
     nd = r.get("new_date")
     nd = str(pd.Timestamp(nd).date()) if nd and pd.notna(pd.to_datetime(nd, errors="coerce")) else None

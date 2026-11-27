@@ -6,8 +6,8 @@ import { useEffect, useState } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import useSWR from "swr";
 import { BrandIcon } from "@/components/brand-icon";
-import { Button, Card, IconTile, Pill, STATUS_TONE, STOCK_COLOR, STOCK_LABEL, Spinner } from "@/components/ui";
-import { fetcher, money, post } from "@/lib/api";
+import { Card, IconTile, Pill, STATUS_TONE, STOCK_COLOR, STOCK_LABEL, Spinner } from "@/components/ui";
+import { fetcher, money } from "@/lib/api";
 
 type Sku = {
   item_id: string; dept: string; supplier: string; supplier_id: string; unit_cost: number; price: number; lead_time: number;
@@ -215,24 +215,8 @@ function Stores() {
 }
 
 function Suppliers() {
-  const { data, mutate } = useSWR<{ suppliers: SupplierT[] }>("/data/suppliers", fetcher);
-  const [sim, setSim] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [res, setRes] = useState<string>("");
-  const [busy, setBusy] = useState(false);
+  const { data } = useSWR<{ suppliers: SupplierT[] }>("/data/suppliers", fetcher);
   if (!data) return <Spinner />;
-  async function send(po: string) {
-    setBusy(true);
-    try {
-      const r = await post<{ intent: string; summary: string; actions: number[]; auto?: unknown[] }>("/replies/simulate", { po, text });
-      setRes(`Read as “${r.intent}”: ${r.summary} I created ${r.actions.length} follow-up(s); ${r.auto?.length ?? 0} went out automatically.`);
-      mutate();
-    } catch (e) {
-      setRes((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
       {data.suppliers.map((s) => (
@@ -257,17 +241,6 @@ function Suppliers() {
               {s.order.note && <div className="text-[12px] text-mute mt-1">{s.order.note}</div>}
             </div>
           ) : <div className="mt-4 text-[13px] text-mute">No order in this run.</div>}
-          {s.order?.status === "sent" && (
-            sim === s.supplier_id ? (
-              <div className="mt-3">
-                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="Type the supplier's reply, e.g. we can only ship 24 of FOODS_1_036."
-                  className="w-full rounded-lg border border-line px-3 py-2 text-[13px] outline-none focus:border-brand-500" />
-                <div className="flex gap-2 mt-2"><Button size="sm" variant="primary" loading={busy} disabled={!text.trim()} onClick={() => send(s.order!.po)}>Send to the agent</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setSim(null)}>Cancel</Button></div>
-                {res && <div className="text-[12.5px] text-brand-700 mt-2">{res}</div>}
-              </div>
-            ) : <Button size="sm" className="mt-3 self-start" onClick={() => { setSim(s.supplier_id); setText(""); setRes(""); }}>Simulate a supplier reply</Button>
-          )}
         </Card>
       ))}
     </div>

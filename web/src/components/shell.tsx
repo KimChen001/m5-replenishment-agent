@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ChartNoAxesColumn, ChevronDown, ChevronRight, Database, House, Inbox, LogOut, Settings2, Workflow } from "lucide-react";
+import { ChevronDown, ChevronRight, Database, House, Inbox, LogOut, Settings2, Workflow } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -18,7 +18,6 @@ const NAV = [
 // for explaining and digging in; not needed day to day
 const ADVANCED = [
   { href: "/runs", label: "How it ran", icon: Workflow },
-  { href: "/insights", label: "Insights", icon: ChartNoAxesColumn },
 ];
 const ROLE: Record<string, string> = { operator: "Operator", line_manager: "Line manager", admin: "Admin" };
 

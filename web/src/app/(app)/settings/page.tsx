@@ -202,7 +202,7 @@ export default function SettingsPage() {
         <H>Original files</H>
         <Card className="divide-y divide-line">
           <div className={row}><span className="size-9 rounded-xl bg-canvas text-mute grid place-items-center shrink-0"><Archive className="size-4" /></span>
-            <div className="flex-1"><div className="text-[14.5px]">Keep the original of every email and file, sent and received, for<Num value={s.keep_months} suffix=" months" disabled={ro} onChange={(v) => set("keep_months", v)} /></div>
+            <div className="flex-1"><div className="text-[14.5px]">Keep the original of every email and file, sent and received, for {s.keep_months} months</div>
               <div className="text-[12.5px] text-mute">Filed under the order number. Each file gets a fingerprint, so you can show it wasn&apos;t changed.</div></div>
             <span className="flex items-center gap-1 text-[12px] text-mute shrink-0"><Lock className="size-3" />always on</span></div>
           <div className={row}><span className="size-9 rounded-xl bg-brand-50 text-brand-700 grid place-items-center shrink-0"><FileSearch className="size-4" /></span>
@@ -224,7 +224,8 @@ export default function SettingsPage() {
           ) : (
             <div className="divide-y divide-line">
               <div className="px-5 py-3.5">Reorder when stock at delivery falls below<Num value={s.safety_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("safety_weeks", v)} />of supply
-                <div className="text-[12.5px] text-mute mt-1">Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts.</div></div>
+                <div className="text-[12.5px] text-mute mt-1">Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts.
+                  The order is the largest of EOQ (the cheapest order size given the order fee and holding cost), the minimum order and the amount short of safety stock, in whole cases.</div></div>
               <div className="px-5 py-3.5">Call it overstock above<Num value={s.overstock_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("overstock_weeks", v)} />of supply
                 <div className="text-[12.5px] text-mute mt-1">Stock above this line can move to a store that is short, when moving costs less than buying.</div></div>
               <div className="px-5 py-3.5">Plan with
@@ -234,8 +235,7 @@ export default function SettingsPage() {
                   {(fc?.models ?? []).map((m) => <option key={m.model} value={m.model}>{m.model}{m.wape != null ? ` · WAPE ${Math.round(m.wape * 100)}%` : ""}</option>)}
                 </select>
                 <div className="text-[12.5px] text-mute mt-1">Takes effect on the next run. The scores are on Data, Forecast.</div></div>
-              <div className="px-5 py-3.5">Holding a unit for a year costs<Num value={Math.round(s.holding_rate * 100)} suffix="%" disabled={ro} onChange={(v) => set("holding_rate", v / 100)} />of its cost
-                <div className="text-[12.5px] text-mute mt-1">Used in EOQ when the workbook has no holding cost. Order = the largest of EOQ, the minimum order and the gap back to safety stock, in whole cases.</div></div>
+
             </div>
           )}
         </Card>

@@ -112,7 +112,12 @@ def _choose(scores: pd.DataFrame, setting, models: list[str], cover: dict[str, i
         if pick in models:
             return pick, "chosen in Settings"
         note = f"Settings asks for {pick}, which isn't in this file; "
-    ranked = scores[scores.model.isin(whole)].dropna(subset=["wape"]).sort_values("wape") if len(scores) else scores
+    every = scores.dropna(subset=["wape"]).sort_values("wape") if len(scores) else scores
+    ranked = every[every.model.isin(whole)] if len(every) else every
+    if len(every) and len(ranked) and every.iloc[0].model not in whole:  # the most accurate one can't cover the plan
+        b, w = every.iloc[0], ranked.iloc[0]
+        note += (f"{b.model} has the lowest error (WAPE {b.wape:.0%} vs {w.wape:.0%}) but covers only "
+                 f"{cover.get(b.model, 0)} of {full} item-stores, so the plan uses the best one that covers them all; ")
     uploaded = [m for m in whole if m not in BASELINES]
     scored_up = set(ranked.model) & set(uploaded) if len(ranked) else set()
     if uploaded and not scored_up:
@@ -149,9 +154,7 @@ def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto", keys:
     models = list(dict.fromkeys(future.model))           # models that can drive the plan, in sheet order
     cover = future.groupby("model")[["item_id", "store_id"]].apply(lambda g: len(g.drop_duplicates())).to_dict() \
         if len(future) else {}
-    full_ = max(cover.values()) if cover else 0
-    whole = [m for m in models if cover.get(m, 0) >= 0.95 * full_]
-    scores = _score(rows[rows.model.isin(whole)], act, snap)         # compared on rows the eligible models share
+    scores = _score(rows[rows.model.isin(models)], act, snap)        # every model, on the rows they all share
     used, why = _choose(scores, setting, models or [UPLOADED], cover)
     full = max(cover.values()) if cover else 0
     listed = pd.DataFrame({"model": models}).merge(scores, on="model", how="left") if models else scores

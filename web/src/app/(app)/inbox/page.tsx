@@ -114,12 +114,14 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
       </div>
 
       {/* the decision, first: why it waits, what approving does, the buttons */}
-      {d.gate && open ? (
+      {open ? (
         <Card className="mt-5 px-5 py-4 border-2 border-brand-200">
-          <div className="text-[13.5px] space-y-1">
-            <div><span className="text-mute">Why it waits for you:</span> {d.gate.why}</div>
-            <div><span className="text-mute">If you approve:</span> {d.gate.next}</div>
-          </div>
+          {d.gate ? (
+            <div className="text-[13.5px] space-y-1">
+              <div><span className="text-mute">Why it waits for you:</span> {d.gate.why}</div>
+              <div><span className="text-mute">If you approve:</span> {d.gate.next}</div>
+            </div>
+          ) : <div className="text-[13.5px]">{d.audit || d.status_label}{d.comment ? `: ${d.comment}` : ""}</div>}
           {ask ? (
             <div className="mt-3 flex gap-2">
               <input autoFocus value={comment} onChange={(e) => setComment(e.target.value)}
@@ -170,7 +172,7 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
             <textarea value={draft.opening} onChange={(e) => setDraft({ ...draft, opening: e.target.value })} rows={6}
               className="w-full rounded-md border border-line px-3 py-2 outline-none focus:border-brand-500" />
           ) : <div className="whitespace-pre-wrap">{d.opening}</div>}
-          {d.table_html && <div className="email-table" dangerouslySetInnerHTML={{ __html: d.table_html }} />}
+          {d.table_html && <div className="email-table overflow-x-auto" dangerouslySetInnerHTML={{ __html: d.table_html }} />}
           {edit ? (
             <textarea value={draft.closing} onChange={(e) => setDraft({ ...draft, closing: e.target.value })} rows={3}
               className="w-full rounded-md border border-line px-3 py-2 mt-2 outline-none focus:border-brand-500" />
@@ -255,7 +257,8 @@ export default function InboxPage() {
 
   return (
     <div className="h-screen flex">
-      <section className="w-[420px] shrink-0 border-r border-line bg-white flex flex-col">
+      <section className={clsx("w-full lg:w-[clamp(300px,32vw,420px)] shrink-0 border-r border-line bg-white flex-col",
+        sel ? "hidden lg:flex" : "flex")}>
         <div className="px-5 pt-6 pb-3 border-b border-line">
           <div className="flex items-center justify-between">
             <div className="text-[22px] font-semibold">Inbox</div>
@@ -328,7 +331,12 @@ export default function InboxPage() {
           })}
         </ul>
       </section>
-      <section className="flex-1 overflow-y-auto no-scrollbar">
+      <section className={clsx("flex-1 min-w-0 overflow-y-auto", sel ? "block" : "hidden lg:block")}>
+        {sel && (
+          <button onClick={() => go(null)} className="lg:hidden mx-6 mt-4 text-[13px] text-brand-700 font-medium flex items-center gap-1">
+            <ArrowLeft className="size-3.5" />All items
+          </button>
+        )}
         {back && (
           <button onClick={() => go(back)} className="mx-8 mt-5 text-[12.5px] text-mute hover:text-ink flex items-center gap-1"><ArrowLeft className="size-3.5" />Back</button>
         )}
