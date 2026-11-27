@@ -21,7 +21,8 @@ STAT_WORDS = {"deviation", "dev", "std", "sd", "sigma", "error", "variance", "va
 
 
 def norm(s) -> str:
-    s = re.sub(r"\(.*?\)", " ", str(s))                    # drop "(weeks)" etc. from the core name
+    s = str(s).replace("（", "(").replace("）", ")")         # full-width brackets, as Chinese Excel writes them
+    s = re.sub(r"\(.*?\)", " ", s)                         # drop "(weeks)" etc. from the core name
     s = re.sub(r"[^0-9a-z一-鿿]+", " ", s.lower())
     return " ".join(s.split())
 
@@ -116,14 +117,18 @@ def _assign(headers: list[str], fields: list[Field]) -> dict[str, Match]:
     return out
 
 
-SUSPICIOUS = re.compile(r"\b(?:ignore|disregard|instruction|system|prompt|assistant)\b|[\n\r]|https?://", re.I)
+SUSPICIOUS = re.compile(r"\b(?:ignore|disregard|instruction|system|prompt|assistant)\b|[\n\r<>]|https?://|www\.", re.I)
+ID_OK = re.compile(r"^[A-Za-z0-9_.\-]+$")
+ID_FIELDS = {"item_id", "store_id", "supplier_id", "from_id", "to_store"}
 
 
 def _text_guard(f: Field, col: pd.Series) -> str:
     """Names and addresses end up inside emails; reject long sentences and instructions at upload."""
     vals = col.dropna().astype(str)
     if f.name.endswith("email"):
-        bad = vals[~vals.str.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+")]
+        bad = vals[~vals.str.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")]
+    elif f.name in ID_FIELDS:
+        bad = vals[~vals.str.fullmatch(ID_OK)]
     elif f.name in ("supplier_name", "contact_name", "name"):
         bad = vals[(vals.str.len() > 60) | vals.str.contains(SUSPICIOUS)]
     else:
@@ -271,6 +276,10 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
             tm.matches.append(m)
         if table == "contacts" and "role" in out:
             out["role"] = out["role"].map(lambda v: _role(v) if pd.notna(v) else v)
+            teams = out[out.role == "store_team"]
+            if len(teams) > 1 and ("store_id" not in out or out.store_id.isna().all()):
+                tm.errors.append("several store teams but no store column: I can't tell which team gets which store's "
+                                 "notices (add a store_id column)")
         keys = [k for k in KEYS.get(table, []) if k in out and out[k].notna().any()]
         if keys and not tm.errors:
             dup = out.duplicated(subset=keys, keep=False) & out[keys].notna().all(axis=1)

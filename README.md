@@ -105,17 +105,20 @@ Sign in and click **Try it with the sample data** on Home (or **Run the sample**
 | Email wording, 48 drafts | LLM wording passed the number check 100% |
 | Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; blocked at upload after it |
 | Supplier replies, 27 labelled (incl. Chinese, replies with a shortfall, a new date and a question at once, and an injected instruction) | LLM everything right 100%; keyword rules 63% |
+| Replay on what really sold, April 1-28, 2016 ([`eval/replay.md`](eval/replay.md)) | Doing nothing loses $8,725 of sales; the plan with XGBoost M3 (the app's choice) loses $840, ordering $7,607 plus $1,449 of transfers; the 28-day average loses $546 but orders $13,510 and leaves $5,446 more stock |
 
 The report also lists the problems the evaluation and end-to-end testing found and what changed, such as the LLM answering a supplier's question on the company's behalf (answers now need a person) and a mixed reply getting only one follow-up.
 
 ## Safety checks
 
-- A new run closes the open drafts of earlier runs, and an order or notice that already went out is never sent again.
+- A new run closes the open drafts of earlier runs. The very same order or notice is never sent twice; a changed order for a week whose order already went out gets its own number (e.g. PO-…-SUP-A-2) and waits for a person; an updated run summary goes out marked "Updated:". A second delay or question on an order is a new message.
+- Two people acting on the same item at once: only one of them gets through.
+- Text from uploaded files is escaped in the app and in emails, IDs must be plain codes, and spreadsheet formulas in attachments are sent as text.
 - Reject and Return only work on items that are still open; rejecting an order also rejects its store notices.
 - Edits and requested rewrites may only reuse numbers already in the draft or its table (a date is one number), so a quantity or date can't be swapped.
 - If the language model is unavailable (no credit, bad key), the app says so, supplier replies are read by keyword rules, and nothing they trigger is sent automatically.
 - A reply from an address other than the supplier's is kept for a person and changes nothing.
-- A test copy of the database (`APP_DB`) writes its email to its own outbox, never the repo's.
+- A test copy of the database (`APP_DB`) keeps its own outbox and original files, never the repo's.
 
 ## Limitations
 

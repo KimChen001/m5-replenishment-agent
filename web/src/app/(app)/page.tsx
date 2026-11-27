@@ -10,7 +10,8 @@ import { doneNote, UploadModal, type RunResult } from "@/components/upload";
 import { AgentAvatar, Button, Card, IconTile, Spinner } from "@/components/ui";
 import { agoText, fetcher, money, post, type Card as CardT, type ChatReply, type Me } from "@/lib/api";
 
-type Need = CardT & { reply_id?: number | null };
+type Need = CardT & { reply_id?: number | null; type?: string; supplier?: string; po?: string; intent_label?: string;
+  summary?: string; ask?: string };
 type Agent = {
   run: { id: number; snapshot: string; source: string; at: string } | null;
   summary?: { positions: number; critical: number; risk: number; pos: number; po_total: number; transfers: number; auto: number };
@@ -41,6 +42,20 @@ async function approveAll(ids: number[]) {
   const out: string[] = [];
   for (const id of ids) out.push((await post<{ label: string }>(`/messages/${id}/approve`, {})).label);
   return out;
+}
+
+function ReplyRow({ c }: { c: Need }) {
+  const href = `/inbox#reply-${c.id}`;
+  return (
+    <div className="flex items-center gap-4 px-5 py-4">
+      <IconTile name="chat" size={40} tone="blue" />
+      <Link href={href} className="flex-1 min-w-0 group">
+        <div className="text-[14.5px] font-medium group-hover:text-brand-700">{c.supplier} replied<span className="text-mute font-normal"> · {c.po} · {c.intent_label}</span></div>
+        <div className="text-[12.5px] text-mute line-clamp-1">{c.summary}</div>
+      </Link>
+      <Link href={href}><Button variant={c.ask === "answer" ? "primary" : "secondary"}>{c.ask === "answer" ? "Answer" : "Review"}</Button></Link>
+    </div>
+  );
 }
 
 function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
@@ -143,7 +158,7 @@ export default function HomePage() {
   // fold several of the same kind into one row; orders and questions stay one per row
   const rows: Need[][] = [];
   for (const c of decide) {
-    const g = GROUP[c.kind] ? rows.find((r) => r[0].kind === c.kind) : undefined;
+    const g = c.type !== "reply" && GROUP[c.kind] ? rows.find((r) => r[0].kind === c.kind && r[0].type !== "reply") : undefined;
     if (g) g.push(c); else rows.push([c]);
   }
 
@@ -219,7 +234,8 @@ export default function HomePage() {
               </div>
               {rows.length ? (
                 <Card className="mt-3 divide-y divide-line">
-                  {rows.slice(0, 5).map((r) => <NeedRow key={r.map((x) => x.id).join("-")} items={r} onDone={reload} />)}
+                  {rows.slice(0, 5).map((r) => r[0].type === "reply" ? <ReplyRow key={`r${r[0].id}`} c={r[0]} />
+                    : <NeedRow key={r.map((x) => x.id).join("-")} items={r} onDone={reload} />)}
                   {rows.length > 5 && (
                     <Link href="/inbox" className="block px-5 py-3 text-[13px] text-brand-700 font-medium">
                       + {rows.slice(5).reduce((a, r) => a + r.length, 0)} more in the Inbox

@@ -4,6 +4,7 @@ Code writes every table and every number. The LLM writes only the subject, the o
 and the closing, from the same facts; any number in its text that is not in the facts
 sends the draft back to the plain template, and the reason is kept for the reviewer.
 """
+import html as html_lib
 import io
 import json
 import re
@@ -56,8 +57,10 @@ def allowed_numbers(facts) -> set[str]:
 
 
 def table(df: pd.DataFrame) -> tuple[str, str]:
-    th = "".join(f"<th style='text-align:left;padding:4px 10px;border-bottom:1px solid #999'>{c}</th>" for c in df.columns)
-    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px;white-space:nowrap'>{v}</td>" for v in r) + "</tr>"
+    th = "".join(f"<th style='text-align:left;padding:4px 10px;border-bottom:1px solid #999'>{html_lib.escape(str(c))}</th>"
+                 for c in df.columns)
+    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px;white-space:nowrap'>{html_lib.escape(str(v))}</td>" for v in r)
+                   + "</tr>"
                    for r in df.astype(str).itertuples(index=False))
     html = f"<table style='border-collapse:collapse;font-family:Arial;font-size:13px'><tr>{th}</tr>{rows}</table>"
     return html, df.to_string(index=False)
@@ -65,7 +68,8 @@ def table(df: pd.DataFrame) -> tuple[str, str]:
 
 def xlsx(df: pd.DataFrame) -> bytes:
     buf = io.BytesIO()
-    df.to_excel(buf, index=False)
+    safe = df.apply(lambda c: c.map(lambda v: "'" + v if isinstance(v, str) and v[:1] in "=+-@" else v))
+    safe.to_excel(buf, index=False)          # a cell starting with = + - @ stays text, never a live formula
     return buf.getvalue()
 
 
@@ -93,6 +97,7 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                                "Amount": [money(po.merchandise), money(po.order_fee), money(po.freight), money(po.total)]})
         h1, t1 = table(t); h2, t2 = table(totals)
         contact_name = sup.loc[po.supplier_id].get("contact_name") if po.supplier_id in sup.index else ""
+        contact_name = contact_name.strip() if isinstance(contact_name, str) else ""
         facts = {"po_id": po.po_id, "supplier": po.supplier_name, "contact": contact_name or po.supplier_name,
                  "lines": int(po.lines), "units": int(po.units), "stores": sorted(g.store_id.unique().tolist()),
                  "total": float(po.total), "delivery_by": str(po.delivery_date), "order_date": snap}
@@ -146,8 +151,10 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
     if not over.empty:
         addr, name = contact("merchandising")
         o = over.sort_values("excess_value", ascending=False)
-        t = pd.DataFrame({"Store": o.store_id, "Item": o.item_id, "On hand": o.on_hand.astype(int),
-                          "Weeks of supply": (o.weeks_of_supply if "weeks_of_supply" in o else o.days_of_supply / 7).round(1),
+        out_ = o.moved_out if "moved_out" in o else 0                 # what this plan's transfers already take away
+        t = pd.DataFrame({"Store": o.store_id, "Item": o.item_id, "On hand after transfers": (o.on_hand - out_).astype(int),
+                          "Weeks of supply": ((o.on_hand + o.on_order - out_) / o.weekly_forecast).round(1)
+                          if "weekly_forecast" in o else (o.days_of_supply / 7).round(1),
                           "Excess units": o.excess_after_transfers.astype(int), "Excess at cost": o.excess_value.map(money)})
         h, tt = table(t)
         f4 = {"rows": len(o), "excess_value": float(o.excess_value.sum()), "weeks": params["overstock_weeks"]}
@@ -165,12 +172,15 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
     counts = positions.status.value_counts()
     t = pd.DataFrame({"Store": crit.store_id, "Item": crit.item_id, "On hand": crit.on_hand.astype(int),
                       "Runs out": pd.to_datetime(crit.stockout_date).dt.strftime("%Y-%m-%d"),
-                      "Units short before delivery": crit.short_units_before_order,
+                      "Units short before delivery": np.ceil(crit.short_units_before_order).astype(int),
                       "Sales at risk": crit.lost_sales_risk.map(money)})
     h, tt = table(t)
     f5 = {"critical": int(counts.get("CRITICAL", 0)), "reorder": int(counts.get("REORDER", 0)),
           "overstock": int(counts.get("OVERSTOCK", 0)), "pos": len(pos), "po_total": float(pos.total.sum()) if len(pos) else 0.0,
-          "need_approval": int(pos.needs_manager_approval.sum()) if len(pos) else 0,
+          "need_approval": (int(pos.needs_manager_approval.sum()) if len(pos) else 0)
+                           + (int(tr.from_store.nunique()) if len(tr) else 0) + (0 if over.empty else 1),
+          "orders_over": int(pos.needs_manager_approval.sum()) if len(pos) else 0,
+          "transfer_mails": int(tr.from_store.nunique()) if len(tr) else 0,
           "sales_at_risk": float(crit.lost_sales_risk.sum()), "transfers": len(tr), "snapshot": snap}
     drafts.append(dict(
         kind="escalation", ref=f"ESC-{snap.replace('-', '')}", recipient_role="manager", to_addr=addr, to_name=name,
@@ -179,8 +189,10 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                  f"{f5['pos']} purchase orders ({money(f5['po_total'])})"),
         opening=(f"Hi {name},\n\nToday's run found {f5['critical']} item-store positions that will run out before a "
                  f"new delivery can arrive, {f5['reorder']} that need reordering and {f5['overstock']} that are "
-                 f"overstocked. It drafted {f5['pos']} purchase orders worth {money(f5['po_total'])}; "
-                 f"{f5['need_approval']} need your approval in the platform."),
+                 f"overstocked. It drafted {f5['pos']} purchase orders worth {money(f5['po_total'])} and "
+                 f"{f5['transfer_mails']} store-to-store transfer requests. After the operator's review, "
+                 f"{f5['need_approval']} will need your approval: {f5['orders_over']} orders over the limit, "
+                 f"{f5['transfer_mails']} transfer requests" + ("" if over.empty else " and the overstock plan") + "."),
         closing="The stock-outs below are listed by sales at risk.\n\nReplenishment agent"))
     return drafts
 
@@ -261,6 +273,10 @@ def polish_all(drafts: list[dict], workers: int = 8) -> list[dict]:
 def edited_numbers_ok(old: dict, new: dict, table_text: str = "") -> tuple[bool, str]:
     """A reviewer may reword a draft but may only use numbers (and dates) already in the draft or its table:
     a quantity or a date can't be swapped for a fragment of another number."""
-    allowed = numbers(" ".join(old.values())) | numbers(table_text)
-    bad = sorted(numbers(" ".join(new.values())) - allowed)
+    before, after = numbers(" ".join(old.values())), numbers(" ".join(new.values()))
+    gone = sorted({n for k in old for n in numbers(old[k]) - numbers(new.get(k, ""))})   # field by field
+    if gone:
+        return False, (f"the edit removed {', '.join(gone[:4])}: keep the plan's quantities and dates and change the "
+                       "wording only")
+    bad = sorted(after - before - numbers(table_text))
     return (not bad, f"numbers not in the plan: {', '.join(bad)}" if bad else "")

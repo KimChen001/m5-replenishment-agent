@@ -162,6 +162,15 @@ def supersede(run_id: int) -> int:
         return cur.rowcount
 
 
+def claim(mid: int, from_statuses, to_status: str = "sending") -> bool:
+    """Move a message on only if it is still in one of from_statuses: two people acting at once can't both win."""
+    st = [from_statuses] if isinstance(from_statuses, str) else list(from_statuses)
+    with conn() as c:
+        cur = c.execute(f"update messages set status=?, updated_at=? where id=? and status in ({','.join('?' * len(st))})",
+                        (to_status, now(), mid, *st))
+        return cur.rowcount == 1
+
+
 def delete_run(run_id: int):
     """Remove a run that failed half-way, so no half-built plan is shown."""
     with conn() as c:

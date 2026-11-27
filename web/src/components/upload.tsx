@@ -116,6 +116,9 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
                   <span className="font-medium">{t.table}</span><span className="text-mute">← sheet “{t.sheet ?? "not found"}”</span>
                 </div>
                 {t.errors.map((e) => <div key={e} className="px-4 py-2 text-[12.5px] text-risk-700">{e}</div>)}
+                {t.warnings.filter((w) => !/optional field|LLM call failed|optional/.test(w)).map((w) => (
+                  <div key={w} className="px-4 py-1.5 text-[12.5px] text-warn-700">{w}</div>
+                ))}
                 <div className="px-4 py-2 flex flex-wrap gap-1.5">
                   {t.fields.map((f) => (
                     <span key={f.field} title={`${f.field} ← ${f.column ?? "—"} (${METHOD[f.method] ?? f.method})`}

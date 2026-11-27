@@ -73,6 +73,16 @@ def did(run_id: int) -> list[dict]:
     return out
 
 
+def needs_mgr(r: dict, s: dict) -> bool:
+    """The line manager signs off: as planned, or because the order is over today's approval limit."""
+    if r.get("needs_manager") and int(r["needs_manager"]):
+        return True
+    if r.get("kind") == "supplier_po":
+        f = _f(r)
+        return float(f.get("total", 0) or 0) > float(s.get("approval_threshold", 1000))
+    return False
+
+
 def _num(x, nd):
     """A finite number rounded for display, or None."""
     try:
@@ -133,8 +143,10 @@ def describe(r: dict, s: dict | None = None) -> dict:
     if k == "supplier_po":
         c.update(icon="truck", title=f"Order {f.get('units')} units from {f.get('supplier')}",
                  value=money(f.get("total", 0)), rank=float(f.get("total", 0)), why=_po_reason(int(r["run_id"]), f)
-                 + (f" Over the {money(s['approval_threshold'])} limit, so the line manager signs off."
-                    if r["needs_manager"] else ""))
+                 + ((f" Over the {money(s['approval_threshold'])} limit, so the line manager signs off."
+                     if float(f.get("total", 0)) > float(s["approval_threshold"]) else
+                     " The line manager signs off (it was over the limit in force when it was planned).")
+                    if needs_mgr(r, s) else ""))
     elif k == "transfer":
         dest = ", ".join(f.get("to_stores", []))
         c.update(icon="transfer", title=f"Move {f.get('units')} units from {f.get('from_store')} to {dest}",
@@ -152,9 +164,10 @@ def describe(r: dict, s: dict | None = None) -> dict:
         c.update(icon="chat", title=f"{f.get('supplier')} asked a question", rank=1e9,
                  why=f"“{f.get('question', '')[:160]}” I don't answer for the company: write the answer and I'll send it.")
     elif k in ("store_arrival", "store_update"):
+        moved = f.get("new_date") and str(f.get("new_date")) != str(f.get("old_date"))
         c.update(icon="store", why=f"{f.get('units', '')} units from {f.get('supplier', '')}"
-                                   + (f", now on {f.get('new_date')}" if f.get("new_date") else
-                                      f", arriving {f.get('arrival', '')}"))
+                                   + (f", now on {f.get('new_date')}" if moved else
+                                      f", arriving {f.get('arrival') or f.get('new_date') or ''}"))
     elif k == "supplier_issue":
         c.update(icon="alert", why=str(f.get("summary", "")))
     elif k == "doc_request":
@@ -163,14 +176,15 @@ def describe(r: dict, s: dict | None = None) -> dict:
     elif k == "escalation":
         c.update(icon="mail", why=f"{f.get('critical', 0)} stock-outs before delivery, {f.get('pos', 0)} orders "
                                   f"({money(f.get('po_total', 0))})")
-    if r["status"] in ("draft", "returned") and k not in ("supplier_po", "transfer", "overstock_plan", "supplier_answer"):
-        c["why"] = (c["why"] + " · " if c["why"] else "") + "Automatic sending is off for this kind of message."
+    if r["status"] == "draft" and str(r.get("comment") or "").startswith(HOLD_PREFIXES):
+        c["why"] = str(r["comment"])                  # why the agent held it back, in its own words
     if r["status"] == "returned":
         c["why"] = f"Returned by the line manager: {r.get('comment') or ''}"
         c["rank"] += 1e8
     return c
 
 
+HOLD_PREFIXES = ("Read by keyword rules", "Held:", "Changes ")
 NEEDS = {"operator": ["draft", "returned"], "line_manager": ["pending_manager"],
          "admin": ["draft", "returned", "pending_manager"]}
 

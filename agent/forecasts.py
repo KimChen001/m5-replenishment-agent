@@ -121,16 +121,22 @@ def _choose(scores: pd.DataFrame, setting, models: list[str], cover: dict[str, i
                                     "no past sales in the file to compare the models: using the first one")
     if len(ranked):
         best = ranked.iloc[0]
-        why = f"lowest error in the backtest: WAPE {best.wape:.0%} over {best.weeks:g} weeks"
         if len(ranked) > 1:
             nxt = ranked.iloc[1]
-            why += f", against {nxt.wape:.0%} for {nxt.model}"
+            why = (f"lowest error in the backtest: WAPE {best.wape:.0%} over {best.weeks:g} weeks, "
+                   f"against {nxt.wape:.0%} for {nxt.model}")
+        else:
+            why = f"the only forecast with a backtest: WAPE {best.wape:.0%} over {best.weeks:g} weeks"
         return str(best.model), note + why
     return (whole or models)[0], note + "the only forecast in the file"
 
 
-def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto") -> Forecasts:
+def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto", keys: set | None = None) -> Forecasts:
+    """keys: the (item, store) pairs in the stock count; forecasts for other stores don't count toward coverage."""
     fc = _clean(fc_raw)
+    if keys:
+        k = pd.Series(list(zip(fc.item_id.astype(str), fc.store_id.astype(str))), index=fc.index).isin(keys)
+        fc = fc[k]
     snap = pd.Timestamp(snap).normalize()
     act = _actuals(fc, snap)
     up = fc.dropna(subset=["forecast_units"])[[*KEY, "model", "forecast_units"]]
@@ -143,7 +149,9 @@ def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto") -> Fo
     models = list(dict.fromkeys(future.model))           # models that can drive the plan, in sheet order
     cover = future.groupby("model")[["item_id", "store_id"]].apply(lambda g: len(g.drop_duplicates())).to_dict() \
         if len(future) else {}
-    scores = _score(rows[rows.model.isin(models)], act, snap)
+    full_ = max(cover.values()) if cover else 0
+    whole = [m for m in models if cover.get(m, 0) >= 0.95 * full_]
+    scores = _score(rows[rows.model.isin(whole)], act, snap)         # compared on rows the eligible models share
     used, why = _choose(scores, setting, models or [UPLOADED], cover)
     full = max(cover.values()) if cover else 0
     listed = pd.DataFrame({"model": models}).merge(scores, on="model", how="left") if models else scores

@@ -4,6 +4,7 @@ Mailbox settings come from data/.mail.json (written by an admin on the Rules pag
 environment (SMTP_USER, SMTP_PASSWORD, DRY_RUN=0). The file is local and git-ignored; on a host with an
 ephemeral disk, use the environment variables instead.
 """
+import html
 import imaplib
 import json
 import os
@@ -90,9 +91,10 @@ def compose(m: dict) -> EmailMessage:
     msg["X-Replenishment-Ref"] = m.get("ref") or ""
     text = "\n\n".join(x for x in (m["opening"], m.get("table_text") or "", m["closing"]) if x)
     msg.set_content(text)
-    html_body = "".join(f"<p>{p.replace(chr(10), '<br>')}</p>" for p in m["opening"].split("\n\n"))
+    para = lambda p: f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>"    # text from a file is never markup
+    html_body = "".join(para(p) for p in m["opening"].split("\n\n"))
     html_body += (m.get("table_html") or "")
-    html_body += "".join(f"<p>{p.replace(chr(10), '<br>')}</p>" for p in m["closing"].split("\n\n"))
+    html_body += "".join(para(p) for p in m["closing"].split("\n\n"))
     msg.add_alternative(f"<html><body style='font-family:Arial;font-size:14px'>{html_body}</body></html>", subtype="html")
     if m.get("attachment"):
         msg.add_attachment(bytes(m["attachment"]), maintype="application",
@@ -107,7 +109,7 @@ def send(m: dict) -> tuple[bool, str]:
     msg = compose(m)
     if dry_run():
         OUTBOX.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = OUTBOX / f"{stamp}_run{m.get('run_id', '-')}_{m.get('id', 'x')}_{m.get('kind', 'mail')}.eml"
         path.write_bytes(bytes(msg))
         m["_message_id"] = msg["Message-ID"]

@@ -97,7 +97,7 @@ app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http:
                    allow_methods=["*"], allow_headers=["*"])
 STATUS = {"draft": "Needs you", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
           "approved_waiting": "Approved, waits for its order", "sent": "Sent", "rejected": "Rejected",
-          "send_failed": "Send failed", "superseded": "Replaced by a newer plan"}
+          "send_failed": "Send failed", "superseded": "Replaced by a newer plan", "sending": "Sending"}
 
 
 # ---------------- helpers ----------------
@@ -196,11 +196,18 @@ def _with_reply(cards: list[dict], r: pd.DataFrame) -> list[dict]:
     return [{**c, "reply_id": owner.get(int(c["id"]))} for c in cards]
 
 
+def _home_needs(user) -> list[dict]:
+    """The Inbox's Needs list (all runs, replies folded with their follow-ups), most urgent first."""
+    items = [i for i in inbox_items(user)[0] if i["tab"] == "needs"]
+    items.sort(key=lambda i: (i["type"] != "reply", -float(i.get("rank") or 0)))
+    return [{**i, "reply_id": i["id"]} if i["type"] == "reply" else i for i in items]
+
+
 def plan_counts(m: pd.DataFrame) -> dict:
     """What this run drafted, by kind (the week's plan)."""
     if not len(m):
         return {}
-    first = m[m.drafted_by == "agent"]
+    first = m[(m.drafted_by == "agent") & (m.status != "superseded")]
     k = lambda kind: int((first.kind == kind).sum())   # noqa: E731
     val = sum(json.loads(f).get("total", 0) for f in first[first.kind == "supplier_po"].facts)
     tr = [json.loads(f) for f in first[first.kind == "transfer"].facts]
@@ -265,7 +272,7 @@ def agent_home(user=Depends(current_user)):
                   "forecast": json.loads(run.summary or "{}").get("forecast"),
                   "notes": [n for n in store.run_table(rid, "notes").get("note", pd.Series(dtype=str)).tolist() if n],
                   "auto_enabled": bool(store.settings().get("auto_enabled", 1)),
-                  "did": brief.did(rid), "decide": _with_reply(brief.decide(user["role"], rid), r), "noticed": brief.noticed(rid),
+                  "did": brief.did(rid), "decide": _home_needs(user), "noticed": brief.noticed(rid),
                   "events": events, "autonomy": autonomy_text(store.settings()),
                   "pipeline": {k: v for k, v in trace.pipeline(rid).items() if k != "events"}})
 
@@ -529,7 +536,10 @@ def inbox_items(user) -> tuple[list[dict], dict]:
         if int(row["id"]) in owned:
             continue                                       # shown inside the supplier reply it answers
         st = row["status"]
-        tab = ("problems" if st == "send_failed" else "needs" if st in needs
+        if st == "superseded":
+            continue                                       # replaced by a newer plan: kept in the order's history only
+        mine_ = st == "pending_manager" and row.get("submitted_by") == user["username"]
+        tab = ("problems" if st == "send_failed" else "waiting" if mine_ else "needs" if st in needs
                else "waiting" if st in ("draft", "returned", *TABS["waiting"]) else "done")
         items.append({**brief.describe(row, s), "type": "message", "tab": tab, "audit": _audit(row, names),
                       "ask": "answer" if row["kind"] == "supplier_answer" else "approve",
@@ -539,7 +549,8 @@ def inbox_items(user) -> tuple[list[dict], dict]:
     for x in (r.to_dict("records") if len(r) else []):
         c = _reply_card(x, m)
         fu = [i for i, rid in owned.items() if rid == c["id"]]
-        mine = int(m[m.id.isin(fu) & m.status.isin(needs)].shape[0]) if len(m) else 0
+        mine = int(m[m.id.isin(fu) & m.status.isin(needs) & ~((m.status == "pending_manager")
+                                                               & (m.submitted_by == user["username"]))].shape[0]) if len(m) else 0
         tab = "problems" if c["status"] == "unmatched" else "needs" if mine else \
               "waiting" if c["status"] == "needs" else "done"
         ans = bool(len(m[m.id.isin(fu) & (m.kind == "supplier_answer") & m.status.isin(needs)])) if len(m) else False
@@ -665,9 +676,11 @@ def message(mid: int, user=Depends(current_user)):
     role = user["role"]
     actions = []
     if r["status"] in ("draft", "returned") and role in workflow.CAN["review"]:
-        actions = ["approve", "edit", "reject"]
+        actions = ["approve", "edit", "reject"] if r.get("to_addr") else ["edit", "reject"]
+    elif r["status"] == "send_failed" and role in workflow.CAN["review"]:
+        actions = ["reject"]
     elif r["status"] == "pending_manager" and role in workflow.CAN["approve"]:
-        actions = ["approve", "return"]
+        actions = ["return"] if r.get("submitted_by") == user["username"] else ["approve", "return"]
     return clean({**card, "status_label": STATUS.get(r["status"], r["status"]), "kind_label": KIND_LABEL.get(r["kind"]),
                   "to_name": r["to_name"], "to_addr": r["to_addr"], "subject": r["subject"], "opening": r["opening"],
                   "closing": r["closing"], "table_html": r["table_html"], "attachment_name": r.get("attachment_name"),
@@ -691,6 +704,8 @@ class Decision(BaseModel):
 @app.post("/api/messages/{mid}/approve")
 def approve(mid: int, body: Decision, user=Depends(current_user)):
     r = store.message(mid)
+    if r["status"] not in ("draft", "returned", "pending_manager"):
+        raise HTTPException(400, f"This item is already {workflow.STATUS_WORD.get(r['status'], r['status'])}.")
     try:
         if r["status"] == "pending_manager":
             res = workflow.manager_approve(user, mid, body.comment or "")
@@ -866,7 +881,7 @@ def file_download(fid: int, user=Depends(current_user)):
         raise HTTPException(404, "File not found")
     row, data = got
     return Response(data, media_type=row["mime"] or "application/octet-stream",
-                    headers={"Content-Disposition": f'attachment; filename="{row["name"]}"',
+                    headers={"Content-Disposition": _disposition(row["name"]),
                              "X-Unchanged": "yes" if files.unchanged(row, data) else "no"})
 
 
@@ -883,15 +898,21 @@ def order_files_zip(po_id: int, user=Depends(current_user)):
             if not got:
                 continue
             row, data = got
-            name = f"{row['id']:04d}_{row['direction']}_{row['name']}"
+            name = f"{row['id']:04d}_{row['direction']}_{Path(str(row['name']).replace(chr(92), '/')).name}"
             z.writestr(name, data)
             lines.append(f"{name},{row['direction']},{row['created_at']},{row['sha256']},{files.unchanged(row, data)}")
         z.writestr("fingerprints.csv", "\n".join(lines))
     ref = store.messages()
     ref = ref.loc[ref.id == po_id, "ref"]
     name = (ref.iloc[0] if len(ref) else f"order-{po_id}") + "_originals.zip"
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": _disposition(name)})
+
+
+def _disposition(name: str) -> str:
+    """A download header that works for any file name (accents, Chinese, quotes)."""
+    from urllib.parse import quote
+    ascii_ = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "_" for ch in str(name)) or "file"
+    return f"attachment; filename=\"{ascii_}\"; filename*=UTF-8''{quote(str(name))}"
 
 
 @app.get("/api/orders/sent")

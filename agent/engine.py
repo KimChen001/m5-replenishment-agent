@@ -113,8 +113,8 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         end, lost = _simulate(on_hand, arrivals, daily)
 
         n = max(0, ceil(lt) - 1)                       # whole days of sales before a new order arrives
-        if n <= len(days):
-            left = (end[n - 1] if n else on_hand) + (arrivals[n] if n < len(days) else 0.0)   # incl. the same day's delivery
+        if n < len(days):
+            left = (end[n - 1] if n else on_hand) + arrivals[n]   # incl. a delivery landing the same day
             short = float(lost[:n].sum())
         else:                                          # lead time beyond the forecast: carry the average on
             extra = avg * (n - len(days))
@@ -148,6 +148,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             "weeks_of_supply": round(position / week, 1) if week > 0 else np.inf,
             "weeks_at_delivery": round(left / week, 1) if week > 0 else np.inf,
             "stock_at_delivery": round(left, 1),
+            "open_after_delivery": float(on_order) if on_order and idx > n else 0.0,   # on order, lands later
             "safety_stock": round(safety, 1), "lead_time_days": lt,
             "stockout_date": first(lost > 1e-6), "below_safety_date": first(end < safety) if week > 0 else pd.NaT,
             "need_units": round(gap, 1) if status in NEEDS else 0.0,
@@ -215,6 +216,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             if want < 2:
                 break
     moved = pd.DataFrame(transfers).groupby(["item_id", "from_store"]).units.sum().to_dict() if transfers else {}
+    ok["moved_out"] = [float(moved.get((a, b), 0.0)) for a, b in zip(ok.item_id, ok.store_id)]
     ok["excess_after_transfers"] = [max(0.0, e - moved.get((a, b), 0.0)) for a, b, e in
                                     zip(ok.item_id, ok.store_id, ok.excess_units)]
 
@@ -225,7 +227,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     ok["eoq"] = np.where((ok.holding_cost > 0) & (ok.order_cost_share > 0) & (d > 0),
                          np.sqrt(2 * d * ok.order_cost_share / ok.holding_cost.where(ok.holding_cost > 0, 1)), 0.0).round(1)
     # EOQ never fills a store past the overstock line (MOQ still may: that is flagged)
-    room = (over_w * ok.weekly_forecast - ok.stock_at_delivery - ok.transfer_in).clip(lower=0)
+    room = (over_w * ok.weekly_forecast - ok.stock_at_delivery - ok.open_after_delivery - ok.transfer_in).clip(lower=0)
     ok["eoq_capped"] = ok.eoq > room
     ok["eoq"] = np.minimum(ok.eoq, room).round(1)
 
@@ -242,7 +244,8 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     ok["order_units"], ok["order_basis"] = q[0].astype(int), q[1]
     ok["order_value"] = (ok.order_units * ok.unit_cost).round(2)
     over_units = over_w * ok.weekly_forecast
-    ok["moq_overstock"] = (ok.order_units > 0) & (ok.on_hand + ok.on_order + ok.transfer_in + ok.order_units > over_units)
+    ok["moq_overstock"] = (ok.order_units > 0) & (ok.stock_at_delivery + ok.open_after_delivery + ok.transfer_in
+                                                  + ok.order_units > over_units)
     rest = (ok.need_units - ok.transfer_in).clip(lower=0)
     ok["moq_note"] = np.where((ok.order_units > 0) & (ok.moq > 3 * rest) & (ok.order_basis == "MOQ"),
                               "MOQ " + ok.moq.astype(str) + " units vs need " + rest.round(0).astype(int).astype(str), "")

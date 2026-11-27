@@ -15,8 +15,9 @@ class Field:
     synonyms: tuple = ()
 
 
-ITEM = ("sku", "item", "item id", "item no", "product", "product id", "article", "upc", "商品编号", "货号")
-STORE = ("store", "store id", "store no", "store number", "location", "site", "门店", "店号")
+ITEM = ("sku", "item", "item id", "item no", "product", "product id", "article", "upc", "商品编号", "货号", "商品编码",
+        "物料编码", "sku编码")
+STORE = ("store", "store id", "store no", "store number", "location", "site", "门店", "店号", "门店编号", "门店编码")
 SUPPLIER = ("supplier", "vendor", "vendor id", "supplier code", "supplier id", "供应商")
 LEAD_TIME = ("lead time", "lt", "lead time days", "replenishment lead time", "交货期", "提前期")
 
@@ -29,7 +30,7 @@ TABLES: dict[str, list[Field]] = {
               ("on hand", "oh", "qty on hand", "on hand qty", "stock", "stock on hand", "soh", "current stock",
                "inventory", "现有库存", "库存")),
         Field("on_order", "float", False, "Units already ordered but not yet received",
-              ("on order", "oo", "open po qty", "open order qty", "in transit", "pipeline", "在途", "在途库存")),
+              ("on order", "oo", "open po qty", "open order qty", "in transit", "pipeline", "在途", "在途库存", "在途数量")),
         Field("on_order_eta", "date", False, "Expected arrival date of the on-order units",
               ("eta", "arrival date", "expected arrival", "expected date", "due date", "delivery date", "到货日期")),
         Field("snapshot_date", "date", False, "Date the stock count was taken",
@@ -43,13 +44,14 @@ TABLES: dict[str, list[Field]] = {
         Field("store_id", "str", True, "Store identifier", STORE),
         Field("date", "date", True, "Day the forecast is for", ("day", "forecast date", "sales date", "日期")),
         Field("forecast_units", "float", True, "Forecast unit sales for that day",
-              ("forecast", "fcst", "forecast qty", "predicted units", "prediction", "demand", "预测销量", "预测")),
+              ("forecast", "fcst", "forecast qty", "predicted units", "prediction", "demand", "y pred", "yhat", "y hat",
+               "预测销量", "预测")),
         Field("model", "str", False,
               "Which forecast this row comes from (e.g. XGBoost M3); several models can share the sheet",
               ("model name", "forecast model", "method", "source model", "模型")),
         Field("actual_units", "float", False,
               "Units actually sold that day, for rows on or before the stock count; used to score each model",
-              ("actual", "actuals", "actual sales", "units sold", "sold", "实际销量")),
+              ("actual", "actuals", "actual sales", "units sold", "sold", "y true", "y", "实际销量")),
         Field("error_sd", "float", False,
               "Standard deviation of the daily forecast error for this item and store (not used by the current rules)",
               ("forecast error sd", "error sd", "rmse", "sigma", "forecast std", "forecast deviation",

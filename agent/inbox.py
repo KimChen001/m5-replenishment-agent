@@ -16,7 +16,7 @@ import pandas as pd
 from . import llm, mailer
 
 INTENTS = ("confirmed", "delay", "quantity_change", "cannot_supply", "question", "other")
-PO_RE = re.compile(r"PO-\d{8}-[A-Z0-9]+(?:-[A-Z0-9]+)?")
+PO_RE = re.compile(r"PO-\d{8}-[A-Z0-9]+(?:-[A-Z0-9]+)*")
 
 
 def short(t: str, n: int = 240) -> str:
@@ -76,9 +76,11 @@ def match(reply: dict, sent: pd.DataFrame) -> dict | None:
             return m.to_dict()
     found = PO_RE.findall(f"{reply.get('subject', '')} {reply.get('body', '')}")
     for po in found:
-        hit = sent[sent.ref == po]
-        if not hit.empty:
-            return hit.iloc[-1].to_dict()
+        parts = po.split("-")
+        for k in range(len(parts), 2, -1):              # PO-...-SUP-A-2, then PO-...-SUP-A
+            hit = sent[sent.ref == "-".join(parts[:k])]
+            if not hit.empty:
+                return hit.iloc[-1].to_dict()
     return None
 
 
@@ -90,10 +92,14 @@ def rules(text: str, items: list[str] | None = None) -> dict:
     t = text.lower()
     changes = [{"item_id": i.upper(), "units": int(n.replace(",", ""))} for n, i in SHIP_ONLY.findall(text)
                if not items or i.upper() in items]
-    date = re.search(r"\b(20\d\d-\d\d-\d\d)\b", text)
-    if re.search(r"cannot|can't|unable|discontinued|no longer|out of stock", t):
+    date = re.search(r"(?<!\d)(20\d\d-\d\d-\d\d)(?!\d)", text)
+    if re.search(r"(?:cannot|can't|can not|unable to)\s+(?:deliver|ship|send)\s+(?:it\s+|them\s+)?(?:until|before|till)", t):
+        intent = "delay"
+    elif re.search(r"not confirmed|unconfirmed", t):
+        intent = "other"
+    elif re.search(r"cannot|can't|unable|discontinued|no longer|out of stock", t):
         intent = "cannot_supply"
-    elif re.search(r"only|short|partial|instead of|reduce", t):
+    elif re.search(r"\bonly\b|\bshort(?:fall|age)?\b|\bpartial\b|\breduce", t):
         intent = "quantity_change"
     elif re.search(r"delay|late|postpone|push|reschedul", t) or (date and "confirm" not in t):
         intent = "delay"

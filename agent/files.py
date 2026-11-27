@@ -15,7 +15,9 @@ import pandas as pd
 
 from . import store
 
-DIR = Path(os.getenv("FILES_DIR", Path(__file__).resolve().parents[1] / "data" / "files"))
+# a test copy of the database (APP_DB) files its originals next to itself, never in the repo
+DIR = Path(os.getenv("FILES_DIR") or (Path(os.environ["APP_DB"]).resolve().parent / "files" if os.getenv("APP_DB")
+                                      else Path(__file__).resolve().parents[1] / "data" / "files"))
 TEXT_LIMIT = 6000          # characters of attachment text passed to the reader
 
 
