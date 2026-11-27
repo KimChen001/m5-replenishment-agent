@@ -12,13 +12,13 @@ import { BrandIcon } from "./brand-icon";
 const NAV = [
   { href: "/", label: "Home", icon: House },
   { href: "/inbox", label: "Inbox", icon: Inbox, badge: true },
+  { href: "/data", label: "Data", icon: Database },
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
 // for explaining and digging in; not needed day to day
 const ADVANCED = [
   { href: "/runs", label: "How it ran", icon: Workflow },
   { href: "/insights", label: "Insights", icon: ChartNoAxesColumn },
-  { href: "/data", label: "Data", icon: Database },
 ];
 const ROLE: Record<string, string> = { operator: "Operator", line_manager: "Line manager", admin: "Admin" };
 
