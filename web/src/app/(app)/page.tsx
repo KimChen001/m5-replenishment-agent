@@ -67,7 +67,7 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
   const [failed, setFailed] = useState(false);
   const c = items[0];
   const many = items.length > 1;
-  const answer = c.kind === "supplier_answer";
+  const answer = c.kind === "supplier_answer" && ["draft", "returned"].includes(c.status);   // only the operator writes it
   const href = c.reply_id ? `/inbox#reply-${c.reply_id}` : `/inbox#${c.id}`;
   const total = items.reduce((a, x) => a + Number(String(x.value || "").replace(/[$,]/g, "") || 0), 0);
 
@@ -197,7 +197,7 @@ export default function HomePage() {
                 {canRun && <div className="flex flex-wrap items-center gap-2 mt-3">
                   <Button variant="primary" loading={busy} onClick={runSample}>Try it with the sample data</Button>
                   <Button onClick={() => setUpload(true)}>Upload my file</Button>
-                  <span className="text-[12.5px] text-mute">Sample: 30 items, 4 California stores, 5 suppliers</span>
+                  <span className="text-[12.5px] text-mute">Sample: 30 items, 10 stores in 3 states, 5 suppliers</span>
                 </div>}
               </Card>
             </div>
@@ -214,11 +214,11 @@ export default function HomePage() {
                     {!p.orders && !p.transfers && !p.notices && !p.overstock && p.already_sent
                       ? <>Nothing new: this stock count matches what already went out ({plural(p.already_sent, "message")}).</>
                       : <>{plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "transfer")}
-                    {p.transfer_saving ? <span className="text-mute"> (save {p.transfer_saving} vs buying)</span> : null} · {plural(p.notices, "store notice")}
+                    {p.transfer_saving ? <span className="text-mute"> (save {p.transfer_saving} vs buying)</span> : null}
                     {p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}</>}
                   </div>
                   <div className="text-[14px] text-ink/80 leading-6">
-                    <b className="font-semibold">{o.auto} went out under your rules</b>; <b className="font-semibold">{decide.length} need you</b>.
+                    <Link href="/inbox#done" className="font-semibold hover:text-brand-700">{o.auto} went out under your rules</Link>; <b className="font-semibold">{decide.length} need you</b>.
                     {p.already_sent && (p.orders || p.transfers || p.notices || p.overstock)
                       ? <span className="text-mute"> {plural(p.already_sent, "message")} already went out earlier for this stock count.</span> : null}
                     {s.critical > 0 && <> {s.critical} item-store positions would run out before an order can arrive ({money(s.risk)} of sales)

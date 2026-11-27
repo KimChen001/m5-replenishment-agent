@@ -93,6 +93,13 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     notes = []
     items = items.set_index("item_id")
     sup = sup.set_index("supplier_id")
+    # once a supplier has any supplier-to-store rows, it serves only the stores listed (a Texas wholesaler is not
+    # ordered for Wisconsin at a blank freight); a supplier with no rows at all keeps its flat freight_per_unit
+    sup_ids = {str(x) for x in sup.index}
+    served: dict[str, set[str]] = {}
+    for a, b in routes:
+        if a in sup_ids and a not in stores:
+            served.setdefault(a, set()).add(b)
     first = lambda mask: days[np.argmax(mask)] if mask.any() else pd.NaT
 
     rows, sims = [], {}
@@ -153,6 +160,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         hold = _f(it.get("holding_cost"), 0.0) or rate * unit_cost
         order_cost = _f(s.get("order_cost"))
         freight = routes.get((str(sid), str(r.store_id)), _f(s.get("freight_per_unit")))
+        serves = not (str(sid) in served and str(r.store_id) not in served[str(sid)])
         price = _f(it.get("unit_price"), unit_cost / 0.754)
         rows.append({
             "item_id": r.item_id, "store_id": r.store_id, "supplier_id": sid, "status": status,
@@ -173,7 +181,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             "unit_cost": unit_cost, "unit_price": price, "holding_cost": round(hold, 4),
             "case_pack": int(_f(it.get("case_pack"), 1)) or 1, "moq": int(_f(it.moq, 1)),
             "order_fee": order_cost, "freight_unit": round(freight, 4), "buy_unit_cost": round(unit_cost + freight, 4),
-            "lost_sales_risk": round(short * price, 2),
+            "lost_sales_risk": round(short * price, 2), "supplier_serves": serves,
         })
     pos = pd.DataFrame(rows)
     ok = pos[pos.status != "NO DATA"].copy()
@@ -184,7 +192,8 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
                 "notes": pd.DataFrame({"note": ["No item-store position has both a forecast and an item record."]})}
 
     # EOQ per line: the supplier's order fee is shared by the lines that need an order
-    lines_needing = ok[ok.status.isin(NEEDS)].groupby("supplier_id").size()
+    ok["supplier_serves"] = ok.supplier_serves.fillna(True).astype(bool)
+    lines_needing = ok[ok.status.isin(NEEDS) & ok.supplier_serves].groupby("supplier_id").size()
     ok["order_cost_share"] = (ok.order_fee / ok.supplier_id.map(lines_needing).fillna(1).clip(lower=1)).round(2)
     d = ok.avg_daily_forecast * 365
     ok["eoq"] = np.where((ok.holding_cost > 0) & (ok.order_cost_share > 0) & (d > 0),
@@ -249,7 +258,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
 
     # EOQ again, now that transfers are known: the order fee is shared by the lines that still need an order
     rest_ = ok.need_units - ok.transfer_in
-    still = ok[ok.status.isin(NEEDS) & (rest_ >= 1)].groupby("supplier_id").size()
+    still = ok[ok.status.isin(NEEDS) & (rest_ >= 1) & ok.supplier_serves].groupby("supplier_id").size()
     ok["order_cost_share"] = (ok.order_fee / ok.supplier_id.map(still).fillna(1).clip(lower=1)).round(2)
     ok["eoq"] = np.where((ok.holding_cost > 0) & (ok.order_cost_share > 0) & (d > 0),
                          np.sqrt(2 * d * ok.order_cost_share / ok.holding_cost.where(ok.holding_cost > 0, 1)), 0.0).round(1)
@@ -260,7 +269,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
 
     # 4b. order quantities: max(EOQ, MOQ, gap), whole cases
     def qty(r):
-        if r.status not in NEEDS:
+        if r.status not in NEEDS or not r.supplier_serves:
             return 0, ""
         rest = r.need_units - r.transfer_in
         if rest <= 0 or (r.transfer_in > 0 and rest < 1):   # the transfer covered it
@@ -277,6 +286,14 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     ok["moq_note"] = np.where((ok.order_units > 0) & (ok.moq > 3 * rest) & (ok.order_basis == "MOQ"),
                               "MOQ " + ok.moq.astype(str) + " units vs need " + rest.round(0).astype(int).astype(str), "")
     ok["excess_value"] = (ok.excess_after_transfers * ok.unit_cost).round(2)
+    unserved = ok[ok.status.isin(NEEDS) & ~ok.supplier_serves & ((ok.need_units - ok.transfer_in) >= 1)]
+    groups = list(unserved.groupby(["supplier_id", "store_id"]).item_id)
+    for (sid, st), its in groups[:4]:
+        its = sorted(its.astype(str))
+        notes.append(f"{sid} has no route to {st} in the transport sheet: {', '.join(its[:3])}"
+                     + (f" and {len(its) - 3} more" if len(its) > 3 else "") + f" at {st} not ordered.")
+    if len(groups) > 4:
+        notes.append(f"{len(groups) - 4} more supplier-store pairs have no route and were not ordered.")
 
     # 5. one purchase order per supplier
     lines = ok[ok.order_units > 0]

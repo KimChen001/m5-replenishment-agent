@@ -11,6 +11,8 @@ Order rounded up to whole cases,True,"gap 126.0, order 130"
 Moving costs more than buying: buy instead,True,"transport $5.00/unit vs buying $2.10/unit; transfers 0, order lines 1"
 "No store-to-store costs in the file: no transfers, and the plan says so",True,"transfers 0; note: No store-to-store transport costs in the file, so no transfers were pl"
 Only store pairs listed in the transport sheet can transfer,True,only S2 -> S1 listed; transfers 0
+"A supplier with lanes listed is not ordered for a store it has no lane to, and the plan says so",True,lanes V -> S1 only; order lines at ['S1']; note: V has no route to S2 in the transport sheet: A at S2 not ordered.
+A supplier with no lanes listed serves every store at its flat freight,True,"order lines at ['S1', 'S2'], freight [0.1]"
 A delivery due tomorrow prevents a stock-out,True,status REORDER
 Stock on order with no arrival date counts by the time a new order would land,True,stock at delivery 112.0 (20 - 4 days x 2 + 100 on order)
 "A store gives only stock on its shelf, above its own safety stock",True,S1: 400 on hand + 300 on order; spare on shelf 358.0 (400 - 6 x 7 x 1)

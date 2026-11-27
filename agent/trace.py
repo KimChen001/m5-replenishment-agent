@@ -60,12 +60,16 @@ def pipeline(run_id: int) -> dict:
         e = ev[(ev.agent == key) & (ev.step == step)]
         return e.detail.iloc[-1] if len(e) else ""
 
-    auto = int(ev[(ev.agent == "policy") & ev.step.isin(["allowed_sent", "allowed_waits"])].shape[0])
-    hold = int(ev[(ev.agent == "policy") & (ev.step == "needs_person")].shape[0])
+    # counted from where the messages are now: only what went out is "sent"
+    sent_ = int((m.status == "sent").sum()) if len(m) else 0
+    wait_ = int((m.status == "approved_waiting").sum()) if len(m) else 0
+    hold = int(m.status.isin(["draft", "returned", "pending_manager"]).sum()) if len(m) else 0
+    auto = int(((m.submitted_by == "agent") & (m.status == "sent")).sum()) if len(m) else 0
     nodes = [node("intake", last("intake", "match_fields")), node("stock", last("stock", "classify")),
              node("planner", "; ".join(x for x in [last("planner", "plan_transfers"), last("planner", "size_orders")] if x)),
              node("writer", last("writer", "summary") or last("writer", "build_emails")),
-             {**node("policy", f"{auto} allowed to send · {hold} need a person"), "auto": auto, "hold": hold}]
+             {**node("policy", f"{sent_} sent · {wait_} wait for their order · {hold} need a person"),
+              "auto": auto, "hold": hold}]
     reply = node("reply", last("reply", "read_reply") or "Watching the inbox for supplier replies")
     chat = node("chat", f"{int((ev.agent == 'chat').sum())} tool call(s) while answering questions")
     checkpoints = {"operator": int(m.status.isin(["draft", "returned"]).sum()) if len(m) else 0,

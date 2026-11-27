@@ -8,8 +8,8 @@ from functools import lru_cache
 
 import pandas as pd
 
-from . import brief, store
-from .engine import plan as make_plan
+from . import brief, forecasts, store
+from .engine import _routes, plan as make_plan
 
 TABLES = ("inventory", "forecast", "items", "suppliers", "contacts", "transport")
 
@@ -134,6 +134,12 @@ def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_wee
                                                             "Extra at risk $"], rows)}
 
 
+def _store_routes(rid) -> dict[tuple[str, str], float]:
+    """Store-to-store transport costs listed in the run's transport sheet (stock can only move along these)."""
+    stores_ = set(_pos(rid).store_id.astype(str))
+    return {k: v for k, v in _routes(store.run_table(rid, "input_transport")).items() if k[0] in stores_}
+
+
 def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
     rid = _run(run_id)
     p = _pos(rid)
@@ -145,34 +151,60 @@ def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
     out_ = tr[tr.item_id == item_id.upper()].groupby("from_store").units.sum() if len(tr) else pd.Series(dtype=float)
     p = p.assign(spare=(p.on_hand + p.on_order - p.avg_daily_forecast * healthy - p.store_id.map(out_).fillna(0))
                  .clip(lower=0).astype(int))
+    dest = (to_store or "").upper()
+    routes = _store_routes(rid)
+    p = p[p.store_id != dest]
+    if dest:                                     # only stores that can actually send to it (routes stay inside a state)
+        p = p.assign(route=[routes.get((str(s), dest)) for s in p.store_id])
+        cut = p[p.route.isna() & (p.spare > 0)]
+        p = p[p.route.notna()]
     rows = [[r.store_id, int(r.on_hand), round(float(r.avg_daily_forecast), 1),
              round(float(r.days_of_supply) / 7, 1) if pd.notna(r.days_of_supply) else None, int(r.spare)]
-            for r in p.sort_values("spare", ascending=False).itertuples() if r.store_id != (to_store or "").upper()]
-    return {"summary": f"Spare stock of {item_id} (above {healthy / 7:g} weeks of supply, after planned transfers): "
-                       + ", ".join(f"{r[0]} {r[4]}" for r in rows),
-            "table": _table(f"Spare {item_id}", ["Store", "On hand", "Sells/day", "Weeks of stock", "Spare units"], rows)}
+            + ([round(float(r.route), 2)] if dest else [])
+            for r in p.sort_values("spare", ascending=False).itertuples()]
+    head = f"Spare stock of {item_id} (above {healthy / 7:g} weeks of supply, after planned transfers)"
+    if dest:
+        head += f" in stores with a transport route to {dest}"
+        if not rows:
+            head = f"No store has a transport route to {dest} in the file"
+    summary = head + (": " + ", ".join(f"{r[0]} {r[4]}" for r in rows) + "." if rows else ".")
+    if dest and len(cut):
+        summary += (" Not reachable (no route, e.g. another state): "
+                    + ", ".join(f"{r.store_id} {int(r.spare)}" for r in cut.sort_values("spare", ascending=False).itertuples())
+                    + ".")
+    cols = ["Store", "On hand", "Sells/day", "Weeks of stock", "Spare units"] + (["Transport $/unit"] if dest else [])
+    return {"summary": summary, "table": _table(f"Spare {item_id}", cols, rows)}
 
 
-@lru_cache(maxsize=1)
-def _sales():
-    from pathlib import Path
-    f = Path(__file__).resolve().parents[1] / "data" / "m5" / "sales.csv.gz"
-    s = pd.read_csv(f, parse_dates=["date"]) if f.exists() else pd.DataFrame()
-    return s[~s.after_snapshot] if len(s) else s
+@lru_cache(maxsize=4)
+def _sales(rid, created_at: str) -> pd.DataFrame:
+    """Daily units sold per item and store from the run's own file (actual_units up to the stock count)."""
+    fc = store.run_table(rid, "input_forecast")
+    r = store.runs().set_index("id")
+    snap = pd.Timestamp(r.loc[rid, "snapshot_date"]).normalize() if rid in r.index else None
+    if fc is None or not len(fc) or "actual_units" not in fc or snap is None:
+        return pd.DataFrame(columns=["item_id", "store_id", "date", "units"])
+    fc = fc.assign(actual_units=pd.to_numeric(fc.actual_units, errors="coerce"))
+    if fc.actual_units.isna().all():
+        return pd.DataFrame(columns=["item_id", "store_id", "date", "units"])
+    return forecasts._actuals(forecasts._clean(fc), snap).rename("units").reset_index()
 
 
-def sales_history(item_id, weeks=8) -> dict:
-    s = _sales()
-    h = s[s.item_id == item_id.upper()] if len(s) else s
+def sales_history(item_id, weeks=8, run_id=None) -> dict:
+    rid = _run(run_id)
+    r = store.runs().set_index("id")
+    s = _sales(rid, str(r.loc[rid, "created_at"]))
+    h = s[s.item_id.astype(str) == item_id.upper()] if len(s) else s
     if h.empty:
-        return {"summary": f"No M5 sales history for {item_id}."}
+        return {"summary": f"The uploaded file has no past sales (actual_units) for {item_id}."}
+    h = h.assign(date=pd.to_datetime(h.date))
     h = h[h.date > h.date.max() - pd.Timedelta(weeks=int(weeks or 8))]
     w = h.assign(week=h.date.dt.to_period("W").dt.start_time).pivot_table(index="week", columns="store_id",
                                                                           values="units", aggfunc="sum").fillna(0)
-    rows = [[str(i.date())] + [int(v) for v in r] for i, r in w.iterrows()]
-    return {"summary": f"Weekly units sold of {item_id} over the last {weeks} weeks (M5): "
+    rows = [[str(i.date())] + [int(v) for v in r_] for i, r_ in w.iterrows()]
+    return {"summary": f"Weekly units sold of {item_id} over the last {weeks} weeks (from the uploaded file): "
                        + ", ".join(f"{c} avg {w[c].mean():.0f}/week" for c in w.columns),
-            "table": _table(f"{item_id} weekly sales (M5)", ["Week"] + list(w.columns), rows)}
+            "table": _table(f"{item_id} weekly sales", ["Week"] + list(w.columns), rows)}
 
 
 def waiting_for_people(run_id=None) -> dict:
@@ -189,8 +221,9 @@ def supplier_status(run_id=None) -> dict:
     rid = _run(run_id)
     m = store.messages(run_id=rid)
     m = m[m.kind == "supplier_po"]
-    rows = [[r.ref, json.loads(r.facts).get("supplier"), r.status.replace("_", " "), r.supplier_status or "–",
-             (r.supplier_note or "")[:80]] for r in m.itertuples()]
+    txt = lambda v: str(v) if isinstance(v, str) and v else ""   # noqa: E731  (blank cells come back as NaN)
+    rows = [[r.ref, json.loads(r.facts).get("supplier"), r.status.replace("_", " "), txt(r.supplier_status) or "–",
+             txt(r.supplier_note)[:80]] for r in m.itertuples()]
     return {"summary": f"{len(rows)} purchase order(s) in run {rid}.",
             "table": _table("Purchase orders", ["Order", "Supplier", "Status", "Supplier says", "Note"], rows)}
 
@@ -203,9 +236,16 @@ def propose_transfer(item_id, from_store, to_store, units, reason="", run_id=Non
     src = p[(p.item_id == item_id.upper()) & (p.store_id == from_store.upper())]
     if src.empty:
         return {"summary": f"{item_id} is not stocked at {from_store}."}
+    if from_store.upper() == to_store.upper():
+        return {"summary": f"{from_store.upper()} can't send stock to itself."}
+    route = _store_routes(rid).get((from_store.upper(), to_store.upper()))
+    if route is None:
+        return {"summary": f"No transfer route from {from_store.upper()} to {to_store.upper()} in the transport sheet "
+                           "(stock only moves between stores with a listed route, which are inside one state). "
+                           "Nothing was proposed.", "spare_check": spare_info["summary"]}
     units = int(units)
     s = src.iloc[0]
-    value = round(units * float(s.unit_cost), 2)
+    value = round(units * float(route), 2)                 # what moving them costs, as the drafted transfer records
     tr = store.run_table(rid, "transfers")
     planned_out = int(tr[(tr.item_id == item_id.upper()) & (tr.from_store == from_store.upper())].units.sum()) if len(tr) else 0
     left = float(s.on_hand + s.on_order - planned_out - units)
@@ -216,7 +256,7 @@ def propose_transfer(item_id, from_store, to_store, units, reason="", run_id=Non
              + (f"; this is {units - spare} units more than its spare stock ({spare}), so it would dip below "
                 f"{healthy:g} weeks" if units > spare else "; within its spare stock"))
     return {"summary": f"Proposal ready (not done): move {units} units of {item_id} from {from_store} to {to_store} "
-                       f"(${value:,.2f}). {check}. The person must confirm; then the line manager approves.",
+                       f"(${value:,.2f} in transport). {check}. The person must confirm; then the line manager approves.",
             "proposal": {"action": "draft_transfer", "title": f"Draft a transfer: {units} units of {item_id.upper()} "
                                                               f"from {from_store.upper()} to {to_store.upper()}",
                          "detail": (reason.rstrip(". ") + ". " if reason else "") + check + ". It goes to your Inbox "
@@ -251,13 +291,14 @@ REGISTRY = {
         "sort_by": {"type": "string", "enum": list(SORTS)}, "limit": {"type": "integer"}}),
     "what_if": (what_if, "Re-plan on a copy with one change (supplier delay, demand change, safety-stock weeks) and "
                          "compare with the current plan. Nothing is saved.", {
-        "supplier_id": {"type": "string", "description": "SUP-A, SUP-B or SUP-C"},
+        "supplier_id": {"type": "string", "description": "a supplier ID from the items sheet"},
         "extra_lead_days": {"type": "integer"}, "demand_change_pct": {"type": "number"},
         "safety_weeks": {"type": "number", "description": "safety stock in weeks of supply, e.g. 4 or 8"},
         "store_id": {"type": "string"}}),
-    "find_spare_stock": (find_spare_stock, "Which stores have spare stock of an item.", {
+    "find_spare_stock": (find_spare_stock, "Which stores have spare stock of an item; with to_store, only the "
+                                           "stores that have a transport route to it.", {
         "item_id": {"type": "string"}, "to_store": {"type": "string"}}),
-    "sales_history": (sales_history, "Weekly M5 sales of an item by store.", {
+    "sales_history": (sales_history, "Weekly units sold of an item by store, from the uploaded file's past sales.", {
         "item_id": {"type": "string"}, "weeks": {"type": "integer"}}),
     "waiting_for_people": (waiting_for_people, "Items waiting for the operator or line manager, with message ids.", {}),
     "supplier_status": (supplier_status, "Purchase orders and what suppliers replied.", {}),

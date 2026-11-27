@@ -3,7 +3,7 @@
     python data/m5_extract.py <M5 folder>
 
 Reads sales_train_evaluation.csv, calendar.csv and sell_prices.csv for the items of the demo workbook and the
-sample data (dummy_data_filled.xlsx) in CA_1-CA_4 and writes
+sample data (dummy_data_filled.xlsx) in the 10 M5 stores and writes
 data/m5/sales.csv.gz: one row per item, store and day for the 365 days up to the snapshot (2016-03-31, d_1889)
 and the 28 days after it (actual sales, kept for a later replay of the plan), with the shelf price.
 """
@@ -16,7 +16,7 @@ M5 = Path(sys.argv[1])
 OUT = Path(__file__).resolve().parent / "m5"
 OUT.mkdir(exist_ok=True)
 ORIGIN, BACK, AHEAD = 1889, 365, 28
-STORES = ["CA_1", "CA_2", "CA_3", "CA_4"]
+STORES = ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"]
 
 HERE = Path(__file__).resolve().parent
 items = sorted({i for f in ("demo_clean.xlsx", "dummy_data_filled.xlsx")

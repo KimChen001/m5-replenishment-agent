@@ -153,15 +153,20 @@ def save_run(user, source_name, snapshot, params, summary, tables: dict[str, pd.
     return rid
 
 
-def supersede(run_id: int) -> int:
+def supersede(run_id: int, keep: list[int] | None = None) -> int:
     """A new stock count replaces the plan: close the open plan drafts (not reply follow-ups) of earlier runs whose
-    stock count is the same day or older."""
+    stock count is the same day or older: the agent's plan messages, its change and cancellation notices, and
+    transfers a person asked the chat for. keep: ids that stay open (e.g. unchanged and already with the manager)."""
+    keep = [int(x) for x in (keep or [])] or [-1]
     with conn() as c:
         snap = c.execute("select snapshot_date from runs where id=?", (run_id,)).fetchone()
         cur = c.execute("update messages set status='superseded', comment=?, updated_at=? where run_id < ? and "
-                        "drafted_by='agent' and status in ('draft','returned','pending_manager','approved_waiting') "
+                        "(drafted_by in ('agent','agent (change)','agent (cancel)') or drafted_by like 'agent (asked by%') "
+                        "and status in ('draft','returned','pending_manager','approved_waiting') "
+                        f"and id not in ({','.join('?' * len(keep))}) "
                         "and run_id in (select id from runs where substr(snapshot_date,1,10) <= substr(?,1,10))",
-                        (f"replaced by the plan of run {run_id}", now(), run_id, str(snap[0]) if snap else "9999"))
+                        (f"replaced by the plan of run {run_id}", now(), run_id, *keep,
+                         str(snap[0]) if snap else "9999"))
         return cur.rowcount
 
 

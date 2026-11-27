@@ -3,6 +3,7 @@
 Every sentence is built by code from the plan and the message records, so the numbers are the plan's numbers.
 """
 import json
+import re
 from functools import lru_cache
 
 import pandas as pd
@@ -33,7 +34,8 @@ def summary(run_id: int) -> dict:
             "risk_after": float(after.sum()), "covered": covered,
             "top": crit.iloc[0].to_dict() if len(crit) else None, "pos": len(pos_),
             "po_total": float(pos_.total.sum()) if len(pos_) else 0.0, "transfers": int(tr.from_store.nunique()) if len(tr) else 0,
-            "auto": int((m.submitted_by == "agent").sum()) if len(m) else 0}
+            "auto": int(((m.submitted_by == "agent") & (m.status == "sent")).sum()) if len(m) else 0,
+            "auto_waiting": int(((m.submitted_by == "agent") & (m.status == "approved_waiting")).sum()) if len(m) else 0}
 
 
 RULE = {"supplier_po": "orders under the limit", "store_arrival": "store notices", "store_update": "store notices",
@@ -59,13 +61,21 @@ def did(run_id: int) -> list[dict]:
         n_sent, n_wait = int((sa.status == "sent").sum()), int((sa.status == "approved_waiting").sum())
         out.append({"icon": "store-pin", "what": f"Delivery notices · {n_sent} sent"
                     + (f", {n_wait} go out when their order is approved" if n_wait else ""),
-                    "to": ", ".join(stores), "amount": "", "rule": rule["store_arrival"], "status": "sent"})
+                    "to": ", ".join(stores), "amount": "", "rule": rule["store_arrival"],
+                    "status": "sent" if n_sent else "approved_waiting"})
     su = a[a.kind == "store_update"]
     if len(su):
-        f = _f(su.iloc[0].to_dict())
-        out.append({"icon": "clock-and-home", "what": f"Delivery date change · {f.get('po_id')} now {f.get('new_date')}",
-                    "to": ", ".join(sorted({_f(x).get("store") for x in su.to_dict("records")})), "amount": "",
-                    "rule": rule["store_update"], "status": "sent"})
+        fs = [_f(x) for x in su.to_dict("records")]
+        f = fs[0]
+        moved = [x for x in fs if x.get("new_date") and str(x.get("new_date")) != str(x.get("old_date"))]
+        n_sent, n_wait = int((su.status == "sent").sum()), int((su.status == "approved_waiting").sum())
+        what = ("Cancellation notices" if su.ref.fillna("").str.endswith("/cancel").all() else
+                f"Delivery date change · {f.get('po_id')} now {moved[0].get('new_date')}" if moved else
+                f"Delivery change · {f.get('po_id')}: fewer units")
+        out.append({"icon": "clock-and-home", "what": f"{what} · {n_sent} sent"
+                    + (f", {n_wait} go out when their order is sent" if n_wait else ""),
+                    "to": ", ".join(sorted({str(x.get("store")) for x in fs})), "amount": "",
+                    "rule": rule["store_update"], "status": "sent" if n_sent else "approved_waiting"})
     for r in a[a.kind == "supplier_issue"].itertuples():
         f = _f(r._asdict())
         out.append({"icon": "bell", "what": f"Supplier problem · {f.get('supplier')} changed {f.get('po_id')}",
@@ -150,7 +160,7 @@ def describe(r: dict, s: dict | None = None) -> dict:
          "needs_manager": bool(r["needs_manager"]), "value": "", "rank": 0.0, "icon": "mail",
          "title": TITLES.get(k, "").format(**{x: f.get(x, "") for x in ("store", "po_id")}) or r["subject"],
          "why": "", "auto_reason": r.get("auto_reason") if isinstance(r.get("auto_reason"), str) else None,
-         "updated_at": r.get("updated_at"), "to": r.get("to_name"), "has_address": bool(r.get("to_addr"))}
+         "updated_at": r.get("updated_at"), "to": r.get("to_name"), "has_address": bool(r.get("to_addr")) and pd.notna(r.get("to_addr"))}
     if k == "supplier_po":
         c.update(icon="truck", title=f"Order {f.get('units')} units from {f.get('supplier')}",
                  value=money(f.get("total", 0)), rank=float(f.get("total", 0)), why=_po_reason(int(r["run_id"]), f)
@@ -191,12 +201,34 @@ def describe(r: dict, s: dict | None = None) -> dict:
     elif k == "escalation":
         c.update(icon="mail", why=f"{f.get('critical', 0)} stock-outs before delivery, {f.get('pos', 0)} orders "
                                   f"({money(f.get('po_total', 0))})")
+    ref = str(r.get("ref") or "")
+    if k == "cancel_order":
+        c.update(icon="alert", title=f"Cancel {f.get('cancels') or ref.rsplit('/', 1)[0]}", why=str(r.get("subject") or ""))
+    elif k in ("store_arrival", "store_update") and ref.endswith("/cancel"):
+        m_ = re.search(r"nothing to receive on (\S+)", str(r.get("subject") or ""))
+        po_ = f.get("cancels") or (m_.group(1) if m_ else f.get("po_id"))
+        c.update(icon="store", title=f"Cancellation to {f.get('store', '')}", why=f"Nothing coming on {po_}.")
     if r["status"] == "draft" and str(r.get("comment") or "").startswith(HOLD_PREFIXES):
         c["why"] = str(r["comment"])                  # why the agent held it back, in its own words
     if r["status"] == "returned":
         c["why"] = f"Returned by the line manager: {r.get('comment') or ''}"
         c["rank"] += 1e8
+    if f.get("replaces") and r["status"] in ("draft", "returned", "pending_manager", "approved_waiting") \
+            and not c["why"].startswith("Changes "):
+        c["why"] = f"{_replaces_line(r, f)} {c['why']}".strip()
     return c
+
+
+def _replaces_line(r: dict, f: dict) -> str:
+    """'Replaces PO-X: 1104 → 1122 units (TX_1 dropped (108))' from the facts _renumber keeps."""
+    old = f.get("replaced_units")
+    if old is None:                                   # older revisions: look the replaced copy up
+        s_ = store.messages(status="sent")
+        o_ = s_[(s_.kind == r["kind"]) & (s_.ref == f["replaces"])] if len(s_) else s_
+        old = _f(o_.iloc[-1].to_dict()).get("units") if len(o_) else None
+    units = f" {old} → {f.get('units')} units" if old is not None and f.get("units") is not None else ""
+    change = f" ({f['change']})" if f.get("change") else ""
+    return f"Replaces {f['replaces']}:{units}{change}." if units or change else f"Replaces {f['replaces']}."
 
 
 HOLD_PREFIXES = ("Read by keyword rules", "Held:", "Changes ")
@@ -294,18 +326,28 @@ def noticed(run_id: int) -> list[dict]:
     if len(r) and len(m):
         r = r[r.matched_message.isin(m.id) & r.intent.isin(["delay", "quantity_change", "cannot_supply", "question"])]
         for x in r.head(4).to_dict("records"):
-            kinds = [store.message(i)["kind"] for i in json.loads(x.get("actions") or "[]")]
+            acts = [store.message(i) for i in json.loads(x.get("actions") or "[]")]
+            kinds = [a_["kind"] for a_ in acts]
+            upd = [a_ for a_ in acts if a_["kind"] == "store_update"]
+            told = sum(a_["status"] == "sent" for a_ in upd)
+            held = sum(a_["status"] in ("draft", "returned", "pending_manager") for a_ in upd)
+            waits = sum(a_["status"] == "approved_waiting" for a_ in upd)
             did_ = []
-            if "store_update" in kinds:
-                did_.append(f"told {kinds.count('store_update')} stores")
+            if told:
+                did_.append(f"told {told} store{'s' if told != 1 else ''}")
+            if held:
+                did_.append(f"{held} store update{'s' if held != 1 else ''} wait{'' if held != 1 else 's'} for you")
+            if waits:
+                did_.append(f"{waits} store update{'s' if waits != 1 else ''} go{'' if waits != 1 else 'es'} out with the order")
             if "transfer" in kinds:
                 did_.append("drafted a transfer from a store with spare stock")
             if "supplier_issue" in kinds:
-                did_.append("told the line manager")
+                did_.append("wrote to the line manager" if any(a_["kind"] == "supplier_issue" and a_["status"] == "sent"
+                                                            for a_ in acts) else "a note to the line manager waits for you")
             if "supplier_answer" in kinds:
                 did_.append("drafted a reply for you to finish")
             out.append({"icon": "chat", "text": f"Supplier reply: {x.get('summary')}",
-                        "done": ("I " + ", ".join(did_) + ".") if did_ else ""})
+                        "done": ("; ".join(did_)[:1].upper() + "; ".join(did_)[1:] + ".") if did_ else ""})
     ov = m[m.kind == "overstock_plan"] if len(m) else m
     if len(ov):
         f = _f(ov.iloc[0].to_dict())

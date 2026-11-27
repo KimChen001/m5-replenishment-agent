@@ -1,4 +1,4 @@
-"""One OpenAI-compatible chat client for any provider (DeepSeek now; switch by editing .env).
+"""One OpenAI-compatible chat client for any provider (MIT Parley now; switch by editing .env).
 
 .env (never committed):
     LLM_API_KEY=...
@@ -12,6 +12,7 @@ import re
 import time
 from pathlib import Path
 
+import openai
 from openai import OpenAI
 
 
@@ -26,7 +27,7 @@ def load_env(path: Path = Path(__file__).resolve().parents[1] / ".env") -> None:
 load_env()
 
 
-_DOWN = {"until": 0.0, "why": ""}          # set when the provider refuses (no credit, bad key): skip calls for a while
+_DOWN = {"until": 0.0, "why": ""}          # set when the provider refuses or doesn't answer: skip calls for a while
 _FATAL = re.compile(r"\b(401|402|403)\b|insufficient|balance|quota|invalid api key|unauthorized", re.I)
 
 
@@ -47,6 +48,12 @@ def _note_failure(e: Exception):
     if _FATAL.search(str(e)):
         _DOWN.update(until=time.time() + 600, why=("out of credit" if re.search(r"402|insufficient|balance", str(e), re.I)
                                                    else "the key was refused"))
+        return
+    code = getattr(e, "status_code", None)
+    if isinstance(e, openai.APIConnectionError) or (isinstance(code, int) and code >= 500):
+        # unreachable, timed out (APITimeoutError is a connection error) or a server error: off for 5 minutes, then
+        # available() lets the next call try again
+        _DOWN.update(until=time.time() + 300, why="not responding")
 
 
 def probe():
@@ -64,8 +71,10 @@ def model_name() -> str:
 
 
 def _client() -> OpenAI:
+    # one try, 25 s: a provider that hangs is noticed in seconds instead of minutes of retries (the web proxy gives up
+    # after 120 s), and the agent falls back to rules and templates
     return OpenAI(api_key=os.environ["LLM_API_KEY"],
-                  base_url=os.getenv("LLM_BASE_URL", "https://api.deepseek.com"), timeout=60)
+                  base_url=os.getenv("LLM_BASE_URL", "https://api.deepseek.com"), timeout=25, max_retries=0)
 
 
 def chat_tools(messages: list[dict], tools: list[dict]):

@@ -550,11 +550,14 @@ def inbox_items(user) -> tuple[list[dict], dict]:
         st = row["status"]
         if st == "superseded":
             continue                                       # replaced by a newer plan: kept in the order's history only
+        if st == "approved_waiting" and row.get("submitted_by") == "agent" and row["kind"] in ("store_arrival",
+                                                                                               "store_update"):
+            continue                                       # routine notices waiting for their order: in the order's thread
         mine_ = st == "pending_manager" and row.get("submitted_by") == user["username"]
         tab = ("problems" if st == "send_failed" else "waiting" if mine_ else "needs" if st in needs
                else "waiting" if st in ("draft", "returned", *TABS["waiting"]) else "done")
         items.append({**brief.describe(row, s), "type": "message", "tab": tab, "audit": _audit(row, names),
-                      "ask": "answer" if row["kind"] == "supplier_answer" else "approve",
+                      "ask": "answer" if row["kind"] == "supplier_answer" and st in ("draft", "returned") else "approve",
                       "at": row.get("updated_at") or row.get("created_at"),
                       "status_label": STATUS.get(st, st), "counterpart": counterpart(row),
                       "by_agent": row.get("submitted_by") == "agent"})
@@ -565,7 +568,8 @@ def inbox_items(user) -> tuple[list[dict], dict]:
                                                                & (m.submitted_by == user["username"]))].shape[0]) if len(m) else 0
         tab = "problems" if c["status"] in ("unmatched", "stranger") else "needs" if mine else \
               "waiting" if c["status"] == "needs" else "done"
-        ans = bool(len(m[m.id.isin(fu) & (m.kind == "supplier_answer") & m.status.isin(needs)])) if len(m) else False
+        writes = [x for x in needs if x in ("draft", "returned")]     # only the operator writes an answer
+        ans = bool(len(m[m.id.isin(fu) & (m.kind == "supplier_answer") & m.status.isin(writes)])) if len(m) else False
         items.append({**c, "type": "reply", "tab": tab, "at": c["received_at"], "open_for_me": mine,
                       "ask": "answer" if ans else "approve" if mine else "fyi"})
     counts = {t: sum(i["tab"] == t for i in items) for t in ("needs", "waiting", "done", "problems")}
@@ -583,6 +587,15 @@ def inbox_all(tab: str = "needs", user=Depends(current_user)):
                   "mailbox": mailbox_info()})
 
 
+def _can_approve(r: dict, user) -> bool:
+    """This person can approve the item as it stands, with one click (no answer to write, an address to send to)."""
+    role = user["role"]
+    if r["status"] in ("draft", "returned") and role in workflow.CAN["review"]:
+        return bool(r.get("to_addr")) and "[ANSWER" not in (r.get("opening") or "")
+    return (r["status"] == "pending_manager" and role in workflow.CAN["approve"]
+            and r.get("submitted_by") != user["username"])
+
+
 @app.get("/api/replies/{rid}")
 def reply_detail(rid: int, user=Depends(current_user)):
     r = store.replies()
@@ -595,7 +608,8 @@ def reply_detail(rid: int, user=Depends(current_user)):
     ids = json.loads(x.get("actions") or "[]")
     s = store.settings()
     follow = [{**brief.describe(r_, s), "status_label": STATUS.get(r_["status"], r_["status"]),
-               "counterpart": counterpart(r_), "by_agent": r_.get("submitted_by") == "agent"}
+               "counterpart": counterpart(r_), "by_agent": r_.get("submitted_by") == "agent",
+               "can_approve": _can_approve(r_, user)}
               for r_ in m[m.id.isin(ids)].to_dict("records")]
     po_files = files.for_order(card["po_message_id"]) if card["po_message_id"] else files.for_reply(rid)
     po_row = m[m.id == card["po_message_id"]].iloc[0].to_dict() if card["po_message_id"] else None
@@ -860,7 +874,8 @@ def simulate_reply(body: SimReply, user=Depends(current_user)):
         raise HTTPException(400, "That order has not been sent.")
     try:
         out = workflow.process_reply(user, {"subject": f"Re: {body.po}", "body": body.text,
-                                            "from_addr": po.iloc[-1].to_addr}, "simulated", use_llm=llm.available())
+                                            "from_addr": po.iloc[-1].to_addr}, "simulated", use_llm=llm.available(),
+                                     po_ref=body.po)
     except NotAllowed as e:
         raise HTTPException(400, str(e))
     return clean(out)
@@ -885,7 +900,8 @@ async def add_supplier_message(po: str = Form(...), text: str = Form(""), file: 
         raise HTTPException(400, "Paste what the supplier said or attach their file.")
     try:
         out = workflow.process_reply(user, {"subject": f"Re: {po}", "body": text, "attachments": atts,
-                                            "from_addr": row.iloc[-1].to_addr}, "pasted", use_llm=llm.available())
+                                            "from_addr": row.iloc[-1].to_addr}, "pasted", use_llm=llm.available(),
+                                     po_ref=po)
     except NotAllowed as e:
         raise HTTPException(400, str(e))
     return clean(out)

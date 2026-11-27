@@ -71,7 +71,8 @@ TABLES: dict[str, list[Field]] = {
         Field("lead_time_days", "float", False,
               "Days from placing an order to delivery in store, for stores without their own lead time", LEAD_TIME),
         Field("holding_cost", "float", False,
-              "Cost of holding one unit for a year, in dollars; blank = the holding-cost rate in Settings x unit cost",
+              "Cost of holding one unit for a year, in dollars; blank = the holding-cost rate in Settings x unit cost. "
+              "A column named with % or rate (e.g. 25%) is read as a rate of the unit cost",
               ("holding cost", "carrying cost", "annual holding cost", "holding cost per unit", "持有成本", "库存持有成本")),
     ],
     "suppliers": [

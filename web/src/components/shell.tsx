@@ -43,7 +43,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="size-9 rounded-xl bg-brand-600 grid place-items-center"><BrandIcon name="truck" size={26} tone="white" /></div>
           <div className="leading-tight">
             <div className="font-semibold text-[15px]">Replenish</div>
-            <div className="text-[11px] text-mute">CA stores · FOODS</div>
+            <div className="text-[11px] text-mute">Replenishment agent</div>
           </div>
         </div>
         <nav className="flex flex-col gap-1 text-[14px] font-medium">

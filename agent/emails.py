@@ -20,7 +20,7 @@ KIND_LABEL = {"supplier_po": "Purchase order to supplier", "store_arrival": "Del
               "transfer": "Store-to-store transfer", "overstock_plan": "Overstock plan to merchandising",
               "escalation": "Escalation summary to manager", "store_update": "Delivery change to store",
               "supplier_issue": "Supplier issue to manager", "supplier_answer": "Answer to supplier",
-              "doc_request": "Request for a confirmation document"}
+              "doc_request": "Request for a confirmation document", "cancel_order": "Cancellation"}
 
 
 def find_contact(contacts: pd.DataFrame, role: str, store_id=None) -> tuple[str, str]:
@@ -183,7 +183,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                       "Sales at risk": crit.lost_sales_risk.map(money)})
     h, tt = table(t)
     f5 = {"critical": int(counts.get("CRITICAL", 0)), "reorder": int(counts.get("REORDER", 0)),
-          "overstock": int(counts.get("OVERSTOCK", 0)), "pos": len(pos), "po_total": float(pos.total.sum()) if len(pos) else 0.0,
+          "overstock": int(len(over)), "pos": len(pos),          # overstock: after this plan's transfers
+          "po_total": float(pos.total.sum()) if len(pos) else 0.0,
           "need_approval": (int(pos.needs_manager_approval.sum()) if len(pos) else 0)
                            + (int(tr.from_store.nunique()) if len(tr) else 0) + (0 if over.empty else 1),
           "orders_over": int(pos.needs_manager_approval.sum()) if len(pos) else 0,
@@ -199,24 +200,36 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
     return drafts
 
 
+def _m0(x) -> str:
+    return f"${float(x):,.0f}"
+
+
+def _pl(n, one: str, many: str | None = None) -> str:
+    return f"{int(n)} {one if int(n) == 1 else (many or one + 's')}"
+
+
 def escalation_text(name: str, f: dict) -> tuple[str, str]:
     """The run summary for the line manager. After the automatic sends, f counts only what is still open."""
     auto = f.get("auto_orders") or []
-    subject = (f"Replenishment {f['snapshot']}: {f['critical']} stock-outs before delivery, "
-               f"{f['pos']} purchase orders ({money(f['po_total'])})")
-    opening = (f"Hi {name},\n\nToday's run found {f['critical']} item-store positions that would run out before a "
-               f"new delivery can arrive ({money(f['sales_at_risk'])} of sales; after this plan's next-day transfers "
-               f"{money(f['risk_after'])} stays at risk), {f['reorder']} that need reordering and {f['overstock']} that "
-               "are overstocked. The stock-outs are listed below by sales at risk.")
+    n_all = int(f["pos"]) + len(auto)
+    subject = (f"Replenishment {f['snapshot']}: {_pl(f['critical'], 'stock-out')} before delivery, "
+               + (f"{_pl(n_all, 'purchase order')} ({len(auto)} sent automatically, {f['pos']} to decide: "
+                  f"{_m0(f['po_total'])})" if auto else f"{_pl(f['pos'], 'purchase order')} ({_m0(f['po_total'])})"))
+    opening = (f"Hi {name},\n\nToday's run found {_pl(f['critical'], 'item-store position')} that would run out "
+               f"before a new delivery can arrive ({_m0(f['sales_at_risk'])} of sales; after this plan's next-day "
+               f"transfers {_m0(f['risk_after'])} stays at risk), {_pl(f['reorder'], 'position')} that need "
+               f"reordering and {_pl(f['overstock'], 'position')} above the overstock line. The stock-outs are listed "
+               "below by sales at risk.")
     if auto:
-        opening += (f" {len(auto)} orders went out automatically under the {money(f.get('auto_limit', 0))} rule: "
-                    f"{', '.join(auto)}.")
+        opening += (f" {_pl(n_all, 'purchase order')} in this plan: {len(auto)} went out automatically under the "
+                    f"{_m0(f.get('auto_limit', 0))} rule ({', '.join(auto)}).")
     if f.get("already_sent"):
-        opening += f" {f['already_sent']} messages already went out earlier for this stock count and are not sent again."
-    opening += (f" Still to decide: {f['pos']} purchase orders worth {money(f['po_total'])} and {f['transfer_mails']} "
-                "store-to-store transfer requests.")
-    opening += (f" After the operator's review, {f['need_approval']} will need your approval: {f['orders_over']} orders "
-                f"over the limit, {f['transfer_mails']} transfer requests"
+        opening += (f" {_pl(f['already_sent'], 'message')} already went out earlier for this stock count and "
+                    f"{'is' if int(f['already_sent']) == 1 else 'are'} not sent again.")
+    opening += (f" Still to decide: {_pl(f['pos'], 'purchase order')} worth {_m0(f['po_total'])} and "
+                f"{_pl(f['transfer_mails'], 'store-to-store transfer request')}.")
+    opening += (f" After the operator's review, {f['need_approval']} will need your approval: "
+                f"{_pl(f['orders_over'], 'order')} over the limit, {_pl(f['transfer_mails'], 'transfer request')}"
                 + (" and the overstock plan" if f.get("overstock_plan") else "") + "."
                 if f.get("need_approval") else " None of it needs your approval.")
     return subject, opening
@@ -279,20 +292,29 @@ def redraft(d: dict, instruction: str) -> tuple[dict | None, str]:
     allowed = numbers(" ".join(d[k] for k in ("subject", "opening", "closing"))) | numbers(d.get("table_text") or "")
     text = " ".join(str(r.get(k, "")) for k in ("subject", "opening", "closing"))
     bad = sorted(numbers(text) - allowed)
-    if bad:
-        return None, (f"My rewrite had numbers that aren't in the plan ({', '.join(bad[:4])}), so I kept the draft. "
-                      "Quantities and dates come from the plan.")
+    old_text = " ".join(d[k] for k in ("subject", "opening", "closing"))
+    bad_w = words_added(old_text, text)
+    moved = units_changed(old_text + "\n" + (d.get("table_text") or ""), text)
+    if bad or bad_w or moved:
+        what = ", ".join(bad[:4]) or (f"'{bad_w[0]}'" if bad_w else f"'{moved[0]}'")
+        return None, (f"My rewrite changed what the plan says ({what}), so I kept the draft. "
+                      "Quantities, units and dates come from the plan.")
     for ph in re.findall(r"\[[^\]]+\]", d["subject"] + d["opening"] + d["closing"]):
         if ph not in text:
             return None, "My rewrite dropped a part a person must fill in, so I kept the draft."
     if not all(r.get(k) for k in ("subject", "opening", "closing")):
         return None, "My rewrite came back incomplete, so I kept the draft."
-    return {k: r[k] for k in ("subject", "opening", "closing")}, "Rewritten as you asked; every number still matches the plan."
+    return {k: r[k] for k in ("subject", "opening", "closing")}, "Rewritten as you asked; the numbers check passed."
 
 
-def polish_all(drafts: list[dict], workers: int = 8) -> list[dict]:
+TEMPLATE_ONLY = {"store_arrival", "store_update"}       # short routine notices: the template is clear, and 10 stores x 5 orders adds up
+
+
+def polish_all(drafts: list[dict], workers: int = 12) -> list[dict]:
+    todo = [d for d in drafts if d["kind"] not in TEMPLATE_ONLY]
     with ThreadPoolExecutor(workers) as ex:
-        return list(ex.map(polish, drafts))
+        done = dict(zip(map(id, todo), ex.map(polish, todo)))
+    return [done.get(id(d), {**d, "llm_used": 0, "check_note": "template (routine store notice)"}) for d in drafts]
 
 
 def seq(text: str) -> list[str]:
@@ -301,9 +323,42 @@ def seq(text: str) -> list[str]:
 
 
 ID_TOKEN = re.compile(r"\b[A-Za-z]+[-_][\w-]*\d\b")        # CA_2, FOODS_2_029, PO-2016-03-31-SUP-A-2
-QTY_WORDS = re.compile(r"\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
-                       r"seventy|eighty|ninety|hundred|thousand|dozens?|double|twice|triple|halve)\b|[两二三四五六七八九十百千万]+倍?(?=[个件箱单位])|倍",
-                       re.I)
+QTY_WORDS = re.compile(
+    r"\b(?:one (?:more|extra|additional)|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+    r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"
+    r"thousand|million|dozens?|double|twice|triple|half|halve|quarter|gross|"
+    r"earlier|later|sooner|fortnight|no earlier than|no later than|instead of|"
+    r"january|february|march|april|june|july|august|september|october|november|december)\b"
+    r"|\b\d+(?:\.\d+)?\s?[km]\b|\b\d(?:\.\d+)?e\d+\b"
+    r"|[两二三四五六七八九十百千万]+倍?(?=[个件箱单位])|倍", re.I)
+UNIT_WORDS = {"unit", "units", "case", "cases", "pcs", "pieces", "piece", "pack", "packs", "box", "boxes", "carton",
+              "cartons", "pallet", "pallets", "dollars", "usd", "day", "days", "week", "weeks", "%", "percent",
+              "件", "箱", "个", "天", "周"}
+_PAIR = re.compile(r"(\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?)\s*([A-Za-z%]+|[件箱个天周])?")
+
+
+def unit_pairs(text: str) -> list[tuple[str, str]]:
+    """(number, unit word) for every number followed by a unit: '1458 units' must not become '1458 cases'."""
+    out = []
+    for n, w in _PAIR.findall(text or ""):
+        w = (w or "").lower()
+        if w in UNIT_WORDS:
+            out.append((n.replace(",", ""), w.rstrip("s") if w not in ("pcs",) else w))
+    return out
+
+
+def words_added(old_text: str, new_text: str) -> list[str]:
+    """Quantity, unit-suffix, relative-date and month words in the new text that the old one doesn't have."""
+    had = {m.group(0).lower() for m in QTY_WORDS.finditer(old_text or "")}
+    return [m.group(0) for m in QTY_WORDS.finditer(new_text or "") if m.group(0).lower() not in had]
+
+
+def units_changed(old_text: str, new_text: str) -> list[str]:
+    """Numbers that kept their digits but changed their unit ('1458 units' -> '1458 cases')."""
+    was = {}
+    for n, w in unit_pairs(old_text):
+        was.setdefault(n, set()).add(w)
+    return [f"{n} {w}" for n, w in unit_pairs(new_text) if n in was and w not in was[n]]
 
 
 def edited_numbers_ok(old: dict, new: dict, table_text: str = "", extra: set | None = None,
@@ -315,12 +370,12 @@ def edited_numbers_ok(old: dict, new: dict, table_text: str = "", extra: set | N
     new_ids = set(ID_TOKEN.findall(" ".join(new.values())))
     if new_ids - known:
         return False, f"the edit names {', '.join(sorted(new_ids - known)[:3])}, which is not on this order"
-    words_old = {w.lower() for w in QTY_WORDS.findall(" ".join(old.values())) if w}
-    added_w = [w for w in QTY_WORDS.findall(" ".join(new.values())) if w and w.lower() not in words_old]
-    added_w += [w for w in re.findall(r"[两二三四五六七八九十百千万]+倍?(?=[个件箱单位])|倍", " ".join(new.values()))
-                if w not in " ".join(old.values())]
+    added_w = words_added(" ".join(old.values()), " ".join(new.values()))
     if added_w:
-        return False, f"the edit adds '{added_w[0]}': quantities come from the plan"
+        return False, f"the edit adds '{added_w[0]}': quantities and dates come from the plan"
+    moved = units_changed(" ".join(old.values()) + "\n" + table_text, " ".join(new.values()))
+    if moved:
+        return False, f"the edit writes '{moved[0]}': keep each quantity's unit as in the plan"
     old = {k: ID_TOKEN.sub(" ", v or "") for k, v in old.items()}          # IDs are not quantities
     new = {k: ID_TOKEN.sub(" ", v or "") for k, v in new.items()}
     if extra is not None:                     # a reply read by keyword rules: the supplier's own numbers may be used

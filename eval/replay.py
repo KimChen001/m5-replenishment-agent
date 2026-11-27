@@ -2,7 +2,7 @@
 
     python eval/replay.py            # writes eval/replay.md and eval/results_replay.csv
 
-For each forecast the app can plan with (the sample's XGBoost M1/M2/M3 and the two baselines), plan as the
+For each forecast the app can plan with (every model in the sample's forecast sheet and the two baselines), plan as the
 app does, then run the four weeks day by day on the ACTUAL M5 sales: stock on hand + deliveries already on
 order + the plan's orders (arriving after their lead time) + its transfers (arriving the next day) - actual
 sales, where a sale the shelf cannot cover is lost. Also: doing nothing, and the same rules fed the actual
@@ -81,7 +81,7 @@ def main():
     maps = map_workbook(ROOT / "data" / "dummy_data_filled.xlsx", use_llm=False)
     t = {k: v.data for k, v in maps.items()}
     snap = forecasts.snapshot_of(t)
-    s = pd.read_csv(ROOT / "data" / "m5" / "sales.csv.gz", parse_dates=["date"])
+    s = pd.read_csv(ROOT / "data" / "m5" / "sales.csv.gz", parse_dates=["date"], dtype={"event_name_1": str})
     actual = s[s.after_snapshot & s.item_id.isin(set(t["items"].item_id))]
     rows = [{"plan": "Do nothing", **simulate(t, actual, snap, None)}]
     fx = forecasts.prepare(t["forecast"], snap, H, "auto")
@@ -94,22 +94,34 @@ def main():
                  **simulate(t, actual, snap, plan({**t, "forecast": oracle}, DEFAULTS))})
     df = pd.DataFrame(rows)
     df.to_csv(OUT / "results_replay.csv", index=False)
-    money = lambda x: f"${x:,.0f}"
+    money = lambda x: f"${x:,.0f}"   # noqa: E731
+    stores = sorted(set(t["inventory"].store_id.astype(str)))
+    states = sorted({x.split("_")[0] for x in stores})
     lines = ["# Replay on actual sales, April 1-28, 2016", "",
-             "Sample data (30 FOODS items x 4 California stores), stock count of 2016-03-31. Each plan is run day by "
-             "day on the sales that really happened; a sale the shelf cannot cover is lost. Orders arrive after their "
-             "lead time, transfers the next day. Rules: 6 weeks safety stock, 26 weeks overstock, EOQ. This is a "
-             "business replay, not a forecast-accuracy table.", "",
+             f"Sample data ({t['items'].item_id.nunique()} FOODS items x {len(stores)} stores in {', '.join(states)}; "
+             f"forecasts in the file: {', '.join(m for m in fx.scores.model if m not in forecasts.BASELINES)}), stock "
+             f"count of {snap.date()}. Each plan is run day by day on the sales that really happened (M5); a sale the "
+             "shelf cannot cover is lost. Orders arrive after their lead time, transfers the next day. Rules: "
+             f"{DEFAULTS['safety_weeks']:g} weeks safety stock, {DEFAULTS['overstock_weeks']:g} weeks overstock, EOQ. "
+             "This is a business replay, not a forecast-accuracy table.", "",
              "| Plan | Sales lost (units) | Sales lost ($) | Ordered ($) | Transport ($) | Stock left on Apr 28 (at cost) |",
              "|---|---:|---:|---:|---:|---:|"]
     for r in df.itertuples():
         lines.append(f"| {r.plan} | {r.lost_units:,} | {money(r.lost_sales)} | {money(r.ordered)} | {money(r.transport)} | "
                      f"{money(r.stock_at_end)} |")
+    nothing = df.iloc[0]
+    chosen = df[df.plan.str.endswith("(the app's choice)")].iloc[0]
+    base = df[df.plan.isin([f"Plan with {m}" for m in forecasts.BASELINES])]
+    cheap = base.sort_values("ordered").iloc[0] if len(base) else None
+    name = chosen.plan.replace("Plan with ", "").replace(" (the app's choice)", "")
     lines += ["", "Reading it: sales lost before any delivery can arrive can only be saved by a transfer (next day), so "
               "the rules matter as much as the forecast in four weeks; feeding the rules the actual sales is not an "
-              "optimum. The two baselines give the same orders because both average the same 28 days (they differ "
-              "only day by day). XGBoost M3 cuts lost sales from the do-nothing level at about half the purchasing of "
-              "the baselines, with less stock left over.", ""]
+              f"optimum. Planning with {name} (the app's choice) loses {chosen.lost_units:,} units "
+              f"({money(chosen.lost_sales)}) against {nothing.lost_units:,} ({money(nothing.lost_sales)}) when doing "
+              f"nothing, and orders {money(chosen.ordered)}"
+              + (f", {1 - chosen.ordered / cheap.ordered:.0%} less than the cheaper baseline "
+                 f"({cheap.plan.replace('Plan with ', '')}: {money(cheap.ordered)}, {cheap.lost_units:,} units lost)"
+                 if cheap is not None and cheap.ordered > 0 else "") + ".", ""]
     (OUT / "replay.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
 

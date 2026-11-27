@@ -1,8 +1,7 @@
 plan,lost_units,lost_sales,ordered,transport,stock_at_end
-Do nothing,1882,8725.22,0.0,0.0,83973.66
-Plan with XGBoost M3 (the app's choice),109,840.42,7606.76,1448.85,84812.53
-Plan with XGBoost M2,544,3634.96,6228.88,784.15,85604.97
-Plan with XGBoost M1,290,1730.66,6521.79,871.05,84489.5
-Plan with Same weekday 4 weeks ago,94,545.82,13510.13,732.25,90258.83
-Plan with 28-day average,94,545.82,13510.13,725.1,90258.83
-"Same rules, fed the actual sales as the forecast",219,1190.92,16147.36,752.4,93258.08
+Do nothing,2662,6059.73,0.0,0.0,178767.54
+Plan with XGBoost M1,389,874.28,12447.93,961.0,185717.17
+Plan with XGBoost M3 (the app's choice),134,413.56,11900.94,1376.85,184908.16
+Plan with Same weekday 4 weeks ago,147,405.64,13722.61,1857.6,186419.81
+Plan with 28-day average,161,433.64,13213.11,1795.0,185918.59
+"Same rules, fed the actual sales as the forecast",106,376.14,15250.36,1490.1,187856.66

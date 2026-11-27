@@ -41,6 +41,10 @@ HOW = [
     "Transport: rows from a supplier to a store set the freight on orders. Rows from one store to another set the cost "
     "of moving stock. Once any store-to-store row exists, only the listed pairs can transfer, so list same-state pairs "
     "only (4 x 3 in CA, 3 x 2 in TX, 3 x 2 in WI = 24 rows).",
+    "An item's supplier serves every store that stocks it, unless the transport sheet lists only some stores for that "
+    "supplier: then the other stores are not ordered from it. Stock moves only between stores of the same state.",
+    "Contacts: one store_team row per store (or one with a blank store_id for all stores), plus a manager and a "
+    "merchandising contact.",
 ]
 
 

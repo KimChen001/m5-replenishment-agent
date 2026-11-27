@@ -6,6 +6,9 @@ values). Every match is type-checked on the data; low-confidence matches are fla
 for a one-click confirmation instead of being trusted silently.
 """
 import json
+import hashlib
+import io
+from pathlib import Path
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -18,6 +21,10 @@ from .schema import OPTIONAL_TABLES, SHEET_SYNONYMS, TABLES, Field
 CONFIRM_BELOW = 0.8          # matches under this confidence are shown for confirmation
 STAT_WORDS = {"deviation", "dev", "std", "sd", "sigma", "error", "variance", "var", "min", "max", "avg", "mean",
               "change", "pct", "percent", "ratio", "rate", "lag"}
+
+
+OTHER_WORDS = {"lead", "time", "cost", "price", "date", "qty", "quantity", "units", "days", "weeks", "fee", "freight",
+               "count", "eta", "hand", "order", "sales", "forecast", "email", "name", "contact", "pack", "moq"}
 
 
 def norm(s) -> str:
@@ -136,7 +143,10 @@ def _score(header: str, f: Field) -> tuple[float, str]:
     for n in names:
         nt = set(n.split())
         # "Forecast Deviation" contains "forecast" but is a statistic of it, not the forecast itself
-        if nt and nt <= ht and len(n) >= 2 and not ((ht - nt) & STAT_WORDS - set(f.name.split("_"))):
+        extra = ht - nt
+        if f.name.endswith("_id") and extra & OTHER_WORDS:
+            continue                    # "Store Lead Time" names a lead time, not the store
+        if nt and nt <= ht and len(n) >= 2 and not (extra & STAT_WORDS - set(f.name.split("_"))):
             return 0.88, "contains"
     best = max(SequenceMatcher(None, h, n).ratio() for n in names)
     return (best, "fuzzy") if best >= 0.85 else (0.0, "")
@@ -239,13 +249,31 @@ def _sheet_for(table: str, sheets: dict[str, pd.DataFrame]) -> tuple[str | None,
     return best, best_s
 
 
+_SHEETS: dict[str, dict[str, pd.DataFrame]] = {}
+
+
+def read_sheets(source) -> dict[str, pd.DataFrame]:
+    """Every sheet as text-preserving cells, blank rows dropped. The same bytes are read once per process:
+    reading a 100k-row forecast sheet takes seconds, and the sample or a corrected file is often run again."""
+    data = source.getvalue() if hasattr(source, "getvalue") else Path(source).read_bytes()         if isinstance(source, (str, Path)) else None
+    key = hashlib.sha256(data).hexdigest() if data is not None else None
+    if key and key in _SHEETS:
+        return {k: v.copy() for k, v in _SHEETS[key].items()}
+    sheets = pd.read_excel(io.BytesIO(data) if data is not None else source, sheet_name=None, dtype=object)
+    sheets = {k: v.dropna(how="all") for k, v in sheets.items()}         # blank rows (and merged-cell padding) out
+    if key:
+        if len(_SHEETS) >= 4:
+            _SHEETS.pop(next(iter(_SHEETS)))
+        _SHEETS[key] = {k: v.copy() for k, v in sheets.items()}
+    return sheets
+
+
 def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, memory=None) -> dict[str, TableMap]:
     """overrides: {table: {field: column or None}} confirmed by the reviewer; they win over every layer.
     memory: optional callable (table, headers) -> (profile_id, {field: column or None}) for a file layout
     seen and confirmed before; its mapping is reused before any rule or LLM runs."""
     overrides = overrides or {}
-    sheets = pd.read_excel(source, sheet_name=None, dtype=object)       # text stays text: "007" keeps its zeros
-    sheets = {k: v.dropna(how="all") for k, v in sheets.items()}         # blank rows (and merged-cell padding) out
+    sheets = read_sheets(source)
     result, taken = {}, set()
     for table in TABLES:
         sheet, s = _sheet_for(table, {k: v for k, v in sheets.items() if k not in taken})
@@ -298,6 +326,13 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 m.note = (m.note + "; " if m.note else "") + why
             col = df[m.column]
             if f.dtype in ("float", "int"):
+                if f.name == "holding_cost":        # "25%" typed as text: a rate, read as 0.25
+                    vals = col.astype("string").str.strip()
+                    pct = vals.str.fullmatch(r"\d+(?:\.\d+)?\s*%").fillna(False).astype(bool)
+                    if pct.any():
+                        col = col.astype(object).copy()
+                        col[pct] = vals[pct].str.rstrip("% ").astype(float) / 100
+                        m.note = (m.note + "; " if m.note else "") + "percentages"
                 raw_col, col = col, to_number(col)
                 bad = _bad_rows(raw_col, col)
                 if bad:
@@ -348,7 +383,89 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
         tm.unused = [h for h in headers if h not in {m.column for m in tm.matches}]
         tm.data = out
         result[table] = tm
+    _cross_check(result)
     return result
+
+
+STATE_STORE = re.compile(r"^([A-Z]+)_\d+$", re.I)          # CA_1, TX_3: the M5 store IDs carry their state
+
+
+def _ids(df: pd.DataFrame | None, col: str) -> set[str]:
+    if df is None or col not in df:
+        return set()
+    return {str(x).strip() for x in df[col].dropna() if str(x).strip()}
+
+
+def _cross_check(result: dict[str, TableMap]) -> None:
+    """Checks that need two sheets. Each goes on the sheet a person has to fix: supplier IDs on items that the
+    suppliers sheet doesn't have, stores without a store team to tell, store-to-store rows between states, and a
+    holding cost given as a rate of the unit cost instead of dollars."""
+    data = {t: (tm.data if tm.data is not None else None) for t, tm in result.items()}
+    inv, items, sup, con, tr = (data.get(t) for t in ("inventory", "items", "suppliers", "contacts", "transport"))
+    stores, sups = _ids(inv, "store_id"), _ids(sup, "supplier_id")
+
+    if items is not None and sups and "supplier_id" in items:
+        sid = items.supplier_id.astype("string").str.strip()
+        bad = sid.notna() & (sid != "") & ~sid.isin(sups)
+        if bad.any():
+            rows = ", ".join(str(i + 2) for i in items.index[bad][:4])
+            ids = ", ".join(sorted(set(sid[bad]))[:4])
+            result["items"].errors.append(f"supplier_id {ids} (row(s) {rows}) is not in the suppliers sheet: fix the ID "
+                                          f"or add the supplier there ({', '.join(sorted(sups)[:5])})")
+
+    if con is not None and "role" in con and stores and "contacts" in result:
+        teams = con[con.role == "store_team"]
+        sid = teams.store_id.astype("string").str.strip() if "store_id" in teams else pd.Series(pd.NA, index=teams.index)
+        covers_all = bool((sid.isna() | (sid == "")).any())          # one team with a blank store gets every store
+        if not covers_all:
+            have = {str(x).upper() for x in sid.dropna()}
+            missing = sorted(s for s in stores if s.upper() not in have)
+            if missing:
+                odd = sorted(have - {s.upper() for s in stores})
+                result["contacts"].errors.append(
+                    f"no store_team contact for {', '.join(missing[:6])}" + (f" and {len(missing) - 6} more" if
+                                                                             len(missing) > 6 else "")
+                    + ": their delivery notices would have no address. Add one row per store, or one row with a blank "
+                    "store_id for every store" + (f" (store_id must be a store ID such as {missing[0]}, not "
+                                                   f"{', '.join(odd[:3])})" if odd else ""))
+        for role, what in (("manager", "the run summary and supplier problems"), ("merchandising", "the overstock list")):
+            if not (con.role == role).any():
+                result["contacts"].warnings.append(f"no {role} contact: {what} can't be emailed")
+
+    if tr is not None and len(tr) and {"from_id", "to_store"} <= set(tr) and "transport" in result:
+        cross = []
+        for i, a, b in zip(tr.index, tr.from_id, tr.to_store):
+            if pd.isna(a) or pd.isna(b):
+                continue
+            a, b = str(a).strip(), str(b).strip()
+            ma, mb = STATE_STORE.match(a), STATE_STORE.match(b)
+            if ma and mb and a not in sups and (a in stores or not stores) and ma.group(1).upper() != mb.group(1).upper():
+                cross.append(f"row {i + 2}: {a} → {b}")
+        if cross:
+            result["transport"].errors.append(
+                f"transport {'; '.join(cross[:4])}" + (f" and {len(cross) - 4} more" if len(cross) > 4 else "")
+                + f" cross{'es' if len(cross) == 1 else ''} states: stock only moves between stores of the same state, "
+                "so delete these rows")
+
+    if items is not None and {"holding_cost", "unit_cost"} <= set(items) and "items" in result:
+        m = next((x for x in result["items"].matches if x.field == "holding_cost" and x.column), None)
+        h = pd.to_numeric(items.holding_cost, errors="coerce").astype(float)
+        uc = pd.to_numeric(items.unit_cost, errors="coerce").astype(float)
+        hv, ucv = h.dropna(), uc.dropna()
+        if m is not None and len(hv) and len(ucv):
+            named_rate = bool(re.search(r"%|\brate\b|pct|percent|比例|率", m.column, re.I)) or "percentages" in (m.note or "")
+            looks_rate = bool((hv > 0).all() and (hv <= 1).all() and hv.nunique() <= 3
+                              and ((hv * 100).round(6) % 1 == 0).all()            # 0.25, 0.2: whole percents
+                              and ucv.nunique() >= 2 * hv.nunique() and ucv.median() >= 2 * hv.max())
+            if named_rate or looks_rate:
+                rate = h.where(h <= 1, h / 100)                                  # 25 under a % header is 25%
+                items["holding_cost"] = (rate * uc).round(4)
+                i0 = rate.first_valid_index()
+                eg = (f" (e.g. {rate[i0]:.0%} of ${uc[i0]:,.2f} = ${rate[i0] * uc[i0]:,.2f} per unit a year)"
+                      if i0 is not None and pd.notna(uc[i0]) else "")
+                result["items"].warnings.append(
+                    f"'{m.column}' read as a yearly rate of the unit cost{eg}. If these are dollars per unit a year, "
+                    "give each item its own dollar value.")
 
 
 def summary(maps: dict[str, TableMap]) -> pd.DataFrame:

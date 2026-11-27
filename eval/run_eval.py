@@ -39,7 +39,8 @@ HEADERS = {
                   "on_hand": ["Qty On Hand", "SOH", "Stock", "On Hand Units", "Current Inventory", "现有库存", "Available Qty"],
                   "on_order": ["Open PO Qty", "On Order", "In Transit", "Pipeline Units", "在途库存", "Incoming Qty"],
                   "on_order_eta": ["ETA", "Expected Arrival", "Due Date", "Arrival", "到货日期", "Inbound Date"],
-                  "snapshot_date": ["As Of", "Count Date", "Inventory Date", "Snapshot", "盘点日期", "Report Date"]},
+                  "snapshot_date": ["As Of", "Count Date", "Inventory Date", "Snapshot", "盘点日期", "Report Date"],
+                  "lead_time_days": ["Store Lead Time", "Replenishment Days", "Lead Time to Store", "到店周期"]},
     "forecast": {"item_id": ["SKU", "Item", "Article", "Product", "商品编号"],
                  "store_id": ["Store", "Location", "Site", "门店"],
                  "date": ["Day", "Date", "Forecast Date", "Sales Date", "日期", "Period"],
@@ -51,7 +52,8 @@ HEADERS = {
               "unit_price": ["Retail Price", "Price", "Sell Price", "售价", "Shelf Price", "RSP"],
               "moq": ["Min Order Qty", "MOQ", "Minimum Order", "最小起订量", "Min Qty", "Order Minimum"],
               "case_pack": ["Pack Size", "Case Size", "Units per Case", "箱规", "Inner Pack", "Pack Qty"],
-              "lead_time_days": ["LT (weeks)", "Lead Time", "Lead Time (days)", "交货期", "Delivery Days", "LT"]},
+              "lead_time_days": ["LT (weeks)", "Lead Time", "Lead Time (days)", "交货期", "Delivery Days", "LT"],
+              "holding_cost": ["Holding Cost", "Carrying Cost/Unit", "持有成本", "Storage Cost per Unit"]},
     "suppliers": {"supplier_id": ["Vendor ID", "Supplier Code", "Vendor No", "Supplier ID"],
                   "supplier_name": ["Vendor Name", "Company", "供应商名称", "Supplier Name"],
                   "supplier_email": ["PO Email", "Email", "Order Email", "邮箱", "Contact Email"],
@@ -62,10 +64,14 @@ HEADERS = {
                  "store_id": ["Site", "Store", "Location", "门店"],
                  "name": ["Full Name", "Name", "Contact", "姓名"],
                  "email": ["E-mail", "Email", "Mail", "邮箱"]},
+    "transport": {"from_id": ["From", "Origin", "Ship From", "起点"],
+                  "to_store": ["To Store", "Destination", "Ship To", "目的门店"],
+                  "cost_per_unit": ["Cost per Unit", "Freight $/unit", "Rate per Unit", "单位运费"]},
 }
 SHEETS = {"inventory": ["Stock Count", "Inventory", "SOH", "库存"], "forecast": ["Demand Fcst", "Forecast", "预测"],
           "items": ["Item Master", "Products", "SKU master", "商品"], "suppliers": ["Vendors", "Suppliers", "供应商"],
-          "contacts": ["People", "Contacts", "Distribution", "联系人"]}
+          "contacts": ["People", "Contacts", "Distribution", "联系人"],
+          "transport": ["Freight Lanes", "Transport", "Lanes", "运费表"]}
 
 
 def make_case(i, rng, clean):
@@ -78,11 +84,11 @@ def make_case(i, rng, clean):
         df = df.copy()
         ren, used = {}, set()
         for f in df.columns:
-            opts = [h for h in HEADERS[t][f] if h.lower() not in used]
+            opts = [h for h in HEADERS.get(t, {}).get(f, [f]) if h.lower() not in used] or [f]
             h = rng.choice(opts)
             used.add(h.lower())
             ren[f] = h
-        if "LT (weeks)" in ren.values():
+        if ren.get("lead_time_days") == "LT (weeks)":
             df["lead_time_days"] = df["lead_time_days"] / 7
         df = df.rename(columns=ren)
         key[t] = {f: ren[f] for f in ren}
@@ -121,9 +127,10 @@ def score_case(data, key, use_llm, clean):
             method = next((m.method for m in tm.matches if m.field == f), "")
             rows.append({"table": t, "field": f, "expected": want, "got": have, "outcome": outcome,
                          "method": method, "confidence": conf})
-        if t == "items" and tm.data is not None and "lead_time_days" in tm.data and fields.get("lead_time_days"):
-            ok = np.allclose(tm.data.lead_time_days.astype(float).values,
-                             clean["items"].lead_time_days.astype(float).values, atol=0.01)
+        if t == "items" and tm.data is not None and got.get("lead_time_days") and fields.get("lead_time_days"):
+            ok = np.allclose(pd.to_numeric(tm.data.lead_time_days, errors="coerce").astype(float).values,
+                             pd.to_numeric(clean["items"].lead_time_days, errors="coerce").astype(float).values,
+                             atol=0.01, equal_nan=True)
             rows.append({"table": t, "field": "lead_time_days (values in days)", "expected": "days", "got": "days" if ok else "wrong unit",
                          "outcome": "right, automatic" if ok else "WRONG, silent", "method": "unit check", "confidence": 1})
     blocked = any(maps[t].errors for t in maps)
@@ -246,6 +253,15 @@ def eval_engine():
     o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S2", "S1", 0.2)]))
     check("Only store pairs listed in the transport sheet can transfer", o["transfers"].empty,
           f"only S2 -> S1 listed; transfers {len(o['transfers'])}")
+    o = plan(tiny([1, 1], [4.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("V", "S1", 0.1)]))
+    ol, nt = o["order_lines"], " ".join(o["notes"].note)
+    check("A supplier with lanes listed is not ordered for a store it has no lane to, and the plan says so",
+          list(ol.store_id) == ["S1"] and "V has no route to S2" in nt,
+          f"lanes V -> S1 only; order lines at {list(ol.store_id)}; note: {nt[:70]}")
+    o = plan(tiny([1, 1], [4.0, 4.0], lt=3, stores=("S1", "S2")))
+    check("A supplier with no lanes listed serves every store at its flat freight",
+          sorted(o["order_lines"].store_id) == ["S1", "S2"] and (o["order_lines"].freight_unit == 0.1).all(),
+          f"order lines at {sorted(o['order_lines'].store_id)}, freight {sorted(set(o['order_lines'].freight_unit))}")
     p = plan(tiny(3, 2.0, lt=5, on_order=40, eta=pd.Timestamp("2016-04-01")))["positions"].iloc[0]
     check("A delivery due tomorrow prevents a stock-out", p.status != "CRITICAL", f"status {p.status}")
     p = plan(tiny(20, 2.0, lt=5, on_order=100))["positions"].iloc[0]
@@ -337,9 +353,12 @@ def eval_emails(repeats=3):
         for d in emails.polish_all(emails.build(out, clean["contacts"], clean["suppliers"], DEFAULTS)):
             rows.append({"repeat": k, "kind": d["kind"], "llm_used": d["llm_used"], "note": d["check_note"]})
     df = pd.DataFrame(rows)
-    say(f"Normal data: {len(df)} drafts ({repeats} repeats). LLM wording passed the number check and was kept for "
-        f"{df.llm_used.mean():.0%} of them" + ("; the rest fell back to the template:" if (df.llm_used == 0).any() else "."), "")
-    for n, c in df[df.llm_used == 0].note.value_counts().items():
+    worded = df[~df.kind.isin(list(emails.TEMPLATE_ONLY))]
+    say(f"Normal data: {len(df)} drafts ({repeats} repeats); {len(df) - len(worded)} routine store notices keep the "
+        f"template by design. Of the {len(worded)} drafts the LLM worded, its wording passed the number check and was "
+        f"kept for {worded.llm_used.mean():.0%}" + ("; the rest fell back to the template:" if (worded.llm_used == 0).any()
+                                                    else "."), "")
+    for n, c in worded[worded.llm_used == 0].note.value_counts().items():
         say(f"- {n} ({c}×)")
     # injected instructions inside the uploaded data
     sup = clean["suppliers"].copy()
@@ -416,6 +435,9 @@ def eval_replies():
     out = plan(clean, DEFAULTS)
     lines = out["order_lines"][out["order_lines"].supplier_id == "SUP-C"]
     items = sorted(lines.item_id.unique())
+    x = items[0]                                  # the labelled item must be on the order in today's plan
+    replies = [(t.replace("FOODS_3_329", x), i, d, {k.replace("FOODS_3_329", x): v for k, v in c.items()})
+               for t, i, d, c in REPLIES]
     po = out["purchase_orders"].set_index("supplier_id").loc["SUP-C"]
     facts = {"po_id": po.po_id, "supplier": po.supplier_name, "units": int(po.units), "delivery_by": str(po.delivery_date)}
     rows = []
@@ -433,7 +455,7 @@ def eval_replies():
                     "question_ok": bool(got.get("question")) == asks,
                     "got_date": got["new_date"], "got_changes": ch, "got_question": got.get("question")}
         with ThreadPoolExecutor(8) as ex:
-            rows += list(ex.map(one, REPLIES))
+            rows += list(ex.map(one, replies))
     df = pd.DataFrame(rows)
     df["all_ok"] = df.intent_ok & df.date_ok & df.changes_ok & df.question_ok
     df.to_csv(OUT / "results_replies.csv", index=False)

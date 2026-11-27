@@ -1,19 +1,26 @@
 """The upload template filled with dummy data, so the agent runs end to end and has something to talk about.
 
-    python data/make_sample.py <M5 folder> <XGBoost test_predictions.csv.gz>
+    python data/make_sample.py <M5 folder> "<model name>=<test_predictions.csv.gz>:<column>" [more models ...]
 
-30 FOODS items in the 4 California stores (the stores with a local Project 1 XGBoost forecast; Texas and
-Wisconsin need the full-panel predictions), 5 suppliers, transport costs for every supplier-to-store and
-store-to-store route in California, and contacts. Forecasts: Project 1 XGBoost M1, M2 and M3, made on 2016-03-31
-(d_1889) for the next 28 days, plus their forecasts for the 6 four-week windows before it with the sales that
-actually happened (actual_units), so the app can backtest each model and build its two baselines.
-Prices come from M5; stock, costs, suppliers and contacts are invented, and stock is spread so that every
-path the agent handles shows up: run-outs before delivery, below 6 weeks, healthy, overstock, a transfer
-that beats buying, a route where buying beats moving, a minimum order above the need, and purchase orders
-below the auto-send limit, between the limits and above the line manager's threshold.
+e.g. (Project 1 outputs from ORCD job 29323394 and the TimesFM runs)
+    python data/make_sample.py ../Project1 \
+        "XGBoost M3=../Project1/outputs/xgb_ALL_ALL/test_predictions.csv.gz:xgb_M3_full" \
+        "TimesFM 3=../Project1/outputs/timesfm3_ALL_ALL/test_predictions.csv.gz:<its column>" \
+        "TimesFM=../Project1/outputs/timesfm_ALL_ALL/test_predictions.csv.gz:<its column>"
+Several files may be given for one model (e.g. one per state): separate them with "+".
+
+30 FOODS items in all 10 M5 stores (CA_1-4, TX_1-3, WI_1-3), 5 suppliers, transport costs for every
+supplier-to-store lane and for store-to-store moves inside a state, and contacts. Forecasts: every model given,
+made on 2016-03-31 (d_1889) for the next 28 days, plus their forecasts for the 6 four-week windows before it with
+the sales that actually happened (actual_units), so the app can backtest each model and build its two baselines.
+The first model picks the items. Prices come from M5; stock, costs, suppliers and contacts are invented, and stock
+is spread so that every path the agent handles shows up: run-outs before delivery, below 6 weeks, healthy,
+overstock, a transfer that beats buying, a route where buying beats moving, a minimum order above the need, and
+purchase orders below the auto-send limit, between the limits and above the line manager's threshold.
 
 Writes data/dummy_data_filled.xlsx in the layout of data/dummy_data_template.xlsx.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -23,38 +30,58 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_template import build  # noqa: E402
 
-M5, PRED = Path(sys.argv[1]), Path(sys.argv[2])
+M5 = Path(sys.argv[1])
+SPECS = []
+for arg in sys.argv[2:]:
+    name, rest = arg.split("=", 1)
+    paths, col = rest.rsplit(":", 1)
+    SPECS.append((name, [Path(p) for p in paths.split("+")], col))
 OUT = Path(__file__).resolve().parent / "dummy_data_filled.xlsx"
-ORIGIN, H = 1889, 28
-STORES = ["CA_1", "CA_2", "CA_3", "CA_4"]
+ORIGIN, H, BACK = 1889, 28, 6                      # plan made on d_1889; 6 past four-week windows for the backtest
+LO = ORIGIN - BACK * H
+STATES = {"CA": ["CA_1", "CA_2", "CA_3", "CA_4"], "TX": ["TX_1", "TX_2", "TX_3"], "WI": ["WI_1", "WI_2", "WI_3"]}
+STORES = [s for v in STATES.values() for s in v]
 rng = np.random.default_rng(20261127)
 d1 = pd.Timestamp("2011-01-29")
-day = lambda d: d1 + pd.Timedelta(days=int(d) - 1)
+day = lambda d: d1 + pd.Timedelta(days=int(d) - 1)   # noqa: E731
 snapshot = day(ORIGIN)
+ID = re.compile(r"^(?P<item>FOODS_\d_\d{3})_(?P<store>[A-Z]{2}_\d)_(?:evaluation|validation)$")
 
-MODELS = {"xgb_M3_full": "XGBoost M3", "xgb_M2_price_event": "XGBoost M2", "xgb_M1_calendar": "XGBoost M1"}
-BACK = 6                                             # past four-week windows kept for the backtest
-pred = pd.read_csv(PRED, usecols=["id", "d_num", "y", "store", "dept", *MODELS])
-pred = pred[pred.store.isin(STORES)]
-pred["item_id"] = pred.id.str.replace(r"_CA_\d_evaluation$", "", regex=True)
-fc = pred[(pred.d_num > ORIGIN) & (pred.d_num <= ORIGIN + H)].rename(columns={"store": "store_id"})
 
-# 10 items per FOODS department that sell steadily in all four stores
-m = fc.groupby(["item_id", "dept", "store_id"]).xgb_M3_full.mean().unstack()
-ok = m[(m.min(axis=1) >= 1.0) & (m.max(axis=1) <= 30)].reset_index()
+def read(paths: list[Path], col: str, ids: set | None = None) -> pd.DataFrame:
+    """id, d_num, y and one model column for FOODS rows in the backtest + plan windows (read in chunks)."""
+    out = []
+    for p in paths:
+        for ch in pd.read_csv(p, usecols=lambda c: c in ("id", "d_num", "y", col), chunksize=2_000_000):
+            ch = ch[ch.id.str.startswith("FOODS") & (ch.d_num > LO) & (ch.d_num <= ORIGIN + H)]
+            if ids is not None:
+                ch = ch[ch.id.isin(ids)]
+            out.append(ch)
+    df = pd.concat(out, ignore_index=True)
+    parts = df.id.str.extract(ID)
+    return df.assign(item_id=parts["item"], store_id=parts["store"]).dropna(subset=["item_id"])
+
+
+# items: 10 per FOODS department that sell steadily in all ten stores (by the first model's plan forecast)
+name0, paths0, col0 = SPECS[0]
+first = read(paths0, col0)
+plan = first[first.d_num > ORIGIN]
+m = plan.groupby(["item_id", "store_id"])[col0].mean().unstack()
+m = m.reindex(columns=STORES)
+ok = m[m.notna().all(axis=1) & (m.min(axis=1) >= 1.0) & (m.max(axis=1) <= 30)].reset_index()
+ok["dept"] = ok.item_id.str[:7]
 items = sorted(ok.groupby("dept").sample(10, random_state=11).item_id)
-fc = fc[fc.item_id.isin(items)]
-forecast = pd.DataFrame({"item_id": fc.item_id, "store_id": fc.store_id, "date": fc.d_num.map(day).dt.date,
-                         "forecast_units": fc.xgb_M3_full.round(2)}).sort_values(["item_id", "store_id", "date"])
+ids = {f"{i}_{s}_evaluation" for i in items for s in STORES}
 
-# the forecast sheet: every model, the plan's 28 days and the past windows with what actually sold
-w = pred[pred.item_id.isin(items) & (pred.d_num > ORIGIN - BACK * H) & (pred.d_num <= ORIGIN + H)]
 sheet = []
-for col, name in MODELS.items():
-    sheet.append(pd.DataFrame({"item_id": w.item_id, "store_id": w.store, "date": w.d_num.map(day).dt.date,
+for k, (name, paths, col) in enumerate(SPECS):
+    w = first[first.id.isin(ids)] if k == 0 else read(paths, col, ids)
+    sheet.append(pd.DataFrame({"item_id": w.item_id, "store_id": w.store_id, "date": w.d_num.map(day).dt.date,
                                "model": name, "forecast_units": w[col].round(2),
                                "actual_units": np.where(w.d_num <= ORIGIN, w.y, np.nan)}))
-forecast_sheet = pd.concat(sheet).sort_values(["model", "item_id", "store_id", "date"], ascending=[False, True, True, True])
+    print(f"{name}: {len(w)} rows from {', '.join(str(p) for p in paths)}")
+forecast_sheet = pd.concat(sheet).sort_values(["model", "item_id", "store_id", "date"])
+fc0 = forecast_sheet[(forecast_sheet.model == name0) & (pd.to_datetime(forecast_sheet.date) > snapshot)]
 
 # suppliers: FOODS_1 from A; FOODS_2 split between B and D; FOODS_3 split between C and E
 by_dept = {d: [i for i in items if i.startswith(d)] for d in ("FOODS_1", "FOODS_2", "FOODS_3")}
@@ -88,12 +115,13 @@ it["lead_time_days"] = it.supplier_id.map(lead)
 it["holding_cost"] = (it.unit_cost * it.supplier_id.map(hold_rate)).round(3)
 
 # stock per item and store, in days of supply: run out (1-3), below 6 weeks (12-35), healthy (50-160), overstock (200-320)
-avg = forecast.groupby(["item_id", "store_id"]).forecast_units.mean().reset_index()
+avg = fc0.groupby(["item_id", "store_id"]).forecast_units.mean().reset_index()
 avg["supplier_id"] = avg.item_id.map(supplier_of)
-scenario = rng.choice(["out", "low", "healthy", "over"], size=len(avg), p=[0.10, 0.25, 0.40, 0.25])
-# shape a few suppliers so the purchase orders land in each approval band
-scenario[avg.supplier_id.eq("SUP-E").to_numpy()] = "healthy"
-scenario[np.flatnonzero(avg.supplier_id.eq("SUP-E").to_numpy())[:1]] = "low"
+scenario = rng.choice(["out", "low", "healthy", "over"], size=len(avg), p=[0.08, 0.22, 0.45, 0.25])
+# shape two suppliers so their purchase orders land below the auto-send limit and between the two limits
+e_rows = np.flatnonzero(avg.supplier_id.eq("SUP-E").to_numpy())
+scenario[e_rows] = "healthy"
+scenario[e_rows[np.argsort(avg.forecast_units.to_numpy()[e_rows])[:1]]] = "low"
 d_rows = np.flatnonzero(avg.supplier_id.eq("SUP-D").to_numpy())
 scenario[d_rows] = "healthy"
 scenario[d_rows[np.argsort(avg.forecast_units.to_numpy()[d_rows])[:2]]] = "low"   # the two slowest sellers
@@ -106,32 +134,37 @@ inv["on_order"] = np.where(has_po, np.round(avg.forecast_units * rng.uniform(5, 
 inv["on_order_eta"] = [(snapshot + pd.Timedelta(days=int(k))).date() if p else None
                        for p, k in zip(has_po, rng.integers(2, 7, len(avg)))]
 inv["snapshot_date"] = snapshot.date()
-inv["lead_time_days"] = inv.item_id.map(it.set_index("item_id").lead_time_days) + inv.store_id.map(
-    {"CA_1": 0, "CA_2": 1, "CA_3": 1, "CA_4": 2})
+extra_days = {"CA_1": 0, "CA_2": 1, "CA_3": 1, "CA_4": 2, "TX_1": 1, "TX_2": 2, "TX_3": 1, "WI_1": 2, "WI_2": 3, "WI_3": 2}
+inv["lead_time_days"] = inv.item_id.map(it.set_index("item_id").lead_time_days) + inv.store_id.map(extra_days)
 
-# transport cost per unit: supplier to store, and store to store (CA_4 sits far from the other three)
-factor = {"CA_1": 1.0, "CA_2": 1.15, "CA_3": 0.95, "CA_4": 1.4}
+# transport per unit: every supplier to every store; store to store only inside a state (CA_4, TX_3 and WI_2 sit
+# far from the other stores of their state, so moving stock there can cost more than buying it)
+factor = {"CA_1": 1.0, "CA_2": 1.15, "CA_3": 0.95, "CA_4": 1.4, "TX_1": 1.1, "TX_2": 1.2, "TX_3": 1.5,
+          "WI_1": 1.25, "WI_2": 1.6, "WI_3": 1.3}
 lanes = [{"from_id": s.supplier_id, "to_store": st, "cost_per_unit": round(s.freight_per_unit * f, 3)}
          for s in SUP.itertuples() for st, f in factor.items()]
 pair = {("CA_1", "CA_2"): 0.25, ("CA_1", "CA_3"): 0.35, ("CA_2", "CA_3"): 0.30,
-        ("CA_1", "CA_4"): 1.40, ("CA_2", "CA_4"): 1.20, ("CA_3", "CA_4"): 0.90}
+        ("CA_1", "CA_4"): 1.40, ("CA_2", "CA_4"): 1.20, ("CA_3", "CA_4"): 0.90,
+        ("TX_1", "TX_2"): 0.30, ("TX_1", "TX_3"): 1.10, ("TX_2", "TX_3"): 0.95,
+        ("WI_1", "WI_3"): 0.35, ("WI_1", "WI_2"): 1.25, ("WI_2", "WI_3"): 1.05}
 lanes += [{"from_id": a, "to_store": b, "cost_per_unit": c} for (x, y), c in pair.items() for a, b in ((x, y), (y, x))]
 transport = pd.DataFrame(lanes)
 
 contacts = pd.DataFrame({
-    "role": ["store_team"] * 4 + ["manager", "merchandising"],
+    "role": ["store_team"] * len(STORES) + ["manager", "merchandising"],
     "store_id": STORES + [None, None],
     "name": [f"{s} receiving team" for s in STORES] + ["Replenishment manager", "Merchandising team"],
     "email": [f"store-{s.lower().replace('_', '')}@example.com" for s in STORES] + ["manager@example.com",
                                                                                  "merch@example.com"],
 })
 
+models = ", ".join(n for n, _, _ in SPECS)
 tables = {"inventory": inv[["item_id", "store_id", "on_hand", "on_order", "on_order_eta", "snapshot_date",
                             "lead_time_days"]],
           "forecast": forecast_sheet, "items": it, "suppliers": SUP, "contacts": contacts, "transport": transport}
 build(OUT, tables, title="Sample data: replenishment agent (dummy data in the upload template)",
-      about=["30 FOODS items x 4 California stores, 5 suppliers. Forecasts: Project 1 XGBoost M1, M2, M3, made on "
-             "2016-03-31, with 24 weeks of past forecasts and actual sales for the backtest.",
+      about=[f"30 FOODS items x 10 stores in 3 states (CA_1-4, TX_1-3, WI_1-3), 5 suppliers. Forecasts: {models} "
+             "(Project 1), made on 2016-03-31, with 24 weeks of past forecasts and actual sales for the backtest.",
              "Prices from M5; stock, costs, suppliers and contacts are invented. Upload this file as it is to try "
              "the agent, or replace the rows with your own."])
 print(f"wrote {OUT}: {len(items)} items x {len(STORES)} stores, {len(forecast_sheet)} forecast rows; "

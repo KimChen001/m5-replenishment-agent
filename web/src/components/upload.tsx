@@ -77,9 +77,6 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
           <ul className="mt-3 rounded-xl border border-line divide-y divide-line text-[13px]">
             {SHEETS.map(([n, d]) => <li key={n} className="flex gap-3 px-3.5 py-2"><span className="w-24 font-medium shrink-0">{n}</span><span className="text-mute">{d}</span></li>)}
           </ul>
-          <div className="mt-3 rounded-lg bg-canvas px-3.5 py-2.5 text-[12.5px] text-mute">
-            Sales history is already loaded: 365 days of M5 Walmart sales for these stores and SKUs (see Data). You don&apos;t upload it.
-          </div>
           <button onClick={() => input.current?.click()}
             className="w-full mt-4 rounded-xl border-2 border-dashed border-line hover:border-brand-200 hover:bg-brand-50/40 p-6 text-center">
             <BrandIcon name="search" size={40} className="mx-auto" />
@@ -89,7 +86,7 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
           <div className="mt-4 rounded-xl bg-brand-50/60 border border-brand-100 px-4 py-3 flex items-center gap-3">
             <div className="flex-1 min-w-0 text-[13px]">
               <div className="font-medium">No file yet?</div>
-              <div className="text-mute">Run the sample: 30 items in 4 California stores, 5 suppliers.</div>
+              <div className="text-mute">Run the sample: 30 items in 10 stores (California, Texas, Wisconsin), 5 suppliers.</div>
             </div>
             <Button size="sm" variant="primary" className="whitespace-nowrap" loading={busy === "run"} onClick={() => run({ demo: "sample" })}>Run the sample</Button>
           </div>

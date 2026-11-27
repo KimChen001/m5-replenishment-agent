@@ -13,7 +13,8 @@ export type InCard = {
   po_message_id: number | null; intent: string; intent_label: string; summary: string; new_date?: string | null;
   status: "needs" | "handled" | "unmatched"; status_label: string; follow_ups: number; open: number;
 };
-type FollowUp = { id: number; kind: string; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string };
+type FollowUp = { id: number; kind: string; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string;
+  can_approve?: boolean };
 type ReplyDetail = InCard & {
   subject: string; body: string; method: string; changes: { item_id: string; units: number }[]; follow: FollowUp[];
   files: FileCard[]; po_value: string | null; po_supplier_status: string | null;
@@ -107,10 +108,31 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
   id: number; openMessage: (id: number) => void; openThread: (po: number) => void; onChanged: () => void;
 }) {
   const { data: d, mutate } = useSWR<ReplyDetail>(`/replies/${id}`, fetcher);
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [note, setNote] = useState("");
   if (!d) return <Spinner />;
-  const answer = d.follow.find((f) => f.kind === "supplier_answer" && OPEN.includes(f.status));
+  const answer = d.follow.find((f) => f.kind === "supplier_answer" && ["draft", "returned"].includes(f.status));
   const sent = d.follow.filter((f) => f.status === "sent").length;
   const others = d.follow.filter((f) => f !== answer);
+  const ready = others.filter((f) => f.can_approve && f.kind !== "supplier_answer");
+  async function approveAll() {
+    if (!sure) { setSure(true); return; }
+    setBusy(true);
+    setNote("");
+    let ok = 0;
+    try {
+      for (const f of ready) { await post(`/messages/${f.id}/approve`, {}); ok += 1; }
+      setNote(`${ok} approved`);
+    } catch (e) {
+      setNote(`${ok} approved; then: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+      setSure(false);
+      mutate();
+      onChanged();
+    }
+  }
   return (
     <div className="max-w-[760px] mx-auto px-8 py-7">
       <div className="flex items-center gap-2 text-[12px]">
@@ -145,7 +167,15 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
       {!!d.files.length && <div className="mt-4"><FilesCard files={d.files} poId={d.po_message_id} poRef={d.po} /></div>}
 
       <Card className="mt-4 px-5 py-4 text-[13.5px]">
-        <div className="text-[12px] text-mute mb-2">What I did</div>
+        <div className="flex items-center gap-2 mb-2">
+          <div className="text-[12px] text-mute flex-1">What I did</div>
+          {note && <span className="text-[12.5px] text-mute">{note}</span>}
+          {ready.length > 1 && (
+            <Button variant={sure ? "dark" : "primary"} loading={busy} onClick={approveAll}>
+              {sure ? `Confirm: approve ${ready.length}` : `Approve all ${ready.length}`}
+            </Button>
+          )}
+        </div>
         {!others.length && <div className="text-mute">Updated the order&apos;s status; nothing else was needed.</div>}
         {others.map((f) => (
           <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left flex items-center gap-2 py-1 hover:text-brand-700">
@@ -236,7 +266,7 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
     setMsg("");
     try {
       const form = new FormData();
-      form.append("po", po || refs[0]);
+      form.append("po", po);
       form.append("text", text);
       if (file) form.append("file", file);
       const r = await api<{ reply_id: number }>("/replies", { method: "POST", body: form });
@@ -257,8 +287,9 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
           : "Email is in test mode, so supplier replies can't arrive by email yet. Paste what the supplier said and attach their file if there is one."}
       </div>
       <label className="block text-[13px] font-medium mt-4">Which order is it about?</label>
-      <select value={po || refs[0] || ""} onChange={(e) => setPo(e.target.value)}
+      <select value={po} onChange={(e) => setPo(e.target.value)}
         className="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] bg-white">
+        <option value="" disabled>Choose the order</option>
         {refs.map((r) => <option key={r} value={r}>{r}</option>)}
       </select>
       <label className="block text-[13px] font-medium mt-3">What did the supplier say?</label>
@@ -272,7 +303,7 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
       </label>
       {msg && <div className="text-[13px] text-risk-700 mt-2">{msg}</div>}
       <div className="flex gap-2 mt-4">
-        <Button variant="primary" loading={busy} disabled={(!text.trim() && !file) || !refs.length} onClick={send}><Check className="size-4" />Read it</Button>
+        <Button variant="primary" loading={busy} disabled={(!text.trim() && !file) || !po} onClick={send}><Check className="size-4" />Read it</Button>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
       </div>
     </Modal>
