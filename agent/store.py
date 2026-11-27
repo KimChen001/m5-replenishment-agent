@@ -154,12 +154,27 @@ def save_run(user, source_name, snapshot, params, summary, tables: dict[str, pd.
 
 
 def supersede(run_id: int) -> int:
-    """A new stock count replaces the plan: close the earlier runs' open plan drafts (not reply follow-ups)."""
+    """A new stock count replaces the plan: close the open plan drafts (not reply follow-ups) of earlier runs whose
+    stock count is the same day or older."""
     with conn() as c:
+        snap = c.execute("select snapshot_date from runs where id=?", (run_id,)).fetchone()
         cur = c.execute("update messages set status='superseded', comment=?, updated_at=? where run_id < ? and "
-                        "drafted_by='agent' and status in ('draft','returned','pending_manager','approved_waiting')",
-                        (f"replaced by the plan of run {run_id}", now(), run_id))
+                        "drafted_by='agent' and status in ('draft','returned','pending_manager','approved_waiting') "
+                        "and run_id in (select id from runs where substr(snapshot_date,1,10) <= substr(?,1,10))",
+                        (f"replaced by the plan of run {run_id}", now(), run_id, str(snap[0]) if snap else "9999"))
         return cur.rowcount
+
+
+def update_run_summary(run_id: int, summary: dict):
+    with conn() as c:
+        c.execute("update runs set summary=? where id=?", (json.dumps(summary, default=str), run_id))
+
+
+def newest_snapshot() -> str | None:
+    """The latest stock-count date any plan was made from."""
+    with conn() as c:
+        r = c.execute("select max(substr(snapshot_date,1,10)) from runs").fetchone()
+        return r[0] if r and r[0] else None
 
 
 def claim(mid: int, from_statuses, to_status: str = "sending") -> bool:
@@ -172,8 +187,12 @@ def claim(mid: int, from_statuses, to_status: str = "sending") -> bool:
 
 
 def delete_run(run_id: int):
-    """Remove a run that failed half-way, so no half-built plan is shown."""
+    """Remove a run that failed half-way, so no half-built plan is shown. Anything it already sent is kept, with the run."""
     with conn() as c:
+        if c.execute("select count(*) from messages where run_id=? and status in ('sent','sending')", (run_id,)).fetchone()[0]:
+            c.execute("update messages set status='superseded', comment='the run stopped half-way' where run_id=? "
+                      "and status in ('draft','returned','pending_manager','approved_waiting')", (run_id,))
+            return
         for t in ("run_tables", "messages", "trace"):
             c.execute(f"delete from {t} where run_id=?", (run_id,))
         c.execute("delete from runs where id=?", (run_id,))
@@ -235,6 +254,11 @@ def log(user: dict | None, action: str, message_id=None, run_id=None, detail="")
         c.execute("insert into audit (at, username, role, action, message_id, run_id, detail) values (?,?,?,?,?,?,?)",
                   (now(), (user or {}).get("username", "system"), (user or {}).get("role", "system"), action,
                    message_id, run_id, detail))
+
+
+def audit_for(message_id: int) -> pd.DataFrame:
+    with conn() as c:
+        return pd.read_sql("select * from audit where message_id=? order by id", c, params=[message_id])
 
 
 def audit(limit=300) -> pd.DataFrame:

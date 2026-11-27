@@ -30,7 +30,11 @@ def strip_quoted(body: str) -> str:
     out, lines = [], (body or "").splitlines()
     for i, line in enumerate(lines):
         t = line.strip()
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if (line.startswith(">") or re.match(r"^On .+wrote:\s*$", t) or t == "-----Original Message-----"
+                or (re.match(r"^On\s", t) and nxt.endswith("wrote:"))                 # Gmail header wrapped over 2 lines
+                or re.match(r"^在.+写道[:：]\s*$", t) or re.match(r"^-+\s*原始邮件\s*-+$", t)
+                or re.match(r"^(发件人|寄件者|發件人)\s*[:：]", t)
                 or re.fullmatch(r"_{10,}", t) or re.match(r"^-+ ?Forwarded message ?-+$", t, re.I)
                 or (re.match(r"^From:\s", t) and any(re.match(r"^(Sent|Date):\s", x.strip()) for x in lines[i + 1:i + 3]))):
             break
@@ -64,7 +68,9 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
                     for a in msg.iter_attachments()]
             out.append({"from_addr": email.utils.parseaddr(msg.get("From", ""))[1], "subject": msg.get("Subject", ""),
                         "body": strip_quoted(body), "email_message_id": mid,
-                        "in_reply_to": f"{msg.get('In-Reply-To', '')} {msg.get('References', '')}",
+                        # In-Reply-To first, then References newest first: the closest message wins
+                        "in_reply_to": " ".join([str(msg.get("In-Reply-To", "") or "")]
+                                                + str(msg.get("References", "") or "").split()[::-1]).strip(),
                         "raw": data[0][1], "attachments": atts})
     return out
 
@@ -73,19 +79,20 @@ def match(reply: dict, sent: pd.DataFrame) -> dict | None:
     """sent: messages of kind supplier_po that went out."""
     if sent.empty:
         return None
+    sent = sent.sort_values("sent_at", ascending=False) if "sent_at" in sent else sent     # newest first
     refs = reply.get("in_reply_to", "") or ""
-    for _, m in sent.iterrows():
-        mid = m.get("email_message_id")
-        if isinstance(mid, str) and mid and mid in refs:       # missing ids come back from pandas as NaN
-            return m.to_dict()
+    ids = {str(x): i for i, x in zip(sent.index, sent.email_message_id) if isinstance(x, str) and x}
+    for tok in re.findall(r"<[^>]+>", refs) or refs.split():   # In-Reply-To first, then References newest first
+        if tok in ids:
+            return sent.loc[ids[tok]].to_dict()
     found = PO_RE.findall(f"{reply.get('subject', '')} {reply.get('body', '')}")
+    cands = set()
     for po in found:
         parts = po.split("-")
         for k in range(len(parts), 2, -1):              # PO-...-SUP-A-2, then PO-...-SUP-A
-            hit = sent[sent.ref == "-".join(parts[:k])]
-            if not hit.empty:
-                return hit.iloc[-1].to_dict()
-    return None
+            cands.add("-".join(parts[:k]))
+    hit = sent[sent.ref.isin(cands)]
+    return hit.iloc[0].to_dict() if len(hit) else None     # the newest order named (a -N beats the one it replaced)
 
 
 ITEM_RE = r"([A-Z]+_\d+_\d+)"
@@ -96,6 +103,10 @@ SHIP_ONLY = [re.compile(x, re.I) for x in (
 )]
 SHIP_ITEM_FIRST = re.compile(ITEM_RE + r"\s*[:：]\s*(?:only\s+)?(\d[\d,]*)\s*(?:units?|pcs)?", re.I)
 DATE_RE = re.compile(r"(?<!\d)(20\d\d-\d\d-\d\d)(?!\d)")
+SHIP_N_OF = re.compile(r"(?:send|ship|deliver|supply)\s+(\d[\d,]*)\s*(?:units?|pcs|pieces)?\s+of\s+" + ITEM_RE, re.I)
+ITEM_TIMES = re.compile(ITEM_RE + r"\s*[x×*]\s*(\d[\d,]*)\b", re.I)
+GONE = re.compile(r"discontinued|out of stock|no longer|cannot supply|can't supply|unable to supply|unavailable|停产|缺货",
+                  re.I)
 
 
 def _new_date(text: str, after: str | None) -> str | None:
@@ -103,12 +114,20 @@ def _new_date(text: str, after: str | None) -> str | None:
     never a date from a file name or one before the order was placed."""
     body = "\n".join(x for x in text.splitlines() if not x.startswith("[Attached file"))
     dates = [d for d in DATE_RE.findall(body) if not after or d > str(after)[:10]]
-    m = re.search(r"(?:\bto\b|\buntil\b|\btill\b|\bon\b|改为|改到|推迟到)\s*(20\d\d-\d\d-\d\d)", body, re.I)
-    if m and (not after or m.group(1) > str(after)[:10]):
+    ok = lambda d: not after or d > str(after)[:10]
+    pref = re.search(r"(?:how about|what about|instead\b(?! of)|new (?:delivery )?date(?: is| of| will be)?:?|we can do|"
+                     r"could do|rescheduled? (?:to|for)|改为|改到|推迟到)\s*(?:on\s+)?(20\d\d-\d\d-\d\d)", body, re.I)
+    if pref and ok(pref.group(1)):
+        return pref.group(1)
+    refused = set(re.findall(r"(?:can't|cannot|can not|unable to|won't be able to)\s+(?:deliver|ship|make it)\s+"
+                             r"(?:it\s+|them\s+)?(?:on|by)\s*(20\d\d-\d\d-\d\d)", body, re.I))
+    for m in re.finditer(r"(?:\bto\b|\buntil\b|\btill\b|\bon\b|改为|改到|推迟到)\s*(20\d\d-\d\d-\d\d)", body, re.I):
+        if not ok(m.group(1)) or m.group(1) in refused:
+            continue
         before_m = re.search(r"instead of\s*(20\d\d-\d\d-\d\d)", body, re.I)
         if not (before_m and before_m.group(1) == m.group(1)):
             return m.group(1)
-    old = set(re.findall(r"(?:instead of|from|原定|原来)\s*(20\d\d-\d\d-\d\d)", body, re.I))
+    old = set(re.findall(r"(?:instead of|from|原定|原来)\s*(20\d\d-\d\d-\d\d)", body, re.I)) | refused
     rest = [d for d in dates if d not in old]
     return (rest or dates or [None])[-1]
 
@@ -116,13 +135,17 @@ def _new_date(text: str, after: str | None) -> str | None:
 def rules(text: str, items: list[str] | None = None, after: str | None = None) -> dict:
     t = text.lower()
     found = [(i, n) for rx in SHIP_ONLY for n, i in rx.findall(text)] + SHIP_ITEM_FIRST.findall(text)
+    found += [(i, n) for n, i in SHIP_N_OF.findall(text)] + ITEM_TIMES.findall(text)
+    for sent_ in re.split(r"(?<=[.!?。！？\n])\s*", text):           # "FOODS_2_241 is discontinued" -> 0 units
+        if GONE.search(sent_):
+            found += [(i, "0") for i in re.findall(ITEM_RE, sent_)]
     changes, seen = [], set()
     for i, n in found:
         if i.upper() not in seen and (not items or i.upper() in items):
             seen.add(i.upper())
             changes.append({"item_id": i.upper(), "units": int(n.replace(",", ""))})
     nd = _new_date(text, after)
-    if re.search(r"(?:cannot|can't|can not|unable to)\s+(?:deliver|ship|send)\s+(?:it\s+|them\s+)?(?:until|before|till)", t):
+    if re.search(r"(?:cannot|can't|can not|unable to)\s+(?:deliver|ship|send)\s+(?:it\s+|them\s+)?(?:until|before|till|on|by)\b", t):
         intent = "delay"
     elif re.search(r"not confirmed|unconfirmed", t):
         intent = "other"
@@ -132,7 +155,8 @@ def rules(text: str, items: list[str] | None = None, after: str | None = None) -
         intent = "quantity_change"
     elif re.search(r"\bdelay|\blate\b|\blater\b|postpon|\bpush(?:ed)? back|reschedul|推迟|延迟", t):
         intent = "delay"
-    elif re.search(r"confirm|\bok\b|okay|accepted|on track|noted|all good|looks good|see you|确认|收到", t):
+    elif re.search(r"confirm|\bok\b|okay|accepted|on track|noted|all good|looks good|see you|\bthanks?\b|thank you|"
+                   r"as agreed|as planned|will ship|will deliver|确认|收到|谢谢", t):
         intent = "confirmed"
     elif "?" in t or "？" in t:
         intent = "question"
@@ -146,7 +170,8 @@ def rules(text: str, items: list[str] | None = None, after: str | None = None) -
     if changes and intent in ("delay", "other", "confirmed"):
         intent = "quantity_change"
     lines_ = [x.strip() for x in text.strip().splitlines() if x.strip()]
-    lines_ = [x for x in lines_ if not re.match(r"^(dear|hi|hello|您好|你好)\b", x, re.I)] or lines_
+    lines_ = [x for x in lines_ if not re.match(r"^(dear|hi|hello|good (?:morning|afternoon|evening)|morning|您好|你好)\b",
+                                                x, re.I)] or lines_
     return {"intent": intent, "new_date": nd, "changes": changes, "question": q,
             "summary": short(lines_[0], 160) if lines_ else ""}
 

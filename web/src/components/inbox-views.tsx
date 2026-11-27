@@ -68,10 +68,24 @@ function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onD
       setBusy(false);
     }
   }
+  async function noReply() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await post(`/messages/${id}/reject`, { comment: "No reply needed" });
+      setMsg({ ok: true, text: "No reply sent" });
+      mutate();
+      onDone();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <Card className="mt-4 px-5 py-4 border-2 border-brand-200">
       <div className="text-[14px] font-medium">Your answer to {supplier}</div>
-      <div className="text-[12.5px] text-mute">I don&apos;t answer for the company. Your words go into a reply that quotes their question.</div>
+      <div className="text-[12.5px] text-mute">I don&apos;t answer for the company. Your words go into a reply to them.</div>
       {msg?.ok ? (
         <div className="mt-3 text-[13.5px] text-brand-700 flex items-center gap-1.5"><Check className="size-4" />{msg.text}</div>
       ) : (
@@ -81,6 +95,7 @@ function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onD
           {msg && <div className="text-[13px] text-risk-700 mt-1">{msg.text}</div>}
           <div className="flex items-center gap-2 mt-2">
             <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={send}>Send</Button>
+            <Button disabled={busy} onClick={noReply}>No reply needed</Button>
           </div>
         </>
       )}

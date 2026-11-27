@@ -82,7 +82,8 @@ def needs_mgr(r: dict, s: dict) -> bool:
         return True
     if r.get("kind") == "supplier_po":
         f = _f(r)
-        return float(f.get("total", 0) or 0) > float(s.get("approval_threshold", 1000))
+        value = max(float(f.get("total", 0) or 0), float(f.get("merchandise", 0) or 0))
+        return value > float(s.get("approval_threshold", 1000))
     return False
 
 
@@ -112,10 +113,17 @@ def _over_weeks(run_id: int) -> float:
     return float(p.get("overstock_weeks", p.get("healthy_weeks", 26)))
 
 
+def plan_po(po: pd.DataFrame, ref) -> pd.Series:
+    """Rows of the plan's purchase_orders for an order reference, also when it was renumbered (…-2)."""
+    ref = str(ref or "")
+    hit = po.po_id == ref
+    return hit if hit.any() else pd.Series([ref.startswith(f"{x}-") for x in po.po_id], index=po.index, dtype=bool)
+
+
 def _po_reason(run_id, f) -> str:
     po = store.run_table(run_id, "purchase_orders")
     lines = store.run_table(run_id, "order_lines")
-    sid = po.loc[po.po_id == f.get("po_id"), "supplier_id"]
+    sid = po.loc[plan_po(po, f.get("po_id")), "supplier_id"]
     g = lines[lines.supplier_id == sid.iloc[0]] if len(sid) else lines.iloc[0:0]
     g = g.sort_values("lost_sales_risk", ascending=False)
     if len(g) and g.iloc[0].lost_sales_risk > 0:
@@ -163,6 +171,10 @@ def describe(r: dict, s: dict | None = None) -> dict:
         c.update(icon="package", title=f"Ask merchandising to clear {f.get('rows')} overstocked positions",
                  value=money(f.get("excess_value", 0)), rank=float(f.get("excess_value", 0)) / 10,
                  why=f"Stock above {float(f.get('weeks') or 26):g} weeks of supply ties up this much at cost.")
+    elif k == "supplier_answer" and f.get("check_only"):
+        c.update(icon="chat", title=f"Check {f.get('supplier')}'s reply", rank=1e9,
+                 why=f"They wrote: “{' '.join(str(f.get('question', '')).split())[:160]}” I couldn't read it reliably. "
+                     "Reply if it needs an answer, or choose No reply needed.")
     elif k == "supplier_answer":
         c.update(icon="chat", title=f"{f.get('supplier')} asked a question", rank=1e9,
                  why=f"“{f.get('question', '')[:160]}” I don't answer for the company: write the answer and I'll send it.")
@@ -209,7 +221,7 @@ def explain(mid: int) -> dict:
     if k == "supplier_po":
         po = store.run_table(rid, "purchase_orders")
         lines = store.run_table(rid, "order_lines")
-        sid = po.loc[po.po_id == f.get("po_id"), "supplier_id"]
+        sid = po.loc[plan_po(po, f.get("po_id")), "supplier_id"]
         g = lines[lines.supplier_id == sid.iloc[0]] if len(sid) else lines.iloc[0:0]
         total = len(g)
         for t in g.sort_values(["lost_sales_risk", "need_units"], ascending=False).head(SHOW).itertuples():

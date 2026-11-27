@@ -213,7 +213,7 @@ def plan_counts(m: pd.DataFrame) -> dict:
     if not len(m):
         return {}
     first = m[(m.drafted_by == "agent") & (m.status != "superseded")]
-    already = m[(m.drafted_by == "agent") & (m.status == "superseded") & (m.kind == "supplier_po")
+    already = m[(m.drafted_by == "agent") & (m.status == "superseded") & (m.kind != "escalation")
                 & m.comment.fillna("").str.startswith("already sent")]
     k = lambda kind: int((first.kind == kind).sum())   # noqa: E731
     val = sum(json.loads(f).get("total", 0) for f in first[first.kind == "supplier_po"].facts)
@@ -317,10 +317,13 @@ def ask(body: Ask, user=Depends(current_user)):
                                   for c in brief.decide("admin", rid)]}
     try:
         out = llm.chat_json(ASK_SYSTEM, json.dumps({"CONTEXT": ctx, "QUESTION": body.question[:500]}, default=str))
-    except Exception as e:
-        return {"answer": f"I couldn't reach the language model ({str(e)[:60]})."}
+    except Exception:
+        return {"answer": OFF_TEXT if not llm.available() else "I couldn't finish that. Try again."}
     store.log(user, "asked the agent", run_id=rid, detail=body.question[:200])
     return {"answer": str(out.get("answer", ""))[:1200], "items": out.get("items", [])[:10]}
+
+
+OFF_TEXT = "The language model is off, so I can't use my tools. Open Inbox or Data instead."
 
 
 class ChatReq(BaseModel):
@@ -331,15 +334,15 @@ class ChatReq(BaseModel):
 def agent_chat(body: ChatReq, user=Depends(current_user)):
     """The chat agent calls tools to answer and proposes actions; it never acts without a person's confirmation."""
     if not llm.available():
-        return {"answer": "The language model is off, so I can't use my tools. Open Inbox or Data instead.",
-                "steps": [], "tables": [], "proposals": []}
+        return {"answer": OFF_TEXT, "steps": [], "tables": [], "proposals": []}
     if latest_run() is None:
         return {"answer": "There's no plan yet. Upload a stock count and I'll take it from there.",
                 "steps": [], "tables": [], "proposals": []}
     try:
         out = chat_agent.run(body.messages, user)
-    except Exception as e:
-        return {"answer": f"I couldn't finish ({str(e)[:100]}). Try again or ask differently.",
+    except Exception:
+        return {"answer": (f"{OFF_TEXT}" if not llm.available() else
+                           "I couldn't finish that. Try again or ask differently."),
                 "steps": [], "tables": [], "proposals": []}
     store.log(user, "asked the agent", run_id=latest_run(), detail=str(body.messages[-1].get("content", ""))[:200])
     return clean(out)
@@ -932,7 +935,8 @@ def _disposition(name: str) -> str:
 @app.get("/api/orders/sent")
 def sent_orders(user=Depends(current_user)):
     m = store.messages(status="sent")
-    m = m[m.kind == "supplier_po"].sort_values("id", ascending=False)
+    m = m[(m.kind == "supplier_po") & ~m.supplier_status.fillna("").str.startswith("cancelled")]
+    m = m.sort_values("id", ascending=False)
     return records(m[["id", "run_id", "ref", "to_name", "sent_at", "supplier_status", "supplier_note"]])
 
 

@@ -36,6 +36,10 @@ def unit_hint(header) -> str | None:
     return None
 
 
+NO_NEGATIVE = {"unit_cost", "unit_price", "moq", "case_pack", "lead_time_days", "holding_cost", "order_cost",
+               "freight_per_unit", "cost_per_unit", "forecast_units", "actual_units", "on_order"}
+
+
 def to_number(col: pd.Series) -> pd.Series:
     """Numbers as people type them in Excel: "$3.10", "1,200", " 48 ". A comma counts only as a thousands
     separator (exactly three digits after it); "1,5" is not a number and is reported."""
@@ -302,7 +306,12 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                     col = (col * 7).round(2)
                     m.note = (m.note + "; " if m.note else "") + "converted weeks to days"
                 if (col < 0).any():
-                    tm.warnings.append(f"'{m.column}' has {(col < 0).sum()} negative values")
+                    rows = ", ".join(str(i + 2) for i in col.index[col < 0][:5])
+                    if f.name in NO_NEGATIVE:      # a negative price or cost would make money appear from nowhere
+                        tm.errors.append(f"'{m.column}' has negative values (rows {rows}): costs, quantities and lead "
+                                         "times can't be below zero")
+                    else:
+                        tm.warnings.append(f"'{m.column}' has {(col < 0).sum()} negative values (rows {rows})")
             elif f.dtype == "date":
                 raw_col, col = col, to_date(col)
                 bad = _bad_rows(raw_col, col)

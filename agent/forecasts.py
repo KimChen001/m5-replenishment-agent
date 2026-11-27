@@ -151,6 +151,11 @@ def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto", keys:
     rows["forecast_units"] = pd.to_numeric(rows.forecast_units, errors="coerce")
     rows = rows.dropna(subset=["forecast_units"])
     future = rows[(rows.date > snap) & (rows.date <= snap + pd.Timedelta(days=horizon))]
+    up_d = pd.to_datetime(up.date)
+    if len(up) and not ((up_d > snap) & (up_d <= snap + pd.Timedelta(days=horizon))).any():
+        raise ValueError(f"The forecast sheet runs from {up_d.min().date()} to {up_d.max().date()}, but the stock count "
+                         f"is from {snap.date()}: there is no forecast for the days after it. Check the year in the "
+                         "forecast dates or the snapshot_date.")
     models = list(dict.fromkeys(future.model))           # models that can drive the plan, in sheet order
     cover = future.groupby("model")[["item_id", "store_id"]].apply(lambda g: len(g.drop_duplicates())).to_dict() \
         if len(future) else {}

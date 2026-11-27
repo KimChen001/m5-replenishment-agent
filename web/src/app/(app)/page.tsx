@@ -211,13 +211,16 @@ export default function HomePage() {
                 <Card className="flex-1 rounded-tl-md px-5 py-4">
                   <div className="text-[12px] font-semibold text-mute uppercase tracking-wide">This week&apos;s plan</div>
                   <div className="text-[15px] leading-7 mt-1">
-                    {plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "transfer")}
+                    {!p.orders && !p.transfers && !p.notices && !p.overstock && p.already_sent
+                      ? <>Nothing new: this stock count matches what already went out ({plural(p.already_sent, "message")}).</>
+                      : <>{plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "transfer")}
                     {p.transfer_saving ? <span className="text-mute"> (save {p.transfer_saving} vs buying)</span> : null} · {plural(p.notices, "store notice")}
-                    {p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}
+                    {p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}</>}
                   </div>
                   <div className="text-[14px] text-ink/80 leading-6">
                     <b className="font-semibold">{o.auto} went out under your rules</b>; <b className="font-semibold">{decide.length} need you</b>.
-                    {p.already_sent ? <span className="text-mute"> {plural(p.already_sent, "order")} already went out earlier this week.</span> : null}
+                    {p.already_sent && (p.orders || p.transfers || p.notices || p.overstock)
+                      ? <span className="text-mute"> {plural(p.already_sent, "message")} already went out earlier for this stock count.</span> : null}
                     {s.critical > 0 && <> {s.critical} item-store positions would run out before an order can arrive ({money(s.risk)} of sales)
                       {s.covered ? <>; tomorrow&apos;s transfers cover {s.covered}, leaving {money(s.risk_after ?? 0)} at risk.</> : "."}</>}
                   </div>
@@ -275,7 +278,7 @@ export default function HomePage() {
         </div>
       </div>
 
-      <div className="absolute bottom-0 left-0 right-0 pb-6 pt-10 bg-gradient-to-t from-canvas via-canvas to-transparent">
+      {me?.llm && <div className="absolute bottom-0 left-0 right-0 pb-6 pt-10 bg-gradient-to-t from-canvas via-canvas to-transparent">
         <div className="max-w-[880px] mx-auto px-8">
           <form onSubmit={(e) => { e.preventDefault(); ask(q); }}
             className="rounded-2xl bg-white border border-line shadow-[0_6px_24px_rgba(16,40,28,.08)] flex items-center gap-2 pl-4 pr-2 py-2">
@@ -289,7 +292,7 @@ export default function HomePage() {
             <button type="submit" aria-label="Send" disabled={!q.trim()} className="size-8 shrink-0 rounded-lg bg-brand-600 text-white grid place-items-center disabled:opacity-40"><ArrowUp className="size-4" /></button>
           </form>
         </div>
-      </div>
+      </div>}
 
       <UploadModal open={upload} onClose={() => setUpload(false)}
         onDone={(r) => { setNote(doneNote(r)); reload(); }} />

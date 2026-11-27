@@ -44,24 +44,27 @@ def plan_overview(run_id=None) -> dict:
     rid = _run(run_id)
     sm = brief.summary(rid)
     pos = _pos(rid)
-    by_store = pos.groupby("store_id").agg(risk=("lost_sales_risk", "sum"),
+    pos = pos.assign(risk_now=pos.get("risk_after_transfers", pos.lost_sales_risk))
+    by_store = pos.groupby("store_id").agg(risk=("risk_now", "sum"),
                                            critical=("status", lambda s: int((s == "CRITICAL").sum())),
                                            excess=("excess_value", "sum")).round(0).reset_index()
     return {"summary": f"Run {rid}: {sm['positions']} positions, {sm['critical']} run out before delivery "
-                       f"(${sm['risk']:,.0f} at risk), {sm['pos']} orders (${sm['po_total']:,.0f}), "
+                       f"(${sm.get('risk_after', sm['risk']):,.0f} still at risk after the plan's transfers), {sm['pos']} orders (${sm['po_total']:,.0f}), "
                        f"{sm['transfers']} stores sending stock, {sm['auto']} messages sent automatically.",
             "run": rid, "status_counts": pos.status.value_counts().to_dict(),
-            "table": _table("By store", ["Store", "Run out first", "Sales at risk", "Above 6 weeks"],
+            "table": _table("By store", ["Store", "Run out first", "Sales at risk after transfers",
+                                         f"Above {float(brief.run_params(rid).get('overstock_weeks', 26)):g} weeks"],
                             [[r.store_id, int(r.critical), f"${r.risk:,.0f}", f"${r.excess:,.0f}"] for r in by_store.itertuples()])}
 
 
-SORTS = {"sales_at_risk": ("lost_sales_risk", False), "days_left": ("days_of_supply", True),
+SORTS = {"sales_at_risk": ("risk_now", False), "days_left": ("days_of_supply", True),
          "excess": ("excess_value", False), "order": ("order_units", False)}
 
 
 def find_positions(status=None, store_id=None, item_id=None, sort_by="sales_at_risk", limit=8, run_id=None) -> dict:
     rid = _run(run_id)
     p = _pos(rid)
+    p = p.assign(risk_now=p.get("risk_after_transfers", p.lost_sales_risk))
     if status:
         p = p[p.status == status.upper()]
     if store_id:
@@ -73,7 +76,7 @@ def find_positions(status=None, store_id=None, item_id=None, sort_by="sales_at_r
     rows = [[r.item_id, r.store_id, r.status.lower().replace("critical", "runs out first"), int(r.on_hand),
              round(float(r.avg_daily_forecast), 1),
              round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None, _d(r.stockout_date),
-             int(r.transfer_in), int(r.order_units), round(float(r.lost_sales_risk), 2)] for r in p.itertuples()]
+             int(r.transfer_in), int(r.order_units), round(float(r.risk_now), 2)] for r in p.itertuples()]
     return {"summary": f"{len(rows)} position(s)" + (f" with status {status}" if status else "")
                        + (f" in {store_id}" if store_id else "") + (f" for {item_id}" if item_id else ""),
             "rows": rows,
@@ -111,8 +114,9 @@ def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_wee
         changes.append(f"safety stock {float(safety_weeks):g} weeks")
     if not changes:
         return {"summary": "Say what to change: a supplier delay, a demand change or the safety-stock weeks."}
-    base = _pos(rid).set_index(["item_id", "store_id"])
-    new = make_plan(t, params)["positions"].set_index(["item_id", "store_id"])
+    risk = lambda d: d.assign(lost_sales_risk=d.get("risk_after_transfers", d.lost_sales_risk))   # as on Home  # noqa: E731
+    base = risk(_pos(rid)).set_index(["item_id", "store_id"])
+    new = risk(make_plan(t, params)["positions"]).set_index(["item_id", "store_id"])
     j = new.join(base[["status", "lost_sales_risk", "order_units", "stockout_date"]], rsuffix="_base")
     worse = j[(j.status == "CRITICAL") & (j.status_base != "CRITICAL")]
     delta = j.lost_sales_risk - j.lost_sales_risk_base
@@ -122,7 +126,7 @@ def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_wee
             for (i, s), r in hit.head(8).iterrows()]
     order_delta = int(new.order_units.sum() - base.order_units.sum())
     return {"summary": f"With {', '.join(changes)}: {len(worse)} more position(s) run out before delivery; "
-                       f"sales at risk ${float(new.lost_sales_risk.sum()):,.0f} vs ${float(base.lost_sales_risk.sum()):,.0f} "
+                       f"sales at risk after transfers ${float(new.lost_sales_risk.sum()):,.0f} vs ${float(base.lost_sales_risk.sum()):,.0f} "
                        f"now; units ordered {order_delta:+d}.",
             "changes": changes, "newly_critical": [f"{i}·{s}" for (i, s) in worse.index],
             "extra_risk": round(float(new.lost_sales_risk.sum() - base.lost_sales_risk.sum()), 2),

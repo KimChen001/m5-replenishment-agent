@@ -100,7 +100,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
         contact_name = contact_name.strip() if isinstance(contact_name, str) else ""
         facts = {"po_id": po.po_id, "supplier": po.supplier_name, "contact": contact_name or po.supplier_name,
                  "lines": int(po.lines), "units": int(po.units), "stores": sorted(g.store_id.unique().tolist()),
-                 "total": float(po.total), "delivery_by": str(po.delivery_date), "order_date": snap,
+                 "total": float(po.total), "merchandise": float(po.merchandise),
+                 "delivery_by": str(po.delivery_date), "order_date": snap,
                  "line_sig": sorted([str(a), str(b), int(c), str(d)] for a, b, c, d in
                                     zip(g.store_id, g.item_id, g.order_units, due))}
         drafts.append(dict(
@@ -111,7 +112,7 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             needs_manager=bool(po.needs_manager_approval),
             subject=f"Purchase order {po.po_id}: {int(po.units)} units, delivery by {po.delivery_date}",
             opening=(f"Dear {facts['contact']},\n\nPlease find below purchase order {po.po_id} for {int(po.units)} "
-                     f"units across {len(facts['stores'])} stores. Please deliver each line by the date shown, "
+                     f"units. Please deliver each line by the date shown, "
                      f"{po.delivery_date} at the latest."),
             closing="Please confirm the quantities and the delivery date by replying to this email.\n\nKind regards,\nReplenishment team"))
         for store, gs in g.assign(due=due.values).groupby("store_id"):
@@ -189,20 +190,36 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
           "transfer_mails": int(tr.from_store.nunique()) if len(tr) else 0,
           "sales_at_risk": float(crit.lost_sales_risk.sum()), "transfers": len(tr), "snapshot": snap,
           "risk_after": float((crit.risk_after_transfers if "risk_after_transfers" in crit else crit.lost_sales_risk).sum())}
+    f5["overstock_plan"] = int(not over.empty)
+    subject, opening = escalation_text(name, f5)
     drafts.append(dict(
         kind="escalation", ref=f"ESC-{snap.replace('-', '')}", recipient_role="manager", to_addr=addr, to_name=name,
-        facts=f5, table_html=h, table_text=tt, needs_manager=False,
-        subject=(f"Replenishment {snap}: {f5['critical']} stock-outs before delivery, "
-                 f"{f5['pos']} purchase orders ({money(f5['po_total'])})"),
-        opening=(f"Hi {name},\n\nToday's run found {f5['critical']} item-store positions that would run out before a "
-                 f"new delivery can arrive ({money(f5['sales_at_risk'])} of sales; after this plan's next-day transfers "
-                 f"{money(f5['risk_after'])} stays at risk), {f5['reorder']} that need reordering and {f5['overstock']} that are "
-                 f"overstocked. It drafted {f5['pos']} purchase orders worth {money(f5['po_total'])} and "
-                 f"{f5['transfer_mails']} store-to-store transfer requests. After the operator's review, "
-                 f"{f5['need_approval']} will need your approval: {f5['orders_over']} orders over the limit, "
-                 f"{f5['transfer_mails']} transfer requests" + ("" if over.empty else " and the overstock plan") + "."),
-        closing="The stock-outs below are listed by sales at risk.\n\nReplenishment agent"))
+        facts=f5, table_html=h, table_text=tt, needs_manager=False, subject=subject, opening=opening,
+        closing="Replenishment agent"))
     return drafts
+
+
+def escalation_text(name: str, f: dict) -> tuple[str, str]:
+    """The run summary for the line manager. After the automatic sends, f counts only what is still open."""
+    auto = f.get("auto_orders") or []
+    subject = (f"Replenishment {f['snapshot']}: {f['critical']} stock-outs before delivery, "
+               f"{f['pos']} purchase orders ({money(f['po_total'])})")
+    opening = (f"Hi {name},\n\nToday's run found {f['critical']} item-store positions that would run out before a "
+               f"new delivery can arrive ({money(f['sales_at_risk'])} of sales; after this plan's next-day transfers "
+               f"{money(f['risk_after'])} stays at risk), {f['reorder']} that need reordering and {f['overstock']} that "
+               "are overstocked. The stock-outs are listed below by sales at risk.")
+    if auto:
+        opening += (f" {len(auto)} orders went out automatically under the {money(f.get('auto_limit', 0))} rule: "
+                    f"{', '.join(auto)}.")
+    if f.get("already_sent"):
+        opening += f" {f['already_sent']} messages already went out earlier for this stock count and are not sent again."
+    opening += (f" Still to decide: {f['pos']} purchase orders worth {money(f['po_total'])} and {f['transfer_mails']} "
+                "store-to-store transfer requests.")
+    opening += (f" After the operator's review, {f['need_approval']} will need your approval: {f['orders_over']} orders "
+                f"over the limit, {f['transfer_mails']} transfer requests"
+                + (" and the overstock plan" if f.get("overstock_plan") else "") + "."
+                if f.get("need_approval") else " None of it needs your approval.")
+    return subject, opening
 
 
 # ---------- LLM wording, checked against the facts ----------
@@ -283,9 +300,29 @@ def seq(text: str) -> list[str]:
     return [n if "-" in n else (n.replace(",", "").rstrip(".").lstrip("0") or "0") for n in NUM.findall(text or "")]
 
 
-def edited_numbers_ok(old: dict, new: dict, table_text: str = "", extra: set | None = None) -> tuple[bool, str]:
+ID_TOKEN = re.compile(r"\b[A-Za-z]+[-_][\w-]*\d\b")        # CA_2, FOODS_2_029, PO-2016-03-31-SUP-A-2
+QTY_WORDS = re.compile(r"\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
+                       r"seventy|eighty|ninety|hundred|thousand|dozens?|double|twice|triple|halve)\b|[两二三四五六七八九十百千万]+倍?(?=[个件箱单位])|倍",
+                       re.I)
+
+
+def edited_numbers_ok(old: dict, new: dict, table_text: str = "", extra: set | None = None,
+                      facts: dict | None = None) -> tuple[bool, str]:
     """A reviewer may reword a draft but may only use numbers (and dates) already in the draft or its table:
-    a quantity or a date can't be swapped for a fragment of another number."""
+    a quantity or a date can't be swapped for a fragment of another number. IDs already on the order (a store, an
+    item, the order number) may be named; quantities written in words may not be added."""
+    known = set(ID_TOKEN.findall(" ".join(old.values()) + " " + table_text + " " + json.dumps(facts or {}, default=str)))
+    new_ids = set(ID_TOKEN.findall(" ".join(new.values())))
+    if new_ids - known:
+        return False, f"the edit names {', '.join(sorted(new_ids - known)[:3])}, which is not on this order"
+    words_old = {w.lower() for w in QTY_WORDS.findall(" ".join(old.values())) if w}
+    added_w = [w for w in QTY_WORDS.findall(" ".join(new.values())) if w and w.lower() not in words_old]
+    added_w += [w for w in re.findall(r"[两二三四五六七八九十百千万]+倍?(?=[个件箱单位])|倍", " ".join(new.values()))
+                if w not in " ".join(old.values())]
+    if added_w:
+        return False, f"the edit adds '{added_w[0]}': quantities come from the plan"
+    old = {k: ID_TOKEN.sub(" ", v or "") for k, v in old.items()}          # IDs are not quantities
+    new = {k: ID_TOKEN.sub(" ", v or "") for k, v in new.items()}
     if extra is not None:                     # a reply read by keyword rules: the supplier's own numbers may be used
         allowed = numbers(" ".join(old.values())) | numbers(table_text) | extra
         bad = sorted(numbers(" ".join(new.values())) - allowed)
