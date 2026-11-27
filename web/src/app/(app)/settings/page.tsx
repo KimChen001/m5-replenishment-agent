@@ -9,8 +9,8 @@ import { Button, Card, Spinner } from "@/components/ui";
 import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 
 type Settings = {
-  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; service_level: number; review_days: number;
-  healthy_weeks: number; approval_threshold: number; keep_months: number; read_attachments: number; ask_for_document: number;
+  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; safety_weeks: number; overstock_weeks: number;
+  holding_rate: number; approval_threshold: number; keep_months: number; read_attachments: number; ask_for_document: number;
   ask_document_over: number;
 };
 type Rules = { settings: Settings; summary: string; can_edit: boolean; preview: { po_totals: number[]; runs: number } };
@@ -217,13 +217,16 @@ export default function SettingsPage() {
         <H>Planning</H>
         <Card className="text-[14px]">
           {!planning ? (
-            <div className="px-5 py-4 text-mute">{Math.round(s.service_level * 100)}% service level · order every {s.review_days} days · overstock above {s.healthy_weeks} weeks
+            <div className="px-5 py-4 text-mute">Safety stock {s.safety_weeks} weeks · overstock above {s.overstock_weeks} weeks · order size by EOQ
               <button onClick={() => setPlanning(true)} className="text-brand-700 font-medium ml-3">{ro ? "Details" : "Change"}</button></div>
           ) : (
             <div className="divide-y divide-line">
-              <div className="px-5 py-3.5">Aim for a<Num value={Math.round(s.service_level * 100)} suffix="%" disabled={ro} onChange={(v) => set("service_level", v / 100)} />chance of not running out before the next delivery</div>
-              <div className="px-5 py-3.5">Order once every<Num value={s.review_days} suffix=" days" disabled={ro} onChange={(v) => set("review_days", v)} /></div>
-              <div className="px-5 py-3.5">Call it overstock above<Num value={s.healthy_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("healthy_weeks", v)} />of supply</div>
+              <div className="px-5 py-3.5">Reorder when stock at delivery falls below<Num value={s.safety_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("safety_weeks", v)} />of supply
+                <div className="text-[12.5px] text-mute mt-1">Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts.</div></div>
+              <div className="px-5 py-3.5">Call it overstock above<Num value={s.overstock_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("overstock_weeks", v)} />of supply
+                <div className="text-[12.5px] text-mute mt-1">Stock above this line can move to a store that is short, when moving costs less than buying.</div></div>
+              <div className="px-5 py-3.5">Holding a unit for a year costs<Num value={Math.round(s.holding_rate * 100)} suffix="%" disabled={ro} onChange={(v) => set("holding_rate", v / 100)} />of its cost
+                <div className="text-[12.5px] text-mute mt-1">Used in EOQ when the workbook has no holding cost. Order = the largest of EOQ, the minimum order and the gap back to safety stock, in whole cases.</div></div>
             </div>
           )}
         </Card>

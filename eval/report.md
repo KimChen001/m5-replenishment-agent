@@ -35,22 +35,28 @@ Headers most often left unmatched (sent to the reviewer):
 
 ## 2. Replenishment logic
 
-Small hand-checked scenarios with a known right answer.
+Small hand-checked scenarios with a known right answer. Rules: safety stock 6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, move stock from overstocked stores when that is cheaper than buying.
 
 | Scenario | Result | Detail |
 |---|---|---|
 | Runs out before a new order can arrive | pass | status CRITICAL, runs out 2016-04-01 (2 units, 5 a day, 3-day lead time) |
-| Falls below safety stock within lead time + review | pass | status REORDER, safety stock 4.4 |
-| More than 6 weeks of supply | pass | status OVERSTOCK, excess 416.0 (500 − 6×7×2) |
-| Order raised to an MOQ far above the need, and flagged | pass | need 11.8, order 48, note 'MOQ 48 units vs need 12' |
-| Order rounded up to whole cases | pass | need 41.4, order 50 |
-| Excess in one store covers a shortage in another before buying | pass | transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 41.0}], order lines 0 |
-| A delivery due tomorrow prevents a stock-out | pass | status OK |
+| Below 6 weeks of supply when a new order would arrive | pass | status REORDER, 0.6 weeks at delivery (30 - 6 days x 3 = 12 units / 21 a week) |
+| Between 6 and 26 weeks: healthy, no action | pass | status OK, 21.4 weeks |
+| More than 26 weeks of supply: overstock | pass | status OVERSTOCK, excess 136.0 (500 - 26 x 14) |
+| EOQ sets the order when it is the largest | pass | gap 340.0, EOQ 764.2 = sqrt(2 x 3650 x $40 / $0.50), order 765 |
+| MOQ sets the order when it is the largest | pass | gap 42.0, EOQ 17.1, MOQ 48, order 48 |
+| Never orders less than the gap back to safety stock | pass | gap 840.0, EOQ 76.4, order 840 |
+| Order rounded up to whole cases | pass | gap 126.0, order 130 |
+| Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy | pass | transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 168.0}], order lines 0 |
+| Moving costs more than buying: buy instead | pass | transport $5.00/unit vs buying $2.10/unit; transfers 0, order lines 1 |
+| Only store pairs listed in the transport sheet can transfer | pass | only S2 -> S1 listed; transfers 0 |
+| A delivery due tomorrow prevents a stock-out | pass | status REORDER |
+| A store's own lead time overrides the item's | pass | status CRITICAL, lead time 10.0 days (item says 3) |
 | No forecast: reported, not guessed | pass | status NO DATA |
-| PO below the $1,000 threshold skips the line manager | pass | total $932.50, needs approval False |
-| PO above the $1,000 threshold needs the line manager | pass | total $1,520.50, needs approval True |
+| PO below the $1,000 threshold skips the line manager | pass | total $919.90, needs approval False |
+| PO above the $1,000 threshold needs the line manager | pass | total $1,176.10, needs approval True |
 
-10 of 10 passed.
+16 of 16 passed.
 
 ## 3. Email drafting guard
 

@@ -179,22 +179,32 @@ def eval_mapping(n=20):
 
 
 # ---------------------------------------------------------------- 2. replenishment logic
-def tiny(on_hand, daily, lt=3, moq=1, case=1, on_order=0, eta=None, items=None, extra_inv=None, error_sd=1.0, stores=("S1",)):
+def tiny(on_hand, daily, lt=3, moq=1, case=1, on_order=0, eta=None, items=None, extra_inv=None, error_sd=1.0,
+         stores=("S1",), hold=None, transport=None, inv_lt=None):
     snap = pd.Timestamp("2016-03-31")
     days = pd.date_range(snap + pd.Timedelta(days=1), periods=28)
     inv = pd.DataFrame({"item_id": ["A"] * len(stores), "store_id": list(stores), "on_hand": on_hand if isinstance(on_hand, list) else [on_hand],
                         "on_order": [on_order] * len(stores), "on_order_eta": [eta] * len(stores), "snapshot_date": [snap] * len(stores)})
+    if inv_lt is not None:
+        inv["lead_time_days"] = inv_lt
     fc = pd.concat([pd.DataFrame({"item_id": "A", "store_id": s, "date": days, "forecast_units": d, "error_sd": error_sd})
                     for s, d in zip(stores, daily if isinstance(daily, list) else [daily])])
     it = items if items is not None else pd.DataFrame({"item_id": ["A"], "supplier_id": ["V"], "unit_cost": [2.0],
                                                        "unit_price": [3.0], "moq": [moq], "case_pack": [case], "lead_time_days": [lt]})
+    if hold is not None:
+        it["holding_cost"] = hold
     sup = pd.DataFrame({"supplier_id": ["V"], "supplier_name": ["V"], "supplier_email": ["v@example.com"],
                         "order_cost": [40.0], "freight_per_unit": [0.1]})
-    return {"inventory": inv, "forecast": fc, "items": it, "suppliers": sup}
+    t = {"inventory": inv, "forecast": fc, "items": it, "suppliers": sup}
+    if transport is not None:
+        t["transport"] = pd.DataFrame(transport, columns=["from_id", "to_store", "cost_per_unit"])
+    return t
 
 
 def eval_engine():
-    say("## 2. Replenishment logic", "", "Small hand-checked scenarios with a known right answer.", "")
+    say("## 2. Replenishment logic", "", "Small hand-checked scenarios with a known right answer. Rules: safety stock "
+        "6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, "
+        "move stock from overstocked stores when that is cheaper than buying.", "")
     checks = []
     def check(name, cond, detail):
         checks.append({"scenario": name, "pass": bool(cond), "detail": detail})
@@ -202,29 +212,46 @@ def eval_engine():
     check("Runs out before a new order can arrive", p.status == "CRITICAL" and str(p.stockout_date)[:10] == "2016-04-01",
           f"status {p.status}, runs out {str(p.stockout_date)[:10]} (2 units, 5 a day, 3-day lead time)")
     p = plan(tiny(30, 3.0, lt=7))["positions"].iloc[0]
-    check("Falls below safety stock within lead time + review", p.status == "REORDER", f"status {p.status}, safety stock {p.safety_stock}")
-    o = plan(tiny(500, 2.0))
-    p = o["positions"].iloc[0]
-    check("More than 6 weeks of supply", p.status == "OVERSTOCK" and p.excess_units == 500 - 84, f"status {p.status}, excess {p.excess_units} (500 − 6×7×2)")
-    o = plan(tiny(1, 1.0, lt=3, moq=48, case=12))
-    l = o["order_lines"].iloc[0]
-    check("Order raised to an MOQ far above the need, and flagged", l.order_units == 48 and "MOQ" in l.moq_note,
-          f"need {l.need_units}, order {l.order_units}, note '{l.moq_note}'")
-    o = plan(tiny(5, 3.0, lt=7, case=10))
-    l = o["order_lines"].iloc[0]
-    check("Order rounded up to whole cases", l.order_units % 10 == 0 and l.order_units >= l.need_units, f"need {l.need_units}, order {l.order_units}")
-    o = plan(tiny([300, 1], [2.0, 4.0], lt=3, stores=("S1", "S2")))
+    check("Below 6 weeks of supply when a new order would arrive", p.status == "REORDER" and p.weeks_at_delivery == 0.6,
+          f"status {p.status}, {p.weeks_at_delivery} weeks at delivery (30 - 6 days x 3 = 12 units / 21 a week)")
+    p = plan(tiny(300, 2.0))["positions"].iloc[0]
+    check("Between 6 and 26 weeks: healthy, no action", p.status == "OK", f"status {p.status}, {p.weeks_of_supply} weeks")
+    p = plan(tiny(500, 2.0))["positions"].iloc[0]
+    check("More than 26 weeks of supply: overstock", p.status == "OVERSTOCK" and p.excess_units == 500 - 26 * 14,
+          f"status {p.status}, excess {p.excess_units} (500 - 26 x 14)")
+    l = plan(tiny(100, 10.0, lt=3))["order_lines"].iloc[0]
+    check("EOQ sets the order when it is the largest", l.order_basis == "EOQ" and l.order_units == 765,
+          f"gap {l.need_units}, EOQ {l.eoq} = sqrt(2 x 3650 x $40 / $0.50), order {l.order_units}")
+    l = plan(tiny(1, 1.0, lt=3, moq=48, case=12, hold=100.0))["order_lines"].iloc[0]
+    check("MOQ sets the order when it is the largest", l.order_basis == "MOQ" and l.order_units == 48,
+          f"gap {l.need_units}, EOQ {l.eoq}, MOQ 48, order {l.order_units}")
+    l = plan(tiny(0, 20.0, lt=7, hold=100.0))["order_lines"].iloc[0]
+    check("Never orders less than the gap back to safety stock", l.order_basis == "gap" and l.order_units >= l.need_units,
+          f"gap {l.need_units}, EOQ {l.eoq}, order {l.order_units}")
+    l = plan(tiny(5, 3.0, lt=7, case=10, hold=100.0))["order_lines"].iloc[0]
+    check("Order rounded up to whole cases", l.order_units % 10 == 0 and l.order_units >= l.need_units,
+          f"gap {l.need_units}, order {l.order_units}")
+    o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2")))
     tr = o["transfers"]
-    check("Excess in one store covers a shortage in another before buying",
-          len(tr) == 1 and tr.iloc[0].from_store == "S1" and o["order_lines"].empty,
+    check("Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy",
+          len(tr) == 1 and tr.iloc[0].from_store == "S1" and tr.iloc[0].units == 168 and o["order_lines"].empty,
           f"transfers {tr[['from_store', 'to_store', 'units']].to_dict('records')}, order lines {len(o['order_lines'])}")
+    o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S1", "S2", 5.0)]))
+    check("Moving costs more than buying: buy instead", o["transfers"].empty and len(o["order_lines"]) == 1,
+          f"transport $5.00/unit vs buying $2.10/unit; transfers {len(o['transfers'])}, order lines {len(o['order_lines'])}")
+    o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S2", "S1", 0.2)]))
+    check("Only store pairs listed in the transport sheet can transfer", o["transfers"].empty,
+          f"only S2 -> S1 listed; transfers {len(o['transfers'])}")
     p = plan(tiny(3, 2.0, lt=5, on_order=40, eta=pd.Timestamp("2016-04-01")))["positions"].iloc[0]
     check("A delivery due tomorrow prevents a stock-out", p.status != "CRITICAL", f"status {p.status}")
+    p = plan(tiny(25, 3.0, lt=3, inv_lt=10))["positions"].iloc[0]
+    check("A store's own lead time overrides the item's", p.status == "CRITICAL" and p.lead_time_days == 10,
+          f"status {p.status}, lead time {p.lead_time_days} days (item says 3)")
     t = tiny(3, 2.0)
     t["forecast"] = t["forecast"].iloc[0:0]
     p = plan(t)["positions"].iloc[0]
     check("No forecast: reported, not guessed", p.status == "NO DATA", f"status {p.status}")
-    for daily, want in ((30.0, False), (50.0, True)):
+    for daily, want in ((3.0, False), (5.0, True)):
         po = plan(tiny(0, daily, lt=7, case=1), {"approval_threshold": 1000})["purchase_orders"].iloc[0]
         check(f"PO {'above' if want else 'below'} the $1,000 threshold {'needs' if want else 'skips'} the line manager",
               bool(po.needs_manager_approval) == want, f"total ${po.total:,.2f}, needs approval {po.needs_manager_approval}")

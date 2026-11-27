@@ -1,6 +1,6 @@
 """The data contract: the tables and fields the agent reads after an Excel upload.
 
-Data prep fills these five tables (one sheet each). Column and sheet names in the
+Data prep fills these tables (one sheet each; transport is optional). Column and sheet names in the
 uploaded workbook may differ; agent.mapping matches them to the names below.
 """
 from dataclasses import dataclass
@@ -18,6 +18,7 @@ class Field:
 ITEM = ("sku", "item", "item id", "item no", "product", "product id", "article", "upc", "商品编号", "货号")
 STORE = ("store", "store id", "store no", "store number", "location", "site", "门店", "店号")
 SUPPLIER = ("supplier", "vendor", "vendor id", "supplier code", "supplier id", "供应商")
+LEAD_TIME = ("lead time", "lt", "lead time days", "replenishment lead time", "交货期", "提前期")
 
 
 TABLES: dict[str, list[Field]] = {
@@ -33,6 +34,9 @@ TABLES: dict[str, list[Field]] = {
               ("eta", "arrival date", "expected arrival", "expected date", "due date", "delivery date", "到货日期")),
         Field("snapshot_date", "date", False, "Date the stock count was taken",
               ("as of", "as of date", "snapshot", "count date", "inventory date", "盘点日期")),
+        Field("lead_time_days", "float", False,
+              "Days from placing an order to delivery at this store; blank = the item's lead time",
+              LEAD_TIME),
     ],
     "forecast": [
         Field("item_id", "str", True, "Product identifier (SKU)", ITEM),
@@ -40,7 +44,8 @@ TABLES: dict[str, list[Field]] = {
         Field("date", "date", True, "Day the forecast is for", ("day", "forecast date", "sales date", "日期")),
         Field("forecast_units", "float", True, "Forecast unit sales for that day",
               ("forecast", "fcst", "forecast qty", "predicted units", "prediction", "demand", "预测销量", "预测")),
-        Field("error_sd", "float", False, "Standard deviation of the daily forecast error for this item and store",
+        Field("error_sd", "float", False,
+              "Standard deviation of the daily forecast error for this item and store (not used by the current rules)",
               ("forecast error sd", "error sd", "rmse", "sigma", "forecast std", "forecast deviation",
                "std dev", "standard deviation", "预测误差")),
     ],
@@ -55,8 +60,11 @@ TABLES: dict[str, list[Field]] = {
               ("min order qty", "minimum order quantity", "min order", "moq units", "最小起订量")),
         Field("case_pack", "int", False, "Units per case; orders are rounded up to whole cases",
               ("pack size", "case size", "units per case", "pack", "inner pack", "箱规")),
-        Field("lead_time_days", "float", True, "Days from placing an order to delivery in store",
-              ("lead time", "lt", "lead time days", "replenishment lead time", "交货期", "提前期")),
+        Field("lead_time_days", "float", False,
+              "Days from placing an order to delivery in store, for stores without their own lead time", LEAD_TIME),
+        Field("holding_cost", "float", False,
+              "Cost of holding one unit for a year, in dollars; blank = the holding-cost rate in Settings x unit cost",
+              ("holding cost", "carrying cost", "annual holding cost", "holding cost per unit", "持有成本", "库存持有成本")),
     ],
     "suppliers": [
         Field("supplier_id", "str", True, "Supplier identifier", SUPPLIER),
@@ -64,10 +72,12 @@ TABLES: dict[str, list[Field]] = {
         Field("supplier_email", "str", True, "Address that receives purchase orders",
               ("email", "vendor email", "po email", "order email", "邮箱")),
         Field("contact_name", "str", False, "Person at the supplier", ("contact", "contact person", "attention", "联系人")),
-        Field("order_cost", "float", False, "Fixed cost of placing one purchase order, in dollars",
-              ("ordering cost", "po cost", "order fee", "下单成本")),
-        Field("freight_per_unit", "float", False, "Transport cost per unit, in dollars",
-              ("freight", "transport cost", "shipping per unit", "运费")),
+        Field("order_cost", "float", False,
+              "Fixed cost of placing one purchase order, in dollars (used in EOQ, shared by the order's lines)",
+              ("ordering cost", "po cost", "order fee", "po fee", "order charge", "下单成本", "订货成本")),
+        Field("freight_per_unit", "float", False,
+              "Transport cost per unit to any store, in dollars, for stores not listed in the transport sheet",
+              ("freight", "transport cost", "shipping per unit", "freight per unit", "运费")),
     ],
     "contacts": [
         Field("role", "str", True, "store_team, manager or merchandising",
@@ -76,7 +86,19 @@ TABLES: dict[str, list[Field]] = {
         Field("name", "str", True, "Person's name", ("contact", "person", "full name", "姓名")),
         Field("email", "str", True, "Email address", ("mail", "e-mail", "email address", "邮箱")),
     ],
+    # optional: one row per route. From a supplier to a store = freight on orders; from one store to
+    # another = cost of moving stock. Once store-to-store rows exist, only listed store pairs can transfer.
+    "transport": [
+        Field("from_id", "str", True, "Where the goods leave from: a supplier ID or a store ID",
+              ("from", "origin", "ship from", "from store", "from supplier", "source", "起点", "发货方")),
+        Field("to_store", "str", True, "Store the goods go to",
+              ("to", "destination", "ship to", "to store", "dest", "终点", "收货门店")),
+        Field("cost_per_unit", "float", True, "Transport cost per unit on this route, in dollars",
+              ("cost", "freight", "cost per unit", "freight per unit", "transport cost", "$/unit", "$ per unit",
+               "per unit", "rate", "运费", "单位运费")),
+    ],
 }
+OPTIONAL_TABLES = {"transport"}
 
 SHEET_SYNONYMS = {
     "inventory": ("inventory", "stock", "on hand", "stock on hand", "库存"),
@@ -84,13 +106,15 @@ SHEET_SYNONYMS = {
     "items": ("items", "item master", "products", "sku master", "articles", "商品"),
     "suppliers": ("suppliers", "vendors", "vendor master", "supplier master", "供应商"),
     "contacts": ("contacts", "people", "team", "recipients", "distribution", "联系人"),
+    "transport": ("transport", "transport costs", "freight", "freight costs", "shipping costs", "routes", "lanes",
+                  "运费", "运输成本"),
 }
 
 # Planning parameters (not uploaded; set in the app)
 DEFAULTS = {
-    "service_level": 0.95,      # chance of no stock-out during the lead time
-    "review_days": 7,           # orders are placed once a week
-    "healthy_weeks": 6,         # above this many weeks of supply = overstock
+    "safety_weeks": 6,          # safety stock, in weeks of supply: reorder when stock at delivery falls below it
+    "overstock_weeks": 26,      # above this many weeks of supply = overstock; such stock can move to other stores
+    "holding_rate": 0.25,       # yearly holding cost as a share of unit cost, when the workbook gives none (EOQ)
     "horizon_days": 28,         # forecast horizon from Project 1
     "approval_threshold": 1000,  # purchase orders above this many dollars need line-manager approval
     # what the agent may send without a person (admin setting)

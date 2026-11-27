@@ -46,7 +46,8 @@ def skus(rid) -> dict:
         p = pos[pos.item_id == it.item_id].sort_values("status_order")
         out.append({"item_id": it.item_id, "dept": dept.get(it.item_id), "supplier_id": it.supplier_id,
                     "supplier": sup.get(it.supplier_id, it.supplier_id), "unit_cost": it.unit_cost,
-                    "price": price.get(it.item_id, it.unit_price), "lead_time": it.lead_time_days, "moq": it.moq,
+                    "price": price.get(it.item_id, getattr(it, "unit_price", None)),
+                    "lead_time": _lead(p, getattr(it, "lead_time_days", None)), "moq": it.moq,
                     "case_pack": it.case_pack, "sold_per_day": round(float(per_day.get(it.item_id, 0)), 1),
                     "forecast_per_day": round(float(p.avg_daily_forecast.sum()), 1), "on_hand": int(p.on_hand.sum()),
                     "worst": p.status.iloc[0] if len(p) else "NO DATA",
@@ -118,6 +119,13 @@ def stores(rid) -> dict:
     return {"stores": out}
 
 
+def _lead(p, fallback):
+    """Typical lead time in days: the median over the stores (lead times can differ by store)."""
+    if len(p) and "lead_time_days" in p and p.lead_time_days.notna().any():
+        return int(round(float(p.lead_time_days.median())))
+    return int(fallback) if fallback is not None and pd.notna(fallback) else None
+
+
 def suppliers(rid) -> dict:
     t = _tables(rid)
     if t is None:
@@ -131,9 +139,9 @@ def suppliers(rid) -> dict:
         p = po[po.supplier_id == sp.supplier_id] if len(po) else po
         msg = m[(m.kind == "supplier_po") & (m.ref.isin(p.po_id))] if len(p) and len(m) else m.iloc[0:0]
         out.append({"supplier_id": sp.supplier_id, "name": sp.supplier_name, "email": sp.supplier_email,
-                    "contact": getattr(sp, "contact_name", None), "order_cost": sp.order_cost,
-                    "freight_per_unit": sp.freight_per_unit, "items": its.item_id.tolist(),
-                    "lead_time": int(its.lead_time_days.median()) if len(its) else None,
+                    "contact": getattr(sp, "contact_name", None), "order_cost": getattr(sp, "order_cost", None),
+                    "freight_per_unit": getattr(sp, "freight_per_unit", None), "items": its.item_id.tolist(),
+                    "lead_time": _lead(t["positions"][t["positions"].supplier_id == sp.supplier_id], None),
                     "moq": [int(its.moq.min()), int(its.moq.max())] if len(its) else None,
                     "order": ({"po": p.iloc[0].po_id, "units": int(p.iloc[0].units), "total": float(p.iloc[0].total),
                                "delivery": str(p.iloc[0].delivery_date)[:10],

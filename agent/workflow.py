@@ -67,18 +67,21 @@ def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: d
               + (f"; {ms_.get('confirmed')} confirmed by a person" if ms_.get("confirmed") else ""))
     trace.log(rid, "intake", "screen_text", "names and emails checked for hidden instructions: none found")
     trace.log(rid, "stock", "project_stock", f"{len(pos)} item-store positions projected day by day over "
-              f"{params.get('horizon_days', 28)} days with the forecast and its error")
-    trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} reorder, "
+              f"{params.get('horizon_days', 28)} days with the forecast, to the day a new order would arrive")
+    trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} below "
+              f"{params.get('safety_weeks', 6):g} weeks at delivery, "
               f"{summary['ok']} healthy, {summary['overstock']} overstocked, {summary['no_data']} without forecast")
     tr = out["transfers"]
     trace.log(rid, "planner", "plan_transfers", f"{tr.from_store.nunique() if len(tr) else 0} stores send "
-              f"{int(tr.units.sum()) if len(tr) else 0} units of spare stock", ms=t_plan["ms"])
+              f"{int(tr.units.sum()) if len(tr) else 0} units of spare stock"
+              + (f" for ${float(tr.transport_cost.sum()):,.0f} in transport instead of ${float(tr.buy_cost.sum()):,.0f} "
+                 "of buying" if len(tr) and "buy_cost" in tr else ""), ms=t_plan["ms"])
     po_ = out["purchase_orders"]
-    trace.log(rid, "planner", "size_orders", f"{len(po_)} purchase orders, ${summary['po_total']:,.0f}, rounded to case "
-              f"pack and minimum order; {int(po_.needs_manager_approval.sum()) if len(po_) else 0} over the approval limit")
+    trace.log(rid, "planner", "size_orders", f"{len(po_)} purchase orders, ${summary['po_total']:,.0f}; each line max(EOQ, MOQ, gap) "
+              f"in whole cases; {int(po_.needs_manager_approval.sum()) if len(po_) else 0} over the approval limit")
     ov = out["overstock"]
     if len(ov):
-        trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {params.get('healthy_weeks', 6)} weeks "
+        trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {params.get('overstock_weeks', 26):g} weeks "
                   f"after transfers, ${float(ov.excess_value.sum()):,.0f} at cost")
 
     with trace.timed() as t_build:
@@ -515,7 +518,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
     if not can_ship:
         return []
     params = json.loads(store.runs().set_index("id").loc[run_id, "params"])
-    healthy = float(params.get("healthy_weeks", 6)) * 7
+    healthy = float(params.get("overstock_weeks", 26)) * 7
     pos = store.run_table(run_id, "positions")
     planned = store.run_table(run_id, "transfers")
     out = []

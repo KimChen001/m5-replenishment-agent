@@ -1,32 +1,70 @@
-"""Replenishment logic. Deterministic on purpose: every number in a report or an email comes from here.
+"""Replenishment logic, following the team's workflow drawing ("AI Agentic WorkFlow").
+Deterministic on purpose: every number in a report or an email comes from here.
 
 For each item and store:
-  1. project stock day by day over the forecast horizon: stock + arrivals - forecast;
-  2. safety stock = z * daily forecast-error SD * sqrt(lead time);
-  3. CRITICAL if stock runs out before a new order could arrive, REORDER if it falls below
-     safety stock within lead time + review period, OVERSTOCK if stock and pipeline exceed
-     the healthy weeks of supply;
-  4. move excess stock between stores before buying more of the same item;
-  5. order up to (forecast over lead time + review period) + safety stock, rounded up to
-     whole cases and at least the MOQ; then group lines into one purchase order per supplier.
+  1. weekly demand = average daily forecast over the next 28 days x 7;
+     weeks of supply (WOS) = units / weekly demand;
+  2. project stock day by day (on hand + deliveries already on order - forecast; a shelf cannot go
+     below zero, so sales it cannot cover are lost) to the day an order placed today would arrive,
+     using the lead time for this item at this store;
+  3. CRITICAL if the shelf empties before that delivery; REORDER if the projected WOS at delivery is
+     below the safety stock (6 weeks); OVERSTOCK if stock on hand and on order is above 26 weeks;
+     otherwise healthy, no action;
+  4. close the gap back to safety stock in whichever way costs less per unit:
+       a. move stock from another store that holds more than 26 weeks of the item (transport
+          cost between the two stores), when that covers the whole gap or replaces buying;
+       b. order from the supplier: max(EOQ, MOQ, gap), rounded up to whole cases, where
+          EOQ = sqrt(2 x annual demand x ordering cost / holding cost per unit per year) and the
+          cost per unit is the unit cost + freight from the supplier to that store;
+          one purchase order carries many lines, so each line's ordering cost is the supplier's
+          order fee split across the lines that need an order this run;
+  5. group order lines into one purchase order per supplier.
+
+Changes to the drawing: WOS divides by weekly demand (dividing by daily demand gives days), stock
+already on order counts, an order is never smaller than the gap back to safety stock, and the order
+fee in EOQ is shared by the lines of one purchase order.
 """
-from math import ceil, sqrt
-from statistics import NormalDist
+from math import ceil, floor
 
 import numpy as np
 import pandas as pd
 
 from .schema import DEFAULTS
 
+NEEDS = ("CRITICAL", "REORDER")
+
 
 def _f(x, default=0.0):
     return default if x is None or (isinstance(x, float) and np.isnan(x)) or pd.isna(x) else float(x)
 
 
+def _routes(transport: pd.DataFrame | None) -> dict[tuple[str, str], float]:
+    """{(from, to_store): transport cost per unit}; from is a supplier or a store."""
+    if transport is None or transport.empty or not {"from_id", "to_store", "cost_per_unit"} <= set(transport):
+        return {}
+    t = transport.dropna(subset=["from_id", "to_store", "cost_per_unit"])
+    return {(str(a).strip(), str(b).strip()): float(c) for a, b, c in zip(t.from_id, t.to_store, t.cost_per_unit)}
+
+
+def _simulate(on_hand: float, arrivals: np.ndarray, daily: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Stock at the end of each day, and sales lost because the shelf was empty (not back-ordered)."""
+    s, end, lost = on_hand, np.zeros(len(daily)), np.zeros(len(daily))
+    for i, (a, d) in enumerate(zip(arrivals, daily)):
+        s += a
+        sold = min(s, d)
+        lost[i], s = d - sold, s - sold
+        end[i] = s
+    return end, lost
+
+
 def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[str, pd.DataFrame]:
     p = {**DEFAULTS, **(params or {})}
     inv, fc, items, sup = (tables[k].copy() for k in ("inventory", "forecast", "items", "suppliers"))
-    z = NormalDist().inv_cdf(p["service_level"])
+    routes = _routes(tables.get("transport"))
+    stores = set(inv.store_id.astype(str))
+    store_routes = {k: v for k, v in routes.items() if k[0] in stores}
+    safety_w, over_w, rate = float(p["safety_weeks"]), float(p["overstock_weeks"]), float(p["holding_rate"])
+
     snap = pd.Timestamp(inv["snapshot_date"].max()) if "snapshot_date" in inv and inv["snapshot_date"].notna().any() \
         else pd.Timestamp(fc["date"].min()) - pd.Timedelta(days=1)
     fc["date"] = pd.to_datetime(fc["date"])
@@ -34,8 +72,10 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     days = pd.date_range(snap + pd.Timedelta(days=1), periods=p["horizon_days"])
     grid = fc.pivot_table(index=["item_id", "store_id"], columns="date", values="forecast_units", aggfunc="sum") \
         .reindex(columns=days).fillna(0.0)
-    sd = fc.groupby(["item_id", "store_id"])["error_sd"].first() if "error_sd" in fc else None
     items = items.set_index("item_id")
+    sup = sup.set_index("supplier_id")
+    first = lambda mask: days[np.argmax(mask)] if mask.any() else pd.NaT
+
     rows = []
     for _, r in inv.iterrows():
         key = (r.item_id, r.store_id)
@@ -44,45 +84,62 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
                          "reason": "no forecast" if key not in grid.index else "item not in item master"})
             continue
         it = items.loc[r.item_id]
+        sid = it.supplier_id
+        s = sup.loc[sid] if sid in sup.index else pd.Series(dtype=object)
         daily = grid.loc[key].to_numpy()
-        avg = daily.mean()
-        lt = _f(it.lead_time_days, 7.0)
-        sigma = _f(sd.get(key) if sd is not None else None, sqrt(max(avg, 0.25)))
-        ss = z * sigma * sqrt(lt)
+        avg = float(daily.mean())
+        week = avg * 7
+        lt = _f(r.get("lead_time_days"), np.nan)
+        lt = lt if lt > 0 else _f(it.get("lead_time_days"), 7.0)
         on_hand, on_order = _f(r.on_hand), _f(r.get("on_order"))
         eta = pd.Timestamp(r.get("on_order_eta")) if on_order and pd.notna(r.get("on_order_eta")) \
             else snap + pd.Timedelta(days=lt)
-        arrivals = np.where(days == eta.normalize(), on_order, 0.0)
-        stock = on_hand + np.cumsum(arrivals - daily)
-        first = lambda mask: days[np.argmax(mask)] if mask.any() else pd.NaT
-        out_day, low_day = first(stock < 0), first(stock < ss)
-        arrive_new = snap + pd.Timedelta(days=ceil(lt))
-        protect = snap + pd.Timedelta(days=ceil(lt) + p["review_days"])
-        n_cover = min(len(days), ceil(lt) + p["review_days"])
-        target = daily[:n_cover].sum() + ss
+        arrivals = np.where(days == max(eta.normalize(), days[0]), on_order, 0.0)
+        end, lost = _simulate(on_hand, arrivals, daily)
+
+        n = max(0, ceil(lt) - 1)                       # whole days of sales before a new order arrives
+        if n <= len(days):
+            left = end[n - 1] if n else on_hand
+            short = float(lost[:n].sum())
+        else:                                          # lead time beyond the forecast: carry the average on
+            extra = avg * (n - len(days))
+            left, short = max(end[-1] - extra, 0.0), float(lost.sum()) + max(extra - end[-1], 0.0)
+        safety, over_line = safety_w * week, over_w * week
         position = on_hand + on_order
-        healthy = p["healthy_weeks"] * 7 * avg
-        before_new = stock[days < arrive_new]
-        short_units = max(0.0, -before_new.min()) if before_new.size else 0.0
-        if pd.notna(out_day) and out_day < arrive_new:
+        gap = max(0.0, safety - left)
+        if week <= 0:
+            status = "OVERSTOCK" if position > 0 else "OK"   # no demand expected: all of it is spare
+        elif short > 1e-6:
             status = "CRITICAL"
-        elif pd.notna(low_day) and low_day <= protect:
+        elif left < safety:
             status = "REORDER"
-        elif position > healthy and avg > 0:
+        elif position > over_line:
             status = "OVERSTOCK"
         else:
             status = "OK"
+
+        unit_cost = _f(it.unit_cost)
+        hold = _f(it.get("holding_cost"), 0.0) or rate * unit_cost
+        order_cost = _f(s.get("order_cost"))
+        freight = routes.get((str(sid), str(r.store_id)), _f(s.get("freight_per_unit")))
+        price = _f(it.get("unit_price"), unit_cost / 0.754)
         rows.append({
-            "item_id": r.item_id, "store_id": r.store_id, "supplier_id": it.supplier_id, "status": status,
+            "item_id": r.item_id, "store_id": r.store_id, "supplier_id": sid, "status": status,
             "on_hand": on_hand, "on_order": on_order, "avg_daily_forecast": round(avg, 2),
+            "weekly_forecast": round(week, 2),
             "days_of_supply": round(on_hand / avg, 1) if avg > 0 else np.inf,
-            "safety_stock": round(ss, 1), "lead_time_days": lt,
-            "stockout_date": out_day, "below_safety_date": low_day,
-            "need_units": round(max(0.0, target - position), 1),
-            "excess_units": float(np.floor(max(0.0, position - healthy))),
-            "short_units_before_order": round(short_units, 1),
-            "unit_cost": _f(it.unit_cost), "unit_price": _f(it.get("unit_price"), _f(it.unit_cost) / 0.754),
+            "weeks_of_supply": round(position / week, 1) if week > 0 else np.inf,
+            "weeks_at_delivery": round(left / week, 1) if week > 0 else np.inf,
+            "stock_at_delivery": round(left, 1),
+            "safety_stock": round(safety, 1), "lead_time_days": lt,
+            "stockout_date": first(lost > 1e-6), "below_safety_date": first(end < safety) if week > 0 else pd.NaT,
+            "need_units": round(gap, 1) if status in NEEDS else 0.0,
+            "excess_units": float(floor(max(0.0, position - over_line))) if status == "OVERSTOCK" else 0.0,
+            "short_units_before_order": round(short, 1),
+            "unit_cost": unit_cost, "unit_price": price, "holding_cost": round(hold, 4),
             "case_pack": int(_f(it.get("case_pack"), 1)) or 1, "moq": int(_f(it.moq, 1)),
+            "order_fee": order_cost, "freight_unit": round(freight, 4), "buy_unit_cost": round(unit_cost + freight, 4),
+            "lost_sales_risk": round(short * price, 2),
         })
     pos = pd.DataFrame(rows)
     ok = pos[pos.status != "NO DATA"].copy()
@@ -91,53 +148,81 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         return {"snapshot": pd.DataFrame({"snapshot_date": [snap.date()]}), "positions": pos,
                 "order_lines": empty, "purchase_orders": empty, "transfers": empty, "overstock": empty}
 
-    # 4. transfers: excess in one store covers need in another store for the same item
+    # EOQ per line: the supplier's order fee is shared by the lines that need an order
+    lines_needing = ok[ok.status.isin(NEEDS)].groupby("supplier_id").size()
+    ok["order_cost_share"] = (ok.order_fee / ok.supplier_id.map(lines_needing).fillna(1).clip(lower=1)).round(2)
+    d = ok.avg_daily_forecast * 365
+    ok["eoq"] = np.where((ok.holding_cost > 0) & (ok.order_cost_share > 0) & (d > 0),
+                         np.sqrt(2 * d * ok.order_cost_share / ok.holding_cost.where(ok.holding_cost > 0, 1)), 0.0).round(1)
+
+    # 4a. move spare stock (above the overstock line) where it is cheaper than buying
     transfers = []
     ok["transfer_in"] = 0.0
-    give = ok[ok.excess_units > 0].set_index(["item_id", "store_id"]).excess_units.to_dict()
-    for i, r in ok[ok.status.isin(["CRITICAL", "REORDER"])].sort_values("status").iterrows():
-        need = r.need_units
-        for (item, store), spare in list(give.items()):
-            if item != r.item_id or store == r.store_id or spare <= 0 or need <= 0:
+    give = {(a, b): e for a, b, e in zip(ok.item_id, ok.store_id, ok.excess_units) if e >= 2}
+    order = ok[ok.status.isin(NEEDS)].assign(_rank=lambda d: (d.status != "CRITICAL").astype(int)) \
+        .sort_values(["_rank", "lost_sales_risk", "need_units"], ascending=[True, False, False])
+    for i, r in order.iterrows():
+        gap = r.need_units
+        if gap <= 0:
+            continue
+        donors = []
+        for (item, frm), spare in give.items():
+            if item != r.item_id or frm == r.store_id or spare < 2:
                 continue
-            q = float(np.floor(min(spare, need)))
+            cost = store_routes.get((str(frm), str(r.store_id))) if store_routes else 0.0
+            if cost is None or cost >= r.buy_unit_cost:        # no route, or buying is cheaper
+                continue
+            donors.append((cost, frm))
+        if not donors:
+            continue
+        avail = sum(floor(give[(r.item_id, frm)]) for _, frm in donors)
+        smallest_order = max(r.eoq, r.moq)
+        # covering the whole gap avoids an order; otherwise move only what an order would not cover anyway
+        want = ceil(gap) if avail >= ceil(gap) else floor(max(0.0, gap - smallest_order))
+        for cost, frm in sorted(donors):
+            q = float(min(floor(give[(r.item_id, frm)]), want))
             if q < 2:                                    # not worth a truck stop
                 continue
-            transfers.append({"item_id": item, "from_store": store, "to_store": r.store_id, "units": q,
-                              "value": round(q * r.unit_cost, 2)})
-            give[(item, store)] -= q
-            need -= q
+            transfers.append({"item_id": r.item_id, "from_store": frm, "to_store": r.store_id, "units": q,
+                              "value": round(q * r.unit_cost, 2), "cost_per_unit": cost,
+                              "transport_cost": round(q * cost, 2),
+                              "buy_cost": round(q * r.buy_unit_cost, 2)})
+            give[(r.item_id, frm)] -= q
+            want -= q
             ok.loc[i, "transfer_in"] += q
+            if want < 2:
+                break
     ok["excess_after_transfers"] = [max(0.0, give.get((a, b), e)) if e > 0 else 0.0
                                     for a, b, e in zip(ok.item_id, ok.store_id, ok.excess_units)]
 
-    # 5. order quantities
+    # 4b. order quantities: max(EOQ, MOQ, gap), whole cases
     def qty(r):
-        if r.status not in ("CRITICAL", "REORDER"):
-            return 0
-        raw = r.need_units - r.transfer_in
-        if raw < 1:                                      # transfers covered it
-            return 0
-        return int(max(ceil(raw / r.case_pack) * r.case_pack, r.moq))
-    ok["order_units"] = ok.apply(qty, axis=1)
+        if r.status not in NEEDS:
+            return 0, ""
+        rest = r.need_units - r.transfer_in
+        if rest <= 0 or (r.transfer_in > 0 and rest < 1):   # the transfer covered it
+            return 0, ""
+        basis = max((r.eoq, "EOQ"), (float(r.moq), "MOQ"), (rest, "gap"))
+        return int(ceil(basis[0] / r.case_pack) * r.case_pack), basis[1]
+    q = ok.apply(qty, axis=1, result_type="expand")
+    ok["order_units"], ok["order_basis"] = q[0].astype(int), q[1]
     ok["order_value"] = (ok.order_units * ok.unit_cost).round(2)
-    healthy_units = DEFAULTS["healthy_weeks"] * 7 * ok.avg_daily_forecast
-    ok["moq_overstock"] = (ok.order_units > 0) & (ok.on_hand + ok.on_order + ok.order_units > healthy_units)
-    ok["moq_note"] = np.where((ok.order_units > 0) & (ok.moq > 3 * (ok.need_units - ok.transfer_in)),
-                              "MOQ " + ok.moq.astype(str) + " units vs need "
-                              + (ok.need_units - ok.transfer_in).round(0).astype(int).astype(str), "")
-    ok["lost_sales_risk"] = (ok.short_units_before_order * ok.unit_price).round(2)
+    over_units = over_w * ok.weekly_forecast
+    ok["moq_overstock"] = (ok.order_units > 0) & (ok.on_hand + ok.on_order + ok.transfer_in + ok.order_units > over_units)
+    rest = (ok.need_units - ok.transfer_in).clip(lower=0)
+    ok["moq_note"] = np.where((ok.order_units > 0) & (ok.moq > 3 * rest) & (ok.order_basis == "MOQ"),
+                              "MOQ " + ok.moq.astype(str) + " units vs need " + rest.round(0).astype(int).astype(str), "")
     ok["excess_value"] = (ok.excess_after_transfers * ok.unit_cost).round(2)
 
+    # 5. one purchase order per supplier
     lines = ok[ok.order_units > 0]
-    sup = sup.set_index("supplier_id")
     pos_rows = []
     for sid, g in lines.groupby("supplier_id"):
         s = sup.loc[sid] if sid in sup.index else pd.Series(dtype=object)
         units = int(g.order_units.sum())
         merch = round(float(g.order_value.sum()), 2)
         fee = _f(s.get("order_cost"))
-        freight = round(units * _f(s.get("freight_per_unit")), 2)
+        freight = round(float((g.order_units * g.freight_unit).sum()), 2)
         total = round(merch + fee + freight, 2)
         pos_rows.append({"po_id": f"PO-{snap:%Y%m%d}-{sid}", "supplier_id": sid,
                          "supplier_name": s.get("supplier_name", sid), "supplier_email": s.get("supplier_email"),

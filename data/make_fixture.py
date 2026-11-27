@@ -2,12 +2,13 @@
 
 Until data prep delivers the team's dummy inventory, this gives the agent a realistic
 input: 24 California FOODS items in 3 stores, the 28-day XGBoost M3 forecast made on
-2016-03-31 (d_1889), and invented stock, supplier and contact data.
+2016-03-31 (d_1889), and invented stock, supplier, cost and contact data. Stock levels are spread
+around the team's thresholds (6 weeks of safety stock, overstock above 26 weeks).
 
     python data/make_fixture.py <M5 folder> <test_predictions.csv.gz> [contact email]
 
 Writes data/demo_clean.xlsx (canonical names) and data/demo_messy.xlsx (renamed sheets
-and columns, lead time in weeks) for the field-matching tests.
+and columns, lead times in weeks) for the field-matching tests.
 """
 import sys
 from pathlib import Path
@@ -47,11 +48,12 @@ sd = (hist.assign(err=hist.y - hist.xgb_M3_full).groupby(["item_id", "store_id"]
       .round(2).rename("error_sd").reset_index())
 forecast = forecast.merge(sd, on=["item_id", "store_id"])
 
-# stock: a mix of low, healthy and excess positions
+# stock: a mix of positions that run out, fall below 6 weeks, are healthy, or hold more than 26 weeks
 avg = forecast.groupby(["item_id", "store_id"]).forecast_units.mean().reset_index()
 scenario = rng.choice(["low", "healthy", "excess"], size=len(avg), p=[0.3, 0.45, 0.25])
-dos = np.where(scenario == "low", rng.uniform(1, 5, len(avg)),
-               np.where(scenario == "healthy", rng.uniform(12, 30, len(avg)), rng.uniform(48, 90, len(avg))))
+low_dos = np.where(rng.random(len(avg)) < 0.4, rng.uniform(1, 4, len(avg)), rng.uniform(12, 35, len(avg)))
+dos = np.where(scenario == "low", low_dos,
+               np.where(scenario == "healthy", rng.uniform(50, 160, len(avg)), rng.uniform(200, 320, len(avg))))
 inv = avg[["item_id", "store_id"]].copy()
 inv["on_hand"] = np.round(avg.forecast_units * dos).astype(int)
 has_po = rng.random(len(avg)) < 0.2
@@ -75,6 +77,11 @@ it["unit_cost"] = (it.unit_price * 0.754).round(2)
 it["case_pack"] = rng.choice([6, 12, 24], size=len(it))
 it["moq"] = it.case_pack * rng.choice([1, 2, 4], size=len(it))
 it["lead_time_days"] = it.supplier_id.map(lead)
+# yearly holding cost per unit: chilled and fresh lines cost more to hold
+it["holding_cost"] = (it.unit_cost * it.supplier_id.map({"SUP-A": 0.30, "SUP-B": 0.20, "SUP-C": 0.25})).round(3)
+# lead time by item and store: farther stores take a day or two longer
+inv["lead_time_days"] = inv.item_id.map(it.set_index("item_id").lead_time_days) + inv.store_id.map(
+    {"CA_1": 0, "CA_2": 1, "CA_3": 2})
 
 sup = pd.DataFrame({
     "supplier_id": ["SUP-A", "SUP-B", "SUP-C"],
@@ -92,24 +99,36 @@ con = pd.DataFrame({
     "email": [EMAIL or f"{n}@example.com" for n in ("store-ca1", "store-ca2", "store-ca3", "manager", "merch")],
 })
 
-tables = {"inventory": inv, "forecast": forecast, "items": it, "suppliers": sup, "contacts": con}
+# transport cost per unit: supplier to store (order freight) and store to store (transfers)
+store_factor = {"CA_1": 1.0, "CA_2": 1.2, "CA_3": 0.9}
+lanes = [{"from_id": r.supplier_id, "to_store": st, "cost_per_unit": round(r.freight_per_unit * f, 3)}
+         for r in sup.itertuples() for st, f in store_factor.items()]
+between = {("CA_1", "CA_2"): 0.25, ("CA_1", "CA_3"): 0.35, ("CA_2", "CA_3"): 0.30}
+lanes += [{"from_id": a, "to_store": b, "cost_per_unit": c} for (x, y), c in between.items() for a, b in ((x, y), (y, x))]
+transport = pd.DataFrame(lanes)
+
+tables = {"inventory": inv, "forecast": forecast, "items": it, "suppliers": sup, "contacts": con,
+          "transport": transport}
 with pd.ExcelWriter(OUT / "demo_clean.xlsx") as xw:
     for name, df in tables.items():
         df.to_excel(xw, sheet_name=name, index=False)
 
 # the same data as a different team might send it
 messy = {
-    "Stock Count": inv.rename(columns={"item_id": "SKU", "store_id": "Store #", "on_hand": "Qty On Hand",
-                                       "on_order": "Open PO Qty", "on_order_eta": "ETA", "snapshot_date": "As Of"}),
+    "Stock Count": inv.assign(lead_time_days=inv.lead_time_days / 7).rename(columns={
+        "item_id": "SKU", "store_id": "Store #", "on_hand": "Qty On Hand", "on_order": "Open PO Qty", "on_order_eta": "ETA",
+        "snapshot_date": "As Of", "lead_time_days": "Store LT (weeks)"}),
     "Demand Fcst": forecast.rename(columns={"item_id": "Item", "store_id": "Location", "date": "Day",
                                             "forecast_units": "Fcst Units", "error_sd": "Forecast Std"}),
     "Item Master": it.assign(lead_time_days=it.lead_time_days / 7).rename(columns={
         "item_id": "Article", "supplier_id": "Vendor", "unit_cost": "Cost/Unit", "unit_price": "Retail Price",
-        "moq": "Min Order Qty", "case_pack": "Pack Size", "lead_time_days": "LT (weeks)"}),
+        "moq": "Min Order Qty", "case_pack": "Pack Size", "lead_time_days": "LT (weeks)",
+        "holding_cost": "Carrying Cost $/yr"}),
     "Vendors": sup.rename(columns={"supplier_id": "Vendor ID", "supplier_name": "Vendor Name",
                                    "supplier_email": "PO Email", "contact_name": "Attn", "order_cost": "PO Fee",
                                    "freight_per_unit": "Freight $/unit"}),
     "People": con.rename(columns={"role": "Team", "store_id": "Site", "name": "Full Name", "email": "E-mail"}),
+    "Freight Lanes": transport.rename(columns={"from_id": "Ship From", "to_store": "Ship To", "cost_per_unit": "$/unit"}),
 }
 with pd.ExcelWriter(OUT / "demo_messy.xlsx") as xw:
     for name, df in messy.items():

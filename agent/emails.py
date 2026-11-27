@@ -124,15 +124,18 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             addr, name = contact("store_team", frm)
             t = pd.DataFrame({"Item": g.item_id, "Send to": g.to_store, "Units": g.units.astype(int),
                               "Value": g.value.map(money)})
+            cost = float(g.transport_cost.sum()) if "transport_cost" in g else 0.0
+            buy = float(g.buy_cost.sum()) if "buy_cost" in g else 0.0
             h, tt = table(t)
             f3 = {"from_store": frm, "to_stores": sorted(g.to_store.unique().tolist()), "units": int(g.units.sum()),
-                  "value": float(g.value.sum()), "lines": len(g)}
+                  "value": float(g.value.sum()), "lines": len(g), "transport_cost": round(cost, 2),
+                  "buy_cost": round(buy, 2)}
             drafts.append(dict(
                 kind="transfer", ref=f"TR-{snap.replace('-', '')}-{frm}", recipient_role="store_team", to_addr=addr,
                 to_name=name, facts=f3, table_html=h, table_text=tt, needs_manager=True,
                 subject=f"{frm}: please transfer {f3['units']} units to {', '.join(f3['to_stores'])}",
                 opening=(f"Hi {name},\n\n{frm} holds more of these items than it will sell in the next "
-                         f"{params['healthy_weeks']} weeks, while {', '.join(f3['to_stores'])} is running short. "
+                         f"{params['overstock_weeks']:g} weeks, while {', '.join(f3['to_stores'])} is running short. "
                          f"Please send the units below."),
                 closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team"))
 
@@ -140,17 +143,17 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
         addr, name = contact("merchandising")
         o = over.sort_values("excess_value", ascending=False)
         t = pd.DataFrame({"Store": o.store_id, "Item": o.item_id, "On hand": o.on_hand.astype(int),
-                          "Weeks of supply": (o.days_of_supply / 7).round(1),
+                          "Weeks of supply": (o.weeks_of_supply if "weeks_of_supply" in o else o.days_of_supply / 7).round(1),
                           "Excess units": o.excess_after_transfers.astype(int), "Excess at cost": o.excess_value.map(money)})
         h, tt = table(t)
-        f4 = {"rows": len(o), "excess_value": float(o.excess_value.sum()), "weeks": params["healthy_weeks"]}
+        f4 = {"rows": len(o), "excess_value": float(o.excess_value.sum()), "weeks": params["overstock_weeks"]}
         drafts.append(dict(
             kind="overstock_plan", ref=f"OS-{snap.replace('-', '')}", recipient_role="merchandising", to_addr=addr,
             to_name=name, facts=f4, table_html=h, table_text=tt, needs_manager=True,
-            subject=f"Overstock: {len(o)} item-store positions, {money(f4['excess_value'])} above {params['healthy_weeks']} weeks of supply",
-            opening=(f"Hi {name},\n\nThe positions below hold more than {params['healthy_weeks']} weeks of supply after "
-                     f"store-to-store transfers, {money(f4['excess_value'])} at cost in total. Please propose a markdown "
-                     f"or promotion for each."),
+            subject=f"Overstock: {len(o)} item-store positions, {money(f4['excess_value'])} above {params['overstock_weeks']:g} weeks of supply",
+            opening=(f"Hi {name},\n\nThe positions below hold more than {params['overstock_weeks']:g} weeks of supply after "
+                     f"store-to-store transfers, {money(f4['excess_value'])} at cost in total. Please propose a markdown, "
+                     f"a promotion or another store that could sell them, for each."),
             closing="Thanks,\nReplenishment team"))
 
     addr, name = contact("manager")

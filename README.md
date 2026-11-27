@@ -9,8 +9,8 @@ A web platform that reads a store team's stock workbook, flags items that will r
 | Sub-agent | Does | Human checkpoint |
 |---|---|---|
 | Intake | Reads the workbook, matches columns (saved layouts, rules, LLM), screens names for hidden instructions | Unsure columns wait for one click |
-| Stock | Projects stock day by day per item and store with the forecast and its error | — |
-| Planner | Spare stock between stores first, then orders rounded to case and minimum; covers supplier shortfalls | Transfers and large orders need the line manager |
+| Stock | Projects stock day by day per item and store to the day a new order would arrive; flags below 6 weeks of supply at delivery and above 26 weeks | — |
+| Planner | Moves stock from overstocked stores when that costs less than buying; orders max(EOQ, MOQ, gap) in whole cases; covers supplier shortfalls | Transfers and large orders need the line manager |
 | Writer | Code builds every email; the LLM words it; a check rejects any number not in the plan | — |
 | Your rules | Sends what the admin allows (store notices, notes to the manager, orders under a limit) | Everything else goes to the operator, then the line manager when needed |
 | Reply | Reads supplier replies, updates the order, drafts follow-ups | Answers to suppliers are written by a person |
@@ -42,11 +42,11 @@ flowchart LR
 | Step | What decides | Why |
 |---|---|---|
 | Field matching | A saved mapping if this file layout was confirmed before; otherwise rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent; a layout is confirmed once, then reused |
-| Stock-outs, reorders, overstock, order sizes, transfers, costs | Code (`agent/engine.py`): stock projection, safety stock = z × forecast-error SD × √lead time, order-up-to with MOQ and case rounding, 6 weeks of supply as the overstock line | Every number in an email is reproducible |
+| Stock-outs, reorders, overstock, order sizes, transfers, costs | Code (`agent/engine.py`), following the team's workflow drawing: weeks of supply = units ÷ average weekly forecast (next 4 weeks); reorder when stock at delivery is below 6 weeks, overstock above 26 weeks; close the gap by moving stock from a store above 26 weeks (store-to-store transport cost) or by ordering max(EOQ, MOQ, gap) (unit cost + supplier freight), whichever costs less per unit | Every number in an email is reproducible |
 | Email wording | The LLM writes subject, opening and closing; code writes the tables; any number not in the plan sends the draft back to the template | The LLM cannot change a quantity or a date |
 | Supplier replies | The LLM extracts the intent, a new date, quantity changes and any question; code checks the date and that items are on the order | One reply can carry several things: each gets its own follow-up (store update, note to the manager, answer for a person to write) |
 | What goes out without a person | Admin rules (`auto_reason` in `agent/workflow.py`): store notices, notes to the line manager, purchase orders up to a limit capped at the approval threshold; every automatic send is logged with the rule that allowed it | Routine messages do not wait; money and commitments still need a person |
-| Supplier ships less | Code finds the store with the most stock above the healthy weeks of supply for that item and drafts a transfer, which needs approval | The agent proposes the fix, a person decides |
+| Supplier ships less | Code finds the store with the most stock above the overstock line for that item and drafts a transfer, which needs approval | The agent proposes the fix, a person decides |
 
 ## Roles
 
@@ -54,7 +54,7 @@ flowchart LR
 |---|---|---|
 | Operator | Upload, confirm fields, run the agent, reword drafts, approve or reject, answer suppliers | Send anything over the threshold; change a number in a plan draft; approve at the manager step |
 | Line manager | Approve and send, or return with a comment | Edit quantities; approve an item they submitted |
-| Admin | Users, roles, service level, review period, weeks of supply, approval threshold, what the agent may send on its own | — |
+| Admin | Users, roles, safety-stock and overstock weeks, holding-cost rate, approval threshold, what the agent may send on its own | — |
 
 Store delivery notices wait until their purchase order has been sent. Every action is in the audit log. Users sign in with their email or username and can change their own password; admins can deactivate accounts.
 
@@ -85,7 +85,9 @@ python seed_users.py <operator pw> <manager pw> <admin pw> [manager email]
 streamlit run app.py
 ```
 
-Sign in as the operator and click **Use demo (clean)** or **Use demo (messy)**. The demo workbook (`data/demo_clean.xlsx`, rebuilt by `data/make_fixture.py`) holds 24 California FOODS items in 3 stores with the forecast made on 2016-03-31; stock, suppliers and contacts are invented. Without an LLM key the platform still runs on rules and templates.
+Sign in as the operator and click **Use demo (clean)** or **Use demo (messy)**. The demo workbook (`data/demo_clean.xlsx`, rebuilt by `data/make_fixture.py`) holds 24 California FOODS items in 3 stores with the forecast made on 2016-03-31; stock, suppliers, costs and contacts are invented. Without an LLM key the platform still runs on rules and templates.
+
+**Dummy data.** `data/dummy_data_template.xlsx` (rebuilt from the schema by `data/make_template.py`) has one sheet per table with the headers, a grey example row and a README sheet explaining every column. The optional `transport` sheet lists cost per unit by route: supplier to store (order freight) and store to store (transfers); once it has store-to-store rows, only those pairs can transfer. Lead time can be given per item and store in the inventory sheet, and a yearly holding cost per unit in the items sheet.
 
 **Real email.** Create a Gmail account for the agent, turn on 2-step verification and create an app password. Then, signed in as an admin, open Settings → Email → Connect Gmail: the app logs in once to check the password and switches to live (saved in `data/.mail.json`, git-ignored). Add a test inbox there for the demo and every email goes to it, labelled with who it was for. On a host without a disk, set `SMTP_USER`, `SMTP_PASSWORD` and `DRY_RUN=0` instead. The same credentials read replies over IMAP: the API checks the mailbox every minute (`MAIL_POLL_SECONDS`), and the Inbox has a Check now button. Only mail that points at a purchase order we sent (In-Reply-To header or PO number) or comes from an address we wrote to becomes a supplier message; Google's own notices are skipped.
 
@@ -98,7 +100,7 @@ Sign in as the operator and click **Use demo (clean)** or **Use demo (messy)**. 
 | Test | Result |
 |---|---|
 | Field matching, 20 renamed workbooks (about 580 field decisions per mode) | Rules + LLM right without any human step 90%, rules only 83%; silent wrong matches 0% in both; the 2 workbooks missing a required column blocked in both modes |
-| Planning logic, 10 hand-checked scenarios | 10 of 10 |
+| Planning logic, 16 hand-checked scenarios (weeks of supply, EOQ / MOQ / gap, transfer vs buy, store lead times) | 16 of 16 |
 | Email wording, 48 drafts | LLM wording passed the number check 100% |
 | Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; blocked at upload after it |
 | Supplier replies, 27 labelled (incl. Chinese, replies with a shortfall, a new date and a question at once, and an injected instruction) | LLM everything right 100%; keyword rules 63% |
@@ -108,7 +110,7 @@ The report also lists the problems the evaluation and end-to-end testing found a
 ## Limitations
 
 - Stock, suppliers and contacts are invented; quantities are only as good as the forecast and the uploaded stock count.
-- Safety stock assumes normally distributed forecast errors and fixed lead times; no supplier capacity or shelf space limits.
+- Safety stock is a fixed number of weeks of supply for every item, not tied to forecast error; lead times are fixed; EOQ shares the order fee across the lines of one order; no supplier capacity or shelf space limits.
 - The LLM can still word an email awkwardly; the reviewer reads every draft. The number check does not catch a wrong *word* (e.g. "Tuesday" for a date), only numbers.
 - One Gmail inbox and a single SQLite file: fine for a pilot, not for many users at once.
 

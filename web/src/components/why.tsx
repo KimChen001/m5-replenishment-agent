@@ -10,15 +10,28 @@ const Chip = ({ children, strong }: { children: React.ReactNode; strong?: boolea
 );
 const B = ({ children }: { children: React.ReactNode }) => <b className="text-ink font-medium">{children}</b>;
 
+const BASIS: Record<string, string> = { EOQ: "EOQ", MOQ: "minimum order", gap: "gap to safety stock" };
+
 function PoStep({ s }: { s: Step }) {
+  if (s.weeks_at_delivery == null && s.per_week == null) {   // plans made before the weeks-of-supply rules
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-mute">
+        <span className="text-ink font-medium w-full sm:w-auto sm:min-w-[150px]">{s.item} · {s.store}</span>
+        <Chip><B>{s.days_left ?? "–"}</B> days left</Chip><span>vs</span>
+        <Chip><B>{s.lead_time}</B> days to deliver</Chip><span>→</span>
+        <Chip strong>order {s.order}</Chip>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-mute">
       <span className="text-ink font-medium w-full sm:w-auto sm:min-w-[150px]">{s.item} · {s.store}</span>
       <Chip><B>{s.on_hand}</B> on hand{Number(s.on_order) ? <> + <B>{s.on_order}</B> on order</> : null}</Chip><span>÷</span>
-      <Chip><B>{s.per_day}</B> sold / day</Chip><span>=</span>
-      <Chip><B>{s.days_left ?? "–"}</B> days left</Chip><span>vs</span>
-      <Chip><B>{s.lead_time}</B> days to deliver</Chip><span>→</span>
+      <Chip><B>{s.per_week}</B> sold / week</Chip><span>→</span>
+      <Chip><B>{s.weeks_at_delivery ?? "–"}</B> weeks left when an order arrives in <B>{s.lead_time}</B> days</Chip><span>&lt;</span>
+      <Chip><B>{s.safety_weeks}</B> weeks safety stock</Chip><span>→</span>
       <Chip strong>{Number(s.transfer_in) ? `move ${s.transfer_in} in + ` : ""}order {s.order}</Chip>
+      <span className="text-[12px]">largest of EOQ {s.eoq}, minimum {s.moq}, gap {s.gap}{s.basis ? ` · set by ${BASIS[String(s.basis)] ?? s.basis}` : ""}</span>
       {Number(s.risk) > 0 && <span className="text-risk-700">{money(Number(s.risk))} at risk</span>}
       {s.note && <span className="text-warn-700">{s.note}</span>}
     </div>
@@ -30,8 +43,10 @@ function TransferStep({ s }: { s: Step }) {
     <div className="flex flex-wrap items-center gap-1.5 text-mute">
       <span className="text-ink font-medium min-w-[110px]">{s.item}</span>
       <Chip>{s.from} holds <B>{s.from_weeks ?? "–"}</B> weeks</Chip><span>·</span>
-      <Chip>{s.to} has <B>{s.to_days ?? "–"}</B> days left</Chip><span>→</span>
+      {s.to_weeks != null ? <Chip>{s.to} has <B>{s.to_weeks}</B> weeks at delivery</Chip>
+        : <Chip>{s.to} has <B>{s.to_days ?? "–"}</B> days left</Chip>}<span>→</span>
       <Chip strong>move {s.units}</Chip>
+      {s.buy_cost != null && <span className="text-[12px]">transport {money(Number(s.transport_cost))} vs buying {money(Number(s.buy_cost))}</span>}
     </div>
   );
 }

@@ -255,7 +255,7 @@ def page_plan():
     c[0].metric("Run out before delivery", int((pos.status == "CRITICAL").sum()))
     c[1].metric("Need reorder", int((pos.status == "REORDER").sum()))
     c[2].metric("Overstocked", int((pos.status == "OVERSTOCK").sum()),
-                help=f"Above {store.settings().get('healthy_weeks', 6):g} weeks of supply. Store-to-store transfers use "
+                help=f"Above {store.settings().get('overstock_weeks', 26):g} weeks of supply. Store-to-store transfers use "
                      f"some of this stock; the overstock plan lists the {len(ov)} positions still over after transfers.")
     c = st.columns(3)
     c[0].metric("Purchase orders", len(pos_))
@@ -667,15 +667,15 @@ def page_admin():
     s = store.settings()
     with st.form("settings"):
         c = st.columns(4)
-        sl = c[0].slider("Service level", 0.80, 0.99, float(s["service_level"]), 0.01)
-        rd = c[1].number_input("Review period (days)", 1, 28, int(s["review_days"]))
-        hw = c[2].number_input("Healthy weeks of supply", 1, 26, int(s["healthy_weeks"]))
+        sl = c[0].number_input("Safety stock (weeks)", 1, 26, int(s["safety_weeks"]))
+        rd = c[1].number_input("Overstock above (weeks)", 2, 104, int(s["overstock_weeks"]))
+        hw = c[2].number_input("Holding cost (% of unit cost a year)", 1, 100, int(round(s["holding_rate"] * 100)))
         th = c[3].number_input("PO approval threshold ($)", 0, 100000, int(s["approval_threshold"]), 100)
         if st.form_submit_button("Save settings"):
-            for k, v in {"service_level": sl, "review_days": rd, "healthy_weeks": hw, "approval_threshold": th}.items():
+            for k, v in {"safety_weeks": sl, "overstock_weeks": rd, "holding_rate": hw / 100, "approval_threshold": th}.items():
                 store.save_setting(k, v)
-            store.log(user, "changed settings", detail=json.dumps({"service_level": sl, "review_days": rd,
-                                                                   "healthy_weeks": hw, "approval_threshold": th}))
+            store.log(user, "changed settings", detail=json.dumps({"safety_weeks": sl, "overstock_weeks": rd,
+                                                                   "holding_rate": hw / 100, "approval_threshold": th}))
             st.success("Saved. New runs use these settings.")
 
 

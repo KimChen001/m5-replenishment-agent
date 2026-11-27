@@ -778,7 +778,8 @@ def run(body: RunReq, user=Depends(current_user)):
     if mj["blocked"]:
         return {"run": None, "mapping": mj}
     for t, tm in maps.items():
-        store.save_profile(t, tm.sheet, tm.headers, {m.field: m.column for m in tm.matches}, user["username"])
+        if tm.sheet:
+            store.save_profile(t, tm.sheet, tm.headers, {m.field: m.column for m in tm.matches}, user["username"])
     stats = map_summary(maps).method.value_counts().to_dict()
     rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
                              use_llm=llm.available(), mapping_stats=stats, intake={"ms": t_map["ms"]})
@@ -948,9 +949,9 @@ class Rules(BaseModel):
     auto_store_notices: int | None = None
     auto_internal: int | None = None
     auto_po_limit: float | None = None
-    service_level: float | None = None
-    review_days: int | None = None
-    healthy_weeks: float | None = None
+    safety_weeks: float | None = None
+    overstock_weeks: float | None = None
+    holding_rate: float | None = None
     approval_threshold: float | None = None
     auto_enabled: int | None = None
     keep_months: int | None = None

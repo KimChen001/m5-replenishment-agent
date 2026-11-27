@@ -11,7 +11,7 @@ import pandas as pd
 from . import brief, store
 from .engine import plan as make_plan
 
-TABLES = ("inventory", "forecast", "items", "suppliers", "contacts")
+TABLES = ("inventory", "forecast", "items", "suppliers", "contacts", "transport")
 
 
 def _run(run_id=None) -> int:
@@ -81,7 +81,7 @@ def find_positions(status=None, store_id=None, item_id=None, sort_by="sales_at_r
                                           "Moved in", "Ordered", "Sales at risk $"], rows)}
 
 
-def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, service_level=None, store_id=None,
+def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_weeks=None, store_id=None,
             run_id=None) -> dict:
     """Re-run the plan on a copy of the run's inputs with one change; nothing is saved or sent."""
     rid = _run(run_id)
@@ -92,23 +92,29 @@ def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, service_le
         sup = supplier_id.upper()
         if sup not in set(t["items"].supplier_id):
             return {"summary": f"No supplier {supplier_id} in this run; suppliers are {sorted(set(t['items'].supplier_id))}."}
-        t["items"].loc[t["items"].supplier_id == sup, "lead_time_days"] += int(extra_lead_days)
+        mine = t["items"].supplier_id == sup
+        t["items"].loc[mine, "lead_time_days"] = t["items"].loc[mine, "lead_time_days"].fillna(7) + int(extra_lead_days)
+        inv = t["inventory"]
+        if "lead_time_days" in inv:                      # store-level lead times override the item's
+            m2 = inv.item_id.isin(set(t["items"].loc[mine, "item_id"])) & inv.lead_time_days.notna()
+            inv.loc[m2, "lead_time_days"] += int(extra_lead_days)
         changes.append(f"{sup} lead time +{int(extra_lead_days)} days")
     if demand_change_pct:
         m = t["forecast"].store_id == store_id.upper() if store_id else slice(None)
         t["forecast"].loc[m, "forecast_units"] *= 1 + float(demand_change_pct) / 100
         changes.append(f"demand {float(demand_change_pct):+g}%" + (f" in {store_id}" if store_id else ""))
-    if service_level:
-        params["service_level"] = float(service_level) if float(service_level) < 1 else float(service_level) / 100
-        changes.append(f"service level {params['service_level']:.0%}")
+    if safety_weeks:
+        params["safety_weeks"] = float(safety_weeks)
+        changes.append(f"safety stock {float(safety_weeks):g} weeks")
     if not changes:
-        return {"summary": "Say what to change: a supplier delay, a demand change or a service level."}
+        return {"summary": "Say what to change: a supplier delay, a demand change or the safety-stock weeks."}
     base = _pos(rid).set_index(["item_id", "store_id"])
     new = make_plan(t, params)["positions"].set_index(["item_id", "store_id"])
     j = new.join(base[["status", "lost_sales_risk", "order_units", "stockout_date"]], rsuffix="_base")
     worse = j[(j.status == "CRITICAL") & (j.status_base != "CRITICAL")]
     delta = j.lost_sales_risk - j.lost_sales_risk_base
-    hit = j[delta > 0.5].assign(delta=delta).sort_values("delta", ascending=False)
+    hit = j.assign(delta=delta)[delta > 0.5].sort_values("delta", ascending=False)   # assign first: an empty
+    # frame given a Series column takes the Series' index
     rows = [[i, s, r.status_base.lower(), r.status.lower(), _d(r.stockout_date), round(float(r.delta), 2)]
             for (i, s), r in hit.head(8).iterrows()]
     order_delta = int(new.order_units.sum() - base.order_units.sum())
@@ -127,7 +133,7 @@ def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
     p = p[p.item_id == item_id.upper()]
     if p.empty:
         return {"summary": f"{item_id} is not in this run."}
-    healthy = float(_params(rid).get("healthy_weeks", 6)) * 7
+    healthy = float(_params(rid).get("overstock_weeks", 26)) * 7
     tr = store.run_table(rid, "transfers")
     out_ = tr[tr.item_id == item_id.upper()].groupby("from_store").units.sum() if len(tr) else pd.Series(dtype=float)
     p = p.assign(spare=(p.on_hand + p.on_order - p.avg_daily_forecast * healthy - p.store_id.map(out_).fillna(0))
@@ -197,7 +203,7 @@ def propose_transfer(item_id, from_store, to_store, units, reason="", run_id=Non
     planned_out = int(tr[(tr.item_id == item_id.upper()) & (tr.from_store == from_store.upper())].units.sum()) if len(tr) else 0
     left = float(s.on_hand + s.on_order - planned_out - units)
     weeks_left = left / max(float(s.avg_daily_forecast), 0.01) / 7
-    healthy = float(_params(rid).get("healthy_weeks", 6))
+    healthy = float(_params(rid).get("overstock_weeks", 26))
     spare = max(0, int(s.on_hand + s.on_order - planned_out - float(s.avg_daily_forecast) * healthy * 7))
     check = (f"{from_store.upper()} keeps {weeks_left:.1f} weeks of supply afterwards"
              + (f"; this is {units - spare} units more than its spare stock ({spare}), so it would dip below "
@@ -236,11 +242,12 @@ REGISTRY = {
                    "description": "CRITICAL = runs out before any delivery can arrive"},
         "store_id": {"type": "string", "description": "e.g. CA_3"}, "item_id": {"type": "string"},
         "sort_by": {"type": "string", "enum": list(SORTS)}, "limit": {"type": "integer"}}),
-    "what_if": (what_if, "Re-plan on a copy with one change (supplier delay, demand change, service level) and "
+    "what_if": (what_if, "Re-plan on a copy with one change (supplier delay, demand change, safety-stock weeks) and "
                          "compare with the current plan. Nothing is saved.", {
         "supplier_id": {"type": "string", "description": "SUP-A, SUP-B or SUP-C"},
         "extra_lead_days": {"type": "integer"}, "demand_change_pct": {"type": "number"},
-        "service_level": {"type": "number", "description": "0.90 to 0.99"}, "store_id": {"type": "string"}}),
+        "safety_weeks": {"type": "number", "description": "safety stock in weeks of supply, e.g. 4 or 8"},
+        "store_id": {"type": "string"}}),
     "find_spare_stock": (find_spare_stock, "Which stores have spare stock of an item.", {
         "item_id": {"type": "string"}, "to_store": {"type": "string"}}),
     "sales_history": (sales_history, "Weekly M5 sales of an item by store.", {
