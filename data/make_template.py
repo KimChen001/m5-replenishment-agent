@@ -76,12 +76,23 @@ def build(out: Path, data: dict[str, pd.DataFrame] | None = None, title: str = "
     for c in rd[rd.max_row]:
         c.font, c.fill = Font(name=FONT, size=10, bold=True, color="FFFFFF"), DARK
 
+    src = data or demo
+    inv0 = src["inventory"].iloc[0]                    # one item and store, the same on every sheet
+    item, store_ = inv0.item_id, inv0.store_id
+    sup0 = src["items"].set_index("item_id").supplier_id.get(item)
+
     def example(table):
-        df = (data or demo).get(table)
+        df = src.get(table)
         if df is None or df.empty:
             return {}
-        stores = df[df.from_id.astype(str).str.contains("_")] if table == "transport" else df
-        row = (stores if len(stores) else df).iloc[0]
+        rule = {"inventory": lambda: df.item_id.eq(item) & df.store_id.eq(store_),
+                "forecast": lambda: df.item_id.eq(item) & df.store_id.eq(store_),
+                "items": lambda: df.item_id.eq(item), "suppliers": lambda: df.supplier_id.eq(sup0),
+                "contacts": lambda: df.store_id.eq(store_),
+                "transport": lambda: df.from_id.astype(str).str.contains("_")}.get(table)
+        pick = rule() if rule else None
+        rows = df[pick] if pick is not None and pick.any() else df
+        row = rows.iloc[0]
         return {f.name: _value(row.get(f.name), f) for f in TABLES[table]}
 
     for table, fields in TABLES.items():

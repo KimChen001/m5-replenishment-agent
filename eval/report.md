@@ -49,19 +49,26 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | Order rounded up to whole cases | pass | gap 126.0, order 130 |
 | Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy | pass | transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 168.0}], order lines 0 |
 | Moving costs more than buying: buy instead | pass | transport $5.00/unit vs buying $2.10/unit; transfers 0, order lines 1 |
+| No store-to-store costs in the file: no transfers, and the plan says so | pass | transfers 0; note: No store-to-store transport costs in the file, so no transfers were pl |
 | Only store pairs listed in the transport sheet can transfer | pass | only S2 -> S1 listed; transfers 0 |
 | A delivery due tomorrow prevents a stock-out | pass | status REORDER |
+| Stock on order with no arrival date counts by the time a new order would land | pass | stock at delivery 112.0 (20 - 4 days x 2 + 100 on order) |
+| A store gives only stock on its shelf, above its own safety stock | pass | S1: 400 on hand + 300 on order; spare on shelf 358.0 (400 - 6 x 7 x 1) |
+| EOQ never fills a store past 26 weeks of supply | pass | EOQ capped at 182.0 (26 weeks = 182 units), order 182 |
+| Missing forecast days are not counted as zero demand | pass | 14 of 28 days given at 3 a day: average 3.0, weekly 21.0 |
 | A store's own lead time overrides the item's | pass | status CRITICAL, lead time 10.0 days (item says 3) |
 | No forecast: reported, not guessed | pass | status NO DATA |
 | Baseline: the sale on the same weekday 4 weeks earlier | pass | forecast for 2016-04-01 = 4.0, sale 28 days earlier = 4.0 |
 | The plan uses the forecast with the lowest backtest error | pass | used Good: lowest error in the backtest: WAPE 0% over 8 weeks, against 42% for 28-day average |
 | A forecast chosen in Settings overrides the backtest | pass | used Bad (chosen in Settings) |
+| A model named in Settings but missing from the file is said so | pass | used Good: Settings asks for V6, which isn't in this file; lowest error in the backtest: WA |
+| An uploaded forecast with no backtest still beats the baselines | pass | used Good: not backtested: the file has no past forecasts with actual sales for it |
 | A forecast sheet with several models is never summed | pass | the engine refuses until one model is picked |
 | Forecasts far apart are flagged on the position | pass | plan 70.0/wk vs others 33.2/wk |
 | PO below the $1,000 threshold skips the line manager | pass | total $919.90, needs approval False |
 | PO above the $1,000 threshold needs the line manager | pass | total $1,176.10, needs approval True |
 
-21 of 21 passed.
+28 of 28 passed.
 
 ## 3. Email drafting guard
 

@@ -8,6 +8,8 @@ Without a key the agent still runs: matching falls back to rules and emails to t
 """
 import json
 import os
+import re
+import time
 from pathlib import Path
 
 from openai import OpenAI
@@ -24,8 +26,27 @@ def load_env(path: Path = Path(__file__).resolve().parents[1] / ".env") -> None:
 load_env()
 
 
+_DOWN = {"until": 0.0, "why": ""}          # set when the provider refuses (no credit, bad key): skip calls for a while
+_FATAL = re.compile(r"\b(401|402|403)\b|insufficient|balance|quota|invalid api key|unauthorized", re.I)
+
+
 def available() -> bool:
-    return bool(os.getenv("LLM_API_KEY"))
+    return bool(os.getenv("LLM_API_KEY")) and time.time() >= _DOWN["until"]
+
+
+def status() -> str | None:
+    """Why the language model is off right now, in plain words; None when it works (or was never set up)."""
+    if not os.getenv("LLM_API_KEY"):
+        return "no key set"
+    if time.time() < _DOWN["until"]:
+        return _DOWN["why"]
+    return None
+
+
+def _note_failure(e: Exception):
+    if _FATAL.search(str(e)):
+        _DOWN.update(until=time.time() + 600, why=("out of credit" if re.search(r"402|insufficient|balance", str(e), re.I)
+                                                   else "the key was refused"))
 
 
 def model_name() -> str:
@@ -39,15 +60,23 @@ def _client() -> OpenAI:
 
 def chat_tools(messages: list[dict], tools: list[dict]):
     """One step of a tool-calling conversation; returns the assistant message (may contain tool_calls)."""
-    resp = _client().chat.completions.create(model=model_name(), temperature=0, messages=messages, tools=tools,
-                                             tool_choice="auto")
+    try:
+        resp = _client().chat.completions.create(model=model_name(), temperature=0, messages=messages, tools=tools,
+                                                 tool_choice="auto")
+    except Exception as e:
+        _note_failure(e)
+        raise
     return resp.choices[0].message
 
 
 def chat_json(system: str, user: str) -> dict:
     """One call that must return a JSON object; raises on failure so callers can fall back."""
-    resp = _client().chat.completions.create(
-        model=model_name(), temperature=0,
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
+    try:
+        resp = _client().chat.completions.create(
+            model=model_name(), temperature=0,
+            response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
+    except Exception as e:
+        _note_failure(e)
+        raise
     return json.loads(resp.choices[0].message.content)

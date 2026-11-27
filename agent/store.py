@@ -153,6 +153,23 @@ def save_run(user, source_name, snapshot, params, summary, tables: dict[str, pd.
     return rid
 
 
+def supersede(run_id: int) -> int:
+    """A new stock count replaces the plan: close the earlier runs' open plan drafts (not reply follow-ups)."""
+    with conn() as c:
+        cur = c.execute("update messages set status='superseded', comment=?, updated_at=? where run_id < ? and "
+                        "drafted_by='agent' and status in ('draft','returned','pending_manager','approved_waiting')",
+                        (f"replaced by the plan of run {run_id}", now(), run_id))
+        return cur.rowcount
+
+
+def delete_run(run_id: int):
+    """Remove a run that failed half-way, so no half-built plan is shown."""
+    with conn() as c:
+        for t in ("run_tables", "messages", "trace"):
+            c.execute(f"delete from {t} where run_id=?", (run_id,))
+        c.execute("delete from runs where id=?", (run_id,))
+
+
 def runs() -> pd.DataFrame:
     with conn() as c:
         return pd.read_sql("select * from runs order by id desc", c)
@@ -161,7 +178,8 @@ def runs() -> pd.DataFrame:
 def run_table(run_id: int, name: str) -> pd.DataFrame:
     with conn() as c:
         row = c.execute("select data from run_tables where run_id=? and name=?", (run_id, name)).fetchone()
-    return pd.read_json(io.StringIO(row["data"]), orient="split") if row else pd.DataFrame()
+    # dtype=False: IDs such as "007" stay text instead of becoming 7
+    return pd.read_json(io.StringIO(row["data"]), orient="split", dtype=False) if row else pd.DataFrame()
 
 
 # ---------- messages ----------

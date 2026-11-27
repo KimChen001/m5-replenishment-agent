@@ -123,7 +123,7 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
         <div className="flex flex-wrap gap-2 mt-3 text-[12px]">
           {d.new_date && <span className="px-2 py-1 rounded-md bg-canvas">New delivery date: <b className="font-medium">{d.new_date}</b></span>}
           {d.changes.map((c) => <span key={c.item_id} className="px-2 py-1 rounded-md bg-warn-50 text-warn-700">{c.item_id}: can ship {c.units}</span>)}
-          <span className="px-2 py-1 rounded-md bg-canvas text-mute">Read by {d.method === "llm" ? "the LLM, checked by code" : d.method === "-" ? "nobody: no order matched" : d.method}</span>
+          <span className="px-2 py-1 rounded-md bg-canvas text-mute">Read by {d.method === "llm" ? "the LLM, checked by code" : d.method === "-" ? "nobody: kept for a person to read" : d.method}</span>
         </div>
       </Card>
 

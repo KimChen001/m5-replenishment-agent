@@ -82,8 +82,15 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
         <div className="mt-auto">
           {me && (
-            <Link href="/settings" className="flex items-center gap-2 px-3 mb-3 text-[12px] text-mute hover:text-ink" title={me.autonomy}>
-              <span className="size-1.5 rounded-full bg-brand-500" />Autopilot on · email {me.mail === "live" ? "live" : "test mode"}
+            <Link href="/settings" className="block px-3 mb-3 text-[12px] text-mute hover:text-ink" title={me.autonomy}>
+              <span className="flex items-center gap-2">
+                <span className={clsx("size-1.5 rounded-full", me.auto_enabled === false ? "bg-warn-700" : "bg-brand-500")} />
+                {me.auto_enabled === false ? "Automatic sending off" : "Autopilot on"} · email {me.mail === "live" ? "live" : "test mode"}
+              </span>
+              {me.llm_status && me.llm_status !== "no key set" && (
+                <span className="block mt-1 text-warn-700">Language model off ({me.llm_status}): supplier replies are read by
+                  simple rules and nothing they trigger goes out on its own.</span>
+              )}
             </Link>
           )}
           <div className="flex items-center gap-2.5 px-1">

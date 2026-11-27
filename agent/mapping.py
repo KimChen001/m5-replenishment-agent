@@ -28,9 +28,33 @@ def norm(s) -> str:
 
 def unit_hint(header) -> str | None:
     h = str(header).lower()
-    if re.search(r"\bweeks?\b|\bwks?\b|周", h):
+    if re.search(r"\bdays?\b|天|日", h):                # "交货周期(天)" is in days although it contains 周
+        return None
+    if re.search(r"\bweeks?\b|\bwks?\b|周(?!期)", h):
         return "weeks"
     return None
+
+
+def to_number(col: pd.Series) -> pd.Series:
+    """Numbers as people type them in Excel: "$3.10", "1,200", " 48 "."""
+    if col.dtype != object and not pd.api.types.is_string_dtype(col):
+        return pd.to_numeric(col, errors="coerce")
+    return pd.to_numeric(col.astype("string").str.replace(r"[$€£¥,\s]", "", regex=True), errors="coerce")
+
+
+ROLES = {"store_team": ("store team", "store", "receiving", "store receiving", "门店"),
+         "manager": ("line manager", "manager", "replenishment manager", "经理"),
+         "merchandising": ("merch", "merchandiser", "merchandising team", "商品部")}
+KEYS = {"inventory": ["item_id", "store_id"], "items": ["item_id"], "suppliers": ["supplier_id"],
+        "forecast": ["item_id", "store_id", "date", "model"], "transport": ["from_id", "to_store"]}
+
+
+def _role(v):
+    t = re.sub(r"[_\-]+", " ", str(v)).strip().lower()
+    for role, names in ROLES.items():
+        if t == role.replace("_", " ") or t in names:
+            return role
+    return v
 
 
 @dataclass
@@ -113,7 +137,7 @@ def _check_type(series: pd.Series, f: Field) -> tuple[float, str]:
     if s.empty:
         return 1.0, ""
     if f.dtype in ("float", "int"):
-        ok = pd.to_numeric(s, errors="coerce").notna().mean()
+        ok = to_number(s).notna().mean()
     elif f.dtype == "date":
         ok = pd.to_datetime(s, errors="coerce").notna().mean()
     elif f.name.endswith("email"):
@@ -121,6 +145,11 @@ def _check_type(series: pd.Series, f: Field) -> tuple[float, str]:
     else:
         ok = 1.0
     return float(ok), "" if ok >= 0.95 else f"only {ok:.0%} of values parse as {f.dtype}"
+
+
+def _bad_rows(raw: pd.Series, parsed: pd.Series) -> str:
+    bad = raw.notna() & raw.astype("string").str.strip().ne("") & parsed.isna()
+    return "; ".join(f"row {i + 2}: '{str(raw[i])[:20]}'" for i in raw[bad].index[:3])
 
 
 def _llm_fill(table: str, df: pd.DataFrame, missing: list[Field], free: list[str]) -> dict[str, Match]:
@@ -214,6 +243,7 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 tm.matches.append(Match(f.name, None, "missing", 0.0))
                 (tm.errors if f.required else tm.warnings).append(
                     f"{'required' if f.required else 'optional'} field '{f.name}' not found")
+                out[f.name] = pd.Series([pd.NA] * len(df), index=df.index, dtype="object")   # blank, never a crash
                 continue
             ok, why = _check_type(df[m.column], f)
             if why:
@@ -221,7 +251,10 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 m.note = (m.note + "; " if m.note else "") + why
             col = df[m.column]
             if f.dtype in ("float", "int"):
-                col = pd.to_numeric(col, errors="coerce")
+                raw_col, col = col, to_number(col)
+                bad = _bad_rows(raw_col, col)
+                if bad:
+                    (tm.errors if f.required else tm.warnings).append(f"'{m.column}' has values that are not numbers: {bad}")
                 if f.name == "lead_time_days" and unit_hint(m.column) == "weeks":
                     col = (col * 7).round(2)
                     m.note = (m.note + "; " if m.note else "") + "converted weeks to days"
@@ -236,6 +269,14 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                     tm.errors.append(f"'{m.column}' has values that do not look like {f.description.lower()}: {bad}")
             out[f.name] = col
             tm.matches.append(m)
+        if table == "contacts" and "role" in out:
+            out["role"] = out["role"].map(lambda v: _role(v) if pd.notna(v) else v)
+        keys = [k for k in KEYS.get(table, []) if k in out and out[k].notna().any()]
+        if keys and not tm.errors:
+            dup = out.duplicated(subset=keys, keep=False) & out[keys].notna().all(axis=1)
+            if dup.any():
+                rows_ = ", ".join(str(i + 2) for i in out.index[dup][:4])
+                tm.errors.append(f"the same {' + '.join(keys)} appears more than once (rows {rows_}): keep one row each")
         tm.unused = [h for h in headers if h not in {m.column for m in tm.matches}]
         tm.data = out
         result[table] = tm

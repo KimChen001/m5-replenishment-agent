@@ -64,7 +64,8 @@ export const agoText = (ts?: string | null) => {
 
 // ---------- shapes returned by the API ----------
 export type User = { username: string; display_name: string; role: "operator" | "line_manager" | "admin"; email?: string };
-export type Me = { user: User; needs_you: number; autonomy: string; mail: string; llm: string | null };
+export type Me = { user: User; needs_you: number; autonomy: string; mail: string; llm: string | null;
+  auto_enabled?: boolean; llm_status?: string | null };
 export type Card = {
   id: number; run_id: number; kind: string; status: string; status_label?: string; needs_manager: boolean;
   value: string; icon: string; title: string; why: string; auto_reason?: string | null; updated_at?: string;

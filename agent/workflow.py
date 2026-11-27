@@ -14,11 +14,12 @@ store-to-store transfers and for the overstock plan. The person who submitted an
 cannot approve it at the manager step.
 """
 import json
+import re
 
 import pandas as pd
 
 from . import emails, files, forecasts, inbox, mailer, store, trace
-from .engine import plan as make_plan
+from .engine import _routes, plan as make_plan
 from .llm import model_name as llm_name
 
 CAN = {
@@ -31,6 +32,11 @@ CAN = {
 
 class NotAllowed(Exception):
     pass
+
+
+STATUS_WORD = {"pending_manager": "waiting for the line manager", "approved_waiting": "approved and waiting for its order",
+               "sent": "sent", "rejected": "rejected", "send_failed": "failed to send",
+               "superseded": "replaced by a newer plan", "returned": "returned to the operator", "draft": "a draft"}
 
 
 AGENT = {"username": "agent", "role": "agent", "display_name": "Agent"}
@@ -58,72 +64,81 @@ def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: d
                "overstock": int((pos.status == "OVERSTOCK").sum()), "ok": int((pos.status == "OK").sum()),
                "no_data": int((pos.status == "NO DATA").sum()),
                "po_total": round(float(out["purchase_orders"].total.sum()), 2) if len(out["purchase_orders"]) else 0.0,
-               "sales_at_risk": round(float(pos.lost_sales_risk.sum()), 2), "mapping": mapping_stats or {},
+               "sales_at_risk": round(float(pos.get("lost_sales_risk", pd.Series(dtype=float)).sum()), 2),
+               "mapping": mapping_stats or {},
                "forecast": {"used": fx.used, "why": fx.why, "models": int(len(fx.scores)) or 1,
                             "disagree": int(pos.get("models_disagree", pd.Series(dtype=bool)).fillna(False).sum())}}
     snap = out["snapshot"].snapshot_date.iloc[0]
     rid = store.save_run(user["username"], source_name, snap, params, summary,
                          {**{k: v for k, v in out.items()}, **{f"input_{k}": v for k, v in tables.items()}})
 
-    # --- trace: intake, stock and planner agents ---
-    ms_ = mapping_stats or {}
-    n_fields = sum(ms_.values())
-    trace.log(rid, "intake", "read_workbook", f"{source_name}: {len(tables)} sheets, "
-              f"{sum(len(v) for v in tables.values())} rows", ms=(intake or {}).get("ms"))
-    trace.log(rid, "intake", "match_fields", f"{n_fields - ms_.get('missing', 0)} of {n_fields} fields matched"
-              + (f"; {ms_.get('remembered')} from a saved layout" if ms_.get("remembered") else "")
-              + (f"; {ms_.get('llm')} by the LLM" if ms_.get("llm") else "")
-              + (f"; {ms_.get('confirmed')} confirmed by a person" if ms_.get("confirmed") else ""))
-    trace.log(rid, "intake", "screen_text", "names and emails checked for hidden instructions: none found")
-    sc = fx.scores
-    trace.log(rid, "stock", "choose_forecast", f"{len(sc) or 1} forecasts compared"
-              + (f" on {sc.weeks.max():g} weeks of past sales: " + ", ".join(f"{r.model} WAPE {r.wape:.0%}"
-                 for r in sc.sort_values('wape').itertuples() if pd.notna(r.wape)) if len(sc) else "")
-              + f"; the plan uses {fx.used} ({fx.why})", ms=t_fc["ms"])
-    trace.log(rid, "stock", "project_stock", f"{len(pos)} item-store positions projected day by day over "
-              f"{params.get('horizon_days', 28)} days with the forecast, to the day a new order would arrive")
-    trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} below "
-              f"{params.get('safety_weeks', 6):g} weeks at delivery, "
-              f"{summary['ok']} healthy, {summary['overstock']} overstocked, {summary['no_data']} without forecast")
-    tr = out["transfers"]
-    trace.log(rid, "planner", "plan_transfers", f"{tr.from_store.nunique() if len(tr) else 0} stores send "
-              f"{int(tr.units.sum()) if len(tr) else 0} units of spare stock"
-              + (f" for ${float(tr.transport_cost.sum()):,.0f} in transport instead of ${float(tr.buy_cost.sum()):,.0f} "
-                 "of buying" if len(tr) and "buy_cost" in tr else ""), ms=t_plan["ms"])
-    po_ = out["purchase_orders"]
-    trace.log(rid, "planner", "size_orders", f"{len(po_)} purchase orders, ${summary['po_total']:,.0f}; each line max(EOQ, MOQ, gap) "
-              f"in whole cases; {int(po_.needs_manager_approval.sum()) if len(po_) else 0} over the approval limit")
-    ov = out["overstock"]
-    if len(ov):
-        trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {params.get('overstock_weeks', 26):g} weeks "
-                  f"after transfers, ${float(ov.excess_value.sum()):,.0f} at cost")
+    try:
+        # --- trace: intake, stock and planner agents ---
+        ms_ = mapping_stats or {}
+        n_fields = sum(ms_.values())
+        trace.log(rid, "intake", "read_workbook", f"{source_name}: {len(tables)} sheets, "
+                  f"{sum(len(v) for v in tables.values())} rows", ms=(intake or {}).get("ms"))
+        trace.log(rid, "intake", "match_fields", f"{n_fields - ms_.get('missing', 0)} of {n_fields} fields matched"
+                  + (f"; {ms_.get('remembered')} from a saved layout" if ms_.get("remembered") else "")
+                  + (f"; {ms_.get('llm')} by the LLM" if ms_.get("llm") else "")
+                  + (f"; {ms_.get('confirmed')} confirmed by a person" if ms_.get("confirmed") else ""))
+        trace.log(rid, "intake", "screen_text", "names and emails checked for hidden instructions: none found")
+        sc = fx.scores
+        trace.log(rid, "stock", "choose_forecast", f"{len(sc) or 1} forecasts compared"
+                  + (f" on {sc.weeks.max():g} weeks of past sales: " + ", ".join(f"{r.model} WAPE {r.wape:.0%}"
+                     for r in sc.sort_values('wape').itertuples() if pd.notna(r.wape)) if len(sc) else "")
+                  + f"; the plan uses {fx.used} ({fx.why})", ms=t_fc["ms"])
+        trace.log(rid, "stock", "project_stock", f"{len(pos)} item-store positions projected day by day over "
+                  f"{params.get('horizon_days', 28)} days with the forecast, to the day a new order would arrive")
+        trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} below "
+                  f"{params.get('safety_weeks', 6):g} weeks at delivery, "
+                  f"{summary['ok']} healthy, {summary['overstock']} overstocked, {summary['no_data']} without forecast")
+        tr = out["transfers"]
+        trace.log(rid, "planner", "plan_transfers", f"{tr.from_store.nunique() if len(tr) else 0} stores send "
+                  f"{int(tr.units.sum()) if len(tr) else 0} units of spare stock"
+                  + (f" for ${float(tr.transport_cost.sum()):,.0f} in transport instead of ${float(tr.buy_cost.sum()):,.0f} "
+                     "of buying" if len(tr) and "buy_cost" in tr else ""), ms=t_plan["ms"])
+        po_ = out["purchase_orders"]
+        trace.log(rid, "planner", "size_orders", f"{len(po_)} purchase orders, ${summary['po_total']:,.0f}; each line max(EOQ, MOQ, gap) "
+                  f"in whole cases; {int(po_.needs_manager_approval.sum()) if len(po_) else 0} over the approval limit")
+        ov = out["overstock"]
+        if len(ov):
+            trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {params.get('overstock_weeks', 26):g} weeks "
+                      f"after transfers, ${float(ov.excess_value.sum()):,.0f} at cost")
 
-    with trace.timed() as t_build:
-        drafts = emails.build(out, tables["contacts"], tables["suppliers"], params)
-    trace.log(rid, "writer", "build_emails", f"{len(drafts)} drafts; every table and number written by code",
-              ms=t_build["ms"])
-    if use_llm:
-        with trace.timed() as t_llm:
-            drafts = emails.polish_all(drafts)
-        ok = sum(1 for d in drafts if d.get("llm_used"))
-        trace.log(rid, "writer", "llm.word_emails", f"{llm_name()} worded {len(drafts)} drafts in parallel",
-                  ms=t_llm["ms"])
+        with trace.timed() as t_build:
+            drafts = emails.build(out, tables["contacts"], tables["suppliers"], params)
+        trace.log(rid, "writer", "build_emails", f"{len(drafts)} drafts; every table and number written by code",
+                  ms=t_build["ms"])
+        if use_llm:
+            with trace.timed() as t_llm:
+                drafts = emails.polish_all(drafts)
+            ok = sum(1 for d in drafts if d.get("llm_used"))
+            trace.log(rid, "writer", "llm.word_emails", f"{llm_name()} worded {len(drafts)} drafts in parallel",
+                      ms=t_llm["ms"])
+            for d in drafts:
+                note = d.get("check_note", "template")
+                trace.log(rid, "writer", "check_numbers", f"{d['ref']}: {note}",
+                          status="ok" if d.get("llm_used") else "warn")
+            trace.log(rid, "writer", "summary", f"{ok} of {len(drafts)} LLM drafts passed the number check; "
+                      f"{len(drafts) - ok} kept the template")
         for d in drafts:
-            note = d.get("check_note", "template")
-            trace.log(rid, "writer", "check_numbers", f"{d['ref']}: {note}",
-                      status="ok" if d.get("llm_used") else "warn")
-        trace.log(rid, "writer", "summary", f"{ok} of {len(drafts)} LLM drafts passed the number check; "
-                  f"{len(drafts) - ok} kept the template")
-    for d in drafts:
-        store.add_message(run_id=rid, kind=d["kind"], ref=d["ref"], recipient_role=d["recipient_role"],
-                          to_addr=d["to_addr"], to_name=d["to_name"], subject=d["subject"], opening=d["opening"],
-                          table_html=d["table_html"], table_text=d["table_text"], closing=d["closing"],
-                          facts=json.dumps(d["facts"], default=str), attachment_name=d.get("attachment_name"),
-                          attachment=d.get("attachment"), needs_manager=int(d["needs_manager"]),
-                          depends_on=d.get("depends_on"), status="draft", drafted_by="agent",
-                          llm_used=int(d.get("llm_used", 0)), check_note=d.get("check_note", "template"))
-    store.log(user, "run agent", run_id=rid, detail=json.dumps(summary))
-    autopilot(run_id=rid)
+            store.add_message(run_id=rid, kind=d["kind"], ref=d["ref"], recipient_role=d["recipient_role"],
+                              to_addr=d["to_addr"], to_name=d["to_name"], subject=d["subject"], opening=d["opening"],
+                              table_html=d["table_html"], table_text=d["table_text"], closing=d["closing"],
+                              facts=json.dumps(d["facts"], default=str), attachment_name=d.get("attachment_name"),
+                              attachment=d.get("attachment"), needs_manager=int(d["needs_manager"]),
+                              depends_on=d.get("depends_on"), status="draft", drafted_by="agent",
+                              llm_used=int(d.get("llm_used", 0)), check_note=d.get("check_note", "template"))
+        n_old = store.supersede(rid)
+        if n_old:
+            trace.log(rid, "policy", "supersede", f"{n_old} open drafts of earlier runs closed: this plan replaces them")
+            store.log(AGENT, "closed earlier drafts", run_id=rid, detail=f"{n_old} open drafts replaced by run {rid}")
+        store.log(user, "run agent", run_id=rid, detail=json.dumps(summary))
+        autopilot(run_id=rid)
+    except Exception:
+        store.delete_run(rid)                      # no half-built plan on Home
+        raise
     return rid
 
 
@@ -170,8 +185,17 @@ def _send(user, mid):
     if ok and m["kind"] == "supplier_po":                     # release the store notices for this PO
         waiting = store.messages(run_id=m["run_id"], status="approved_waiting")
         for wid in waiting[waiting.depends_on == m["ref"]].id:
+            w = store.message(int(wid))
+            store.update_message(int(wid), approved_by=w.get("submitted_by") or user["username"])
             _send(user, int(wid))
     return ok, note
+
+
+def sent_before(m: dict) -> str | None:
+    """When another message with the same reference already went out (a re-run of the same week), its send time."""
+    s = store.messages(status="sent")
+    s = s[(s.ref == m["ref"]) & (s.kind == m["kind"]) & (s.id != int(m["id"]))] if len(s) else s
+    return str(s.sent_at.iloc[-1])[:16] if len(s) else None
 
 
 def auto_reason(m: dict, s: dict) -> str | None:
@@ -203,8 +227,14 @@ def autopilot(run_id=None, ids=None) -> list[dict]:
     for mid in m.id.astype(int):
         msg = store.message(mid)
         why = auto_reason(msg, s) if msg["status"] == "draft" else None
-        if not why or "[ANSWER" in (msg["opening"] or "") or not msg["to_addr"]:
-            reason = ("a person must write the answer" if "[ANSWER" in (msg["opening"] or "") else
+        dup = sent_before(msg)
+        if dup and msg["status"] == "draft":           # a re-run of the same week: the original already went out
+            store.update_message(mid, status="superseded", comment=f"already sent on {dup}")
+            trace.log(msg["run_id"], "policy", "already_sent", f"{msg['ref']}: already went out on {dup}; not sent again")
+            continue
+        if not why or dup or "[ANSWER" in (msg["opening"] or "") or not msg["to_addr"]:
+            reason = (f"the same {msg['ref']} already went out on {dup}" if dup else
+                      "a person must write the answer" if "[ANSWER" in (msg["opening"] or "") else
                       "automatic sending is switched off" if not s.get("auto_enabled", 1) else
                       "no email address" if not msg["to_addr"] else
                       "line-manager approval needed" if msg["needs_manager"] else "no rule allows sending it")
@@ -231,16 +261,19 @@ def operator_approve(user, mid, edits: dict | None = None):
     require(user, "review")
     m = store.message(mid)
     if m["status"] not in ("draft", "returned"):
-        raise NotAllowed(f"message is {m['status']}")
+        raise NotAllowed(f"this item is already {STATUS_WORD.get(m['status'], m['status'])}")
+    if sent_before(m):
+        raise NotAllowed(f"{m['ref']} already went out on {sent_before(m)}; this copy is not sent again")
     final = edits or {k: m[k] for k in ("subject", "opening", "closing")}
     if "[ANSWER" in " ".join(final.values()):
         raise NotAllowed("replace the [ANSWER] placeholder with your answer before approving")
     if edits:
         old = {k: m[k] for k in ("subject", "opening", "closing")}
-        ok, why = emails.edited_numbers_ok(json.loads(m["facts"]), old, edits)
+        ok, why = emails.edited_numbers_ok(old, edits, m.get("table_text") or "")
         if not ok and m["kind"] != "supplier_answer":     # a person's own answer may contain new facts
             raise NotAllowed(f"edit rejected: {why}")
-        store.update_message(mid, **edits)
+        who = user["display_name"].split(" (")[0]
+        store.update_message(mid, **edits, check_note=f"edited by {who}; no number added that isn't in the draft")
         store.log(user, "edited draft", message_id=mid, run_id=m["run_id"])
     store.update_message(mid, submitted_by=user["username"])
     if m["needs_manager"]:
@@ -313,15 +346,24 @@ def gate(m: dict, s: dict) -> dict:
 def operator_reject(user, mid, comment=""):
     require(user, "review")
     m = store.message(mid)
+    if m["status"] not in ("draft", "returned"):
+        raise NotAllowed(f"this item is already {STATUS_WORD.get(m['status'], m['status'])}")
     store.update_message(mid, status="rejected", comment=comment)
     store.log(user, "rejected draft", message_id=mid, run_id=m["run_id"], detail=comment)
+    if m["kind"] == "supplier_po":                    # its store notices will never go out
+        w = store.messages(run_id=m["run_id"], status=["draft", "approved_waiting"])
+        for wid in w[w.depends_on == m["ref"]].id.astype(int):
+            store.update_message(int(wid), status="rejected", comment=f"{m['ref']} was rejected")
+            store.log(user, "rejected with its order", message_id=int(wid), run_id=m["run_id"])
 
 
 def manager_approve(user, mid, comment=""):
     require(user, "approve")
     m = store.message(mid)
     if m["status"] != "pending_manager":
-        raise NotAllowed(f"message is {m['status']}")
+        raise NotAllowed(f"this item is already {STATUS_WORD.get(m['status'], m['status'])}")
+    if sent_before(m):
+        raise NotAllowed(f"{m['ref']} already went out on {sent_before(m)}; this copy is not sent again")
     if m["submitted_by"] == user["username"]:
         raise NotAllowed("you submitted this item; another approver must sign it off")
     store.update_message(mid, approved_by=user["username"], comment=comment)
@@ -333,6 +375,8 @@ def manager_approve(user, mid, comment=""):
 def manager_return(user, mid, comment):
     require(user, "approve")
     m = store.message(mid)
+    if m["status"] != "pending_manager":
+        raise NotAllowed(f"this item is already {STATUS_WORD.get(m['status'], m['status'])}")
     store.update_message(mid, status="returned", comment=comment)
     store.log(user, "returned to operator", message_id=mid, run_id=m["run_id"], detail=comment)
 
@@ -388,6 +432,19 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
         store.log(user, "reply not matched", detail=f"reply {rid}: {reply.get('subject', '')[:80]}")
         return {"reply_id": rid, "intent": "unmatched", "actions": []}
     run_id, facts = int(m["run_id"]), json.loads(m["facts"])
+    frm = (reply.get("from_addr") or "").strip().lower()
+    po_addr = str(m.get("to_addr") or "").strip().lower()
+    known = {po_addr, (mailer.config().get("redirect") or "").strip().lower()} - {""}
+    if source == "imap" and frm and frm not in known and frm.split("@")[-1] != po_addr.split("@")[-1]:
+        # e.g. a store answering a delivery notice that quotes the PO number: not the supplier speaking
+        rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
+                              body=reply.get("body"), email_message_id=reply.get("email_message_id"),
+                              matched_message=int(m["id"]), intent="other",
+                              summary=f"From {frm}, not {facts.get('supplier', 'the supplier')}: kept for a person to read",
+                              method="-", actions="[]")
+        _keep_reply(reply, source, rid, int(m["id"]), atts, read)
+        store.log(user, "reply from someone other than the supplier", message_id=int(m["id"]), detail=f"reply {rid}")
+        return {"reply_id": rid, "po": m["ref"], "intent": "other", "actions": []}
     pos_ = store.run_table(run_id, "purchase_orders")
     sup_id = pos_.loc[pos_.po_id == m["ref"], "supplier_id"].iloc[0]
     lines = store.run_table(run_id, "order_lines")
@@ -400,7 +457,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     # code check: only a quantity below what we ordered is a change ("confirmed 48 of 48" is not)
     ordered = lines.groupby("item_id").order_units.sum()
     cls["changes"] = [c for c in cls["changes"] if int(c["units"]) < int(ordered.get(c["item_id"], 10**9))]
-    if cls["intent"] == "quantity_change" and not cls["changes"]:
+    reliable = method == "llm"                    # keyword rules miss quantities: nothing goes out on their reading
+    if reliable and cls["intent"] == "quantity_change" and not cls["changes"]:
         cls["intent"] = "delay" if cls["new_date"] else "confirmed"
     trace.log(run_id, "reply", "read_reply", f"{method}: {cls['intent']}"
               + (f", new date {cls['new_date']}" if cls["new_date"] else "")
@@ -408,7 +466,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
               + (", asks a question" if cls.get("question") else ""), ms=t_read["ms"])
     note = cls["summary"] + (f" New date {cls['new_date']}." if cls["new_date"] else "")
     status = STATUS_TEXT[cls["intent"]]
-    no_doc = (cls["intent"] == "confirmed" and not atts and s.get("ask_for_document")
+    asked = store.messages(status=["draft", "approved_waiting", "pending_manager", "sent"])
+    asked = bool(len(asked) and (asked.ref == f"{m['ref']}/document").any())       # ask for the file once per order
+    no_doc = (reliable and cls["intent"] == "confirmed" and not atts and s.get("ask_for_document") and not asked
               and float(facts.get("total", 0)) > float(s.get("ask_document_over") or 0))
     if no_doc:
         status = "confirmed, no document"
@@ -419,33 +479,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     actions = []
     supplier = facts["supplier"]
     # one reply can carry a new date, a shortfall and a question: each gets its own follow-up
-    date_moved = bool(cls["new_date"]) and cls["new_date"] != str(facts["delivery_by"])[:10]
+    store_date = str(facts.get("store_date") or facts["delivery_by"])[:10]        # what stores were last told
+    date_moved = bool(cls["new_date"]) and cls["new_date"] != store_date
     can_ship = {c["item_id"]: c["units"] for c in cls["changes"]}
-    n_stores = lines.groupby("item_id").store_id.nunique()
-    if date_moved and cls["intent"] in ("delay", "quantity_change"):
-        for st_id, g in lines.groupby("store_id"):
-            addr, name = emails.find_contact(contacts, "store_team", st_id)
-            g = g.copy()
-            g["order_units"] = g.order_units.astype(int)
-            # a shortfall on an item that only this store ordered is known per store; otherwise it is shown as a note
-            g["units"] = [min(u, int(can_ship[i])) if i in can_ship and n_stores[i] == 1 else u
-                          for i, u in zip(g.item_id, g.order_units)]
-            g["note"] = [("" if n_stores[i] == 1 else f"supplier short: {can_ship[i]} in total for all stores")
-                         if i in can_ship else "" for i in g.item_id]
-            tbl = pd.DataFrame({"Item": g.item_id, "Units": g.units})
-            if g.note.str.len().any():
-                tbl["Note"] = g.note.values
-            h, t = emails.table(tbl)
-            f = {"store": st_id, "po_id": m["ref"], "supplier": supplier, "old_date": facts["delivery_by"],
-                 "new_date": cls["new_date"], "units": int(g.units.sum()), "ordered_units": int(g.order_units.sum()),
-                 "changes": cls["changes"]}
-            actions.append(_draft(run_id, int(m["id"]), dict(
-                kind="store_update", ref=f"{m['ref']}/{st_id}/update", recipient_role="store_team", to_addr=addr,
-                to_name=name, facts=f, table_html=h, table_text=t,
-                subject=f"{st_id}: {supplier} delivery moved to {cls['new_date']} ({m['ref']})",
-                opening=(f"Hi {name},\n\n{supplier} now expects to deliver {m['ref']} on {cls['new_date']} instead "
-                         f"of {facts['delivery_by']}. Please adjust receiving for the {f['units']} units below."),
-                closing="Thanks,\nReplenishment team"), use_llm))
     covers = _cover_shortfall(run_id, int(m["id"]), m["ref"], supplier, lines, can_ship, contacts, use_llm)
     for i in covers:
         f_ = json.loads(store.message(i)["facts"])
@@ -454,9 +490,54 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
     if can_ship and not covers:
         trace.log(run_id, "planner", "cover_shortfall", "no store has spare stock; the next run re-plans the gap",
                   status="warn")
-    cover_text = "; ".join(f"{json.loads(store.message(i)['facts'])['units']} units of "
-                           f"{json.loads(store.message(i)['facts'])['item']} from "
-                           f"{json.loads(store.message(i)['facts'])['from_store']}" for i in covers)
+    cover_facts = [json.loads(store.message(i)["facts"]) for i in covers]
+    cover_by = {(f_["item"], f_["to_stores"][0]): f_ for f_ in cover_facts}
+    alloc = {}                                    # a shortfall is shared out, the store that runs out first first
+    for item, total in can_ship.items():
+        left = int(total)
+        for r in lines[lines.item_id == item].sort_values("stockout_date", na_position="last").itertuples():
+            alloc[(item, r.store_id)] = min(int(r.order_units), left)
+            left -= alloc[(item, r.store_id)]
+    hold = set()                                  # store updates a person should look at before they go out
+    if date_moved or can_ship:
+        for st_id, g in lines.groupby("store_id"):
+            g = g.copy()
+            g["order_units"] = g.order_units.astype(int)
+            g["units"] = [alloc.get((i, st_id), u) for i, u in zip(g.item_id, g.order_units)]
+            if not date_moved and (g.units == g.order_units).all():
+                continue                          # nothing changes for this store
+            notes = []
+            for i, u, o in zip(g.item_id, g.units, g.order_units):
+                n = "" if u == o else ("not coming" if u == 0 else f"short: {u} of {o}")
+                cv = cover_by.get((i, st_id))
+                if cv:
+                    n += f"; {cv['units']} from {cv['from_store']} instead (if approved)"
+                notes.append(n.strip("; "))
+            tbl = pd.DataFrame({"Item": g.item_id, "Units": g.units})
+            if any(notes):
+                tbl["Note"] = notes
+            h, t = emails.table(tbl)
+            when = cls["new_date"] if date_moved else store_date
+            f = {"store": st_id, "po_id": m["ref"], "supplier": supplier, "old_date": store_date,
+                 "new_date": when, "units": int(g.units.sum()), "ordered_units": int(g.order_units.sum()),
+                 "changes": cls["changes"]}
+            subject = (f"{st_id}: {supplier} delivery moved to {when} ({m['ref']})" if date_moved else
+                       f"{st_id}: {supplier} is delivering less on {m['ref']}")
+            addr, name = emails.find_contact(contacts, "store_team", st_id)
+            opening = (f"Hi {name},\n\n"
+                       + (f"{supplier} now expects to deliver {m['ref']} on {when} instead of {store_date}. " if date_moved else
+                          f"{supplier} cannot ship everything on {m['ref']} (due {when}). ")
+                       + f"Please plan receiving for the {f['units']} units below.")
+            mid_ = _draft(run_id, int(m["id"]), dict(
+                kind="store_update", ref=f"{m['ref']}/{st_id}/update", recipient_role="store_team", to_addr=addr,
+                to_name=name, facts=f, table_html=h, table_text=t, subject=subject, opening=opening,
+                closing="Thanks,\nReplenishment team"), use_llm)
+            actions.append(mid_)
+            if cls.get("question") or (can_ship and date_moved):
+                hold.add(mid_)
+        if date_moved:
+            store.update_message(int(m["id"]), facts=json.dumps({**facts, "store_date": cls["new_date"]}, default=str))
+    cover_text = "; ".join(f"{f_['units']} units of {f_['item']} from {f_['from_store']}" for f_ in cover_facts)
     if cls["intent"] in ("delay", "quantity_change", "cannot_supply"):
         addr, name = emails.find_contact(contacts, "manager")
         ordered = lines.groupby("item_id").order_units.sum()
@@ -476,8 +557,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
             opening=(f"Hi {name},\n\n{supplier} replied to {m['ref']}: {cls['summary']}"
                      + (f" The new delivery date is {cls['new_date']}." if cls["new_date"] else "")
                      + " The affected items are below."
-                     + (f" To cover the gap I drafted a store-to-store transfer ({cover_text}); it waits for your "
-                        f"approval." if covers else " No other store has spare stock; the next agent run re-plans the gap.")),
+                     + ((f" To cover the gap I drafted a store-to-store transfer ({cover_text}); it waits for your "
+                         f"approval." if covers else " No other store has spare stock; the next agent run re-plans the gap.")
+                        if can_ship else "")),
             closing="Replenishment agent"), use_llm))
     actions += covers
     if cls["intent"] == "question" or cls.get("question"):
@@ -501,7 +583,10 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True)
             closing="Kind regards,\nReplenishment team"), use_llm))
         trace.log(run_id, "reply", "ask_for_document", f"{m['ref']} confirmed without a file; asked for one")
     trace.log(run_id, "reply", "draft_follow_ups", f"{len(actions)} follow-up draft(s)")
-    auto = autopilot(ids=actions)
+    if not reliable:
+        trace.log(run_id, "reply", "hold_follow_ups", "read by keyword rules (language model unavailable): "
+                  "every follow-up waits for a person", status="hold")
+    auto = autopilot(ids=[a_ for a_ in actions if a_ not in hold]) if reliable else []
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                           body=reply.get("body"), email_message_id=reply.get("email_message_id"),
                           matched_message=int(m["id"]), intent=cls["intent"], new_date=cls["new_date"],
@@ -535,6 +620,9 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
     healthy = float(params.get("overstock_weeks", 26)) * 7
     pos = store.run_table(run_id, "positions")
     planned = store.run_table(run_id, "transfers")
+    routes = _routes(store.run_table(run_id, "input_transport"))
+    stores_ = set(pos.store_id.astype(str))
+    store_routes = {k: v for k, v in routes.items() if k[0] in stores_}
     out = []
     for item, ships in can_ship.items():
         need = lines[lines.item_id == item].sort_values("stockout_date")
@@ -546,8 +634,14 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
         if p.empty:
             continue
         sent_out = planned[planned.item_id == item].groupby("from_store").units.sum() if len(planned) else pd.Series(dtype=float)
-        p["spare"] = (p.on_hand + p.on_order - p.avg_daily_forecast * healthy
-                      - p.store_id.map(sent_out).fillna(0)).clip(lower=0).astype(int)
+        # spare = what sits on the shelf above the overstock line, minus what this plan already moves out
+        p["spare"] = (p.on_hand - p.avg_daily_forecast * healthy - p.store_id.map(sent_out).fillna(0)) \
+            .clip(lower=0).astype(int)
+        buy = float(need.iloc[0].buy_unit_cost) if "buy_unit_cost" in need else float("inf")
+        p["route"] = [store_routes.get((str(x), str(dest))) for x in p.store_id]
+        p = p[p.route.notna() & (p.route < buy)] if store_routes else p.iloc[0:0]    # no costs, no transfer
+        if p.empty:
+            continue
         src = p.sort_values("spare", ascending=False).iloc[0]
         qty = int(min(short, src.spare))
         if qty < 2:
@@ -564,7 +658,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
                  subject=f"{src.store_id}: please send {qty} units of {item} to {dest}",
                  opening=(f"Hi {name},\n\n{f['reason']} on {po_ref}. {src.store_id} holds more than "
                           f"{int(healthy // 7)} weeks of it, so please send {qty} units to {dest}."),
-                 closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team")
+                 closing="Thanks,\nReplenishment team")
         if use_llm:
             d = emails.polish(d)
         out.append(store.add_message(run_id=run_id, kind="transfer", ref=d["ref"], recipient_role="store_team",
@@ -577,6 +671,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, can_ship, conta
 
 
 _SKIPPED: set[str] = set()     # mail already looked at and left alone (Google notices, newsletters)
+AUTO_REPLY = re.compile(r"out of (the )?office|automatic reply|auto-?reply|autoreply|vacation|自动回复", re.I)
 
 
 def check_mailbox(user) -> list[dict]:
@@ -596,7 +691,8 @@ def check_mailbox(user) -> list[dict]:
     for r in inbox.fetch_imap(store.known_reply_ids() | _SKIPPED):
         frm = (r.get("from_addr") or "").strip().lower()
         bounce = frm.split("@")[0] in ("mailer-daemon", "postmaster") or frm == mailer.config()["user"].lower()
-        if bounce or (inbox.match(r, pos) is None and frm not in ours):
+        auto_reply = bool(AUTO_REPLY.search(f"{r.get('subject', '')} {(r.get('body') or '')[:200]}"))
+        if bounce or auto_reply or (inbox.match(r, pos) is None and frm not in ours):
             if r.get("email_message_id"):
                 _SKIPPED.add(r["email_message_id"])
             continue
@@ -624,7 +720,7 @@ def draft_transfer(user, run_id: int, item_id: str, from_store: str, to_store: s
              subject=f"{from_store}: please send {units} units of {item_id} to {to_store}",
              opening=(f"Hi {name},\n\nPlease send {units} units of {item_id} to {to_store}."
                       + (f" Reason: {reason}." if reason else "")),
-             closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team")
+             closing="Thanks,\nReplenishment team")
     if use_llm:
         d = emails.polish(d)
     mid = store.add_message(run_id=run_id, kind="transfer", ref=d["ref"], recipient_role="store_team", to_addr=addr,

@@ -102,20 +102,31 @@ def _score(rows: pd.DataFrame, act: pd.Series, snap) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def _choose(scores: pd.DataFrame, setting, models: list[str]) -> tuple[str, str]:
-    pick = str(setting or "auto")
-    if pick != "auto" and pick in models:
-        return pick, "chosen in Settings"
-    ranked = scores.dropna(subset=["wape"]).sort_values("wape") if len(scores) else scores
+def _choose(scores: pd.DataFrame, setting, models: list[str], cover: dict[str, int]) -> tuple[str, str]:
+    """auto: the lowest backtest WAPE among forecasts that cover every item-store; an uploaded forecast that could
+    not be backtested still beats the baselines; a model named in Settings wins when the file has it."""
+    full = max(cover.values()) if cover else 0
+    whole = [m for m in models if cover.get(m, 0) >= 0.95 * full]
+    pick, note = str(setting or "auto"), ""
+    if pick != "auto":
+        if pick in models:
+            return pick, "chosen in Settings"
+        note = f"Settings asks for {pick}, which isn't in this file; "
+    ranked = scores[scores.model.isin(whole)].dropna(subset=["wape"]).sort_values("wape") if len(scores) else scores
+    uploaded = [m for m in whole if m not in BASELINES]
+    scored_up = set(ranked.model) & set(uploaded) if len(ranked) else set()
+    if uploaded and not scored_up:
+        return uploaded[0], note + ("not backtested: the file has no past forecasts with actual sales for it"
+                                    if len(ranked) else "the only forecast in the file" if len(uploaded) == 1 else
+                                    "no past sales in the file to compare the models: using the first one")
     if len(ranked):
         best = ranked.iloc[0]
         why = f"lowest error in the backtest: WAPE {best.wape:.0%} over {best.weeks:g} weeks"
         if len(ranked) > 1:
             nxt = ranked.iloc[1]
             why += f", against {nxt.wape:.0%} for {nxt.model}"
-        return str(best.model), why
-    return models[0], ("the only forecast in the file" if len(models) == 1 else
-                       "no past sales in the file to compare the models: using the first one")
+        return str(best.model), note + why
+    return (whole or models)[0], note + "the only forecast in the file"
 
 
 def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto") -> Forecasts:
@@ -125,19 +136,25 @@ def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto") -> Fo
     up = fc.dropna(subset=["forecast_units"])[[*KEY, "model", "forecast_units"]]
     base = _baselines(act, snap, horizon)
     rows = pd.concat([up, base], ignore_index=True)
-    rows["forecast_units"] = rows.forecast_units.astype(float)
+    rows["date"] = pd.to_datetime(rows["date"]).dt.normalize()
+    rows["forecast_units"] = pd.to_numeric(rows.forecast_units, errors="coerce")
+    rows = rows.dropna(subset=["forecast_units"])
     future = rows[(rows.date > snap) & (rows.date <= snap + pd.Timedelta(days=horizon))]
     models = list(dict.fromkeys(future.model))           # models that can drive the plan, in sheet order
-    scores = _score(rows, act, snap)
-    scores = scores[scores.model.isin(models)] if len(scores) else scores
-    used, why = _choose(scores, setting, models or [UPLOADED])
-    if len(scores):
-        scores = scores.assign(kind=np.where(scores.model.isin(BASELINES), "baseline", "uploaded"),
-                               used=scores.model == used)
+    cover = future.groupby("model")[["item_id", "store_id"]].apply(lambda g: len(g.drop_duplicates())).to_dict() \
+        if len(future) else {}
+    scores = _score(rows[rows.model.isin(models)], act, snap)
+    used, why = _choose(scores, setting, models or [UPLOADED], cover)
+    full = max(cover.values()) if cover else 0
+    listed = pd.DataFrame({"model": models}).merge(scores, on="model", how="left") if models else scores
+    if len(listed):
+        listed = listed.assign(kind=np.where(listed.model.isin(BASELINES), "baseline", "uploaded"),
+                               used=listed.model == used, covers=[int(cover.get(m, 0)) for m in listed.model],
+                               of=full)
     plan_rows = future[future.model == used][[*KEY[:2], "date", "forecast_units"]].reset_index(drop=True)
     weekly = (future.groupby(["item_id", "store_id", "model"]).forecast_units.mean() * 7).round(2) \
         .rename("weekly").reset_index()
-    return Forecasts(used, why, plan_rows, scores.reset_index(drop=True), weekly)
+    return Forecasts(used, why, plan_rows, listed.reset_index(drop=True), weekly)
 
 
 def annotate(df: pd.DataFrame, fx: Forecasts) -> pd.DataFrame:

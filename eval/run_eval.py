@@ -231,7 +231,7 @@ def eval_engine():
     l = plan(tiny(5, 3.0, lt=7, case=10, hold=100.0))["order_lines"].iloc[0]
     check("Order rounded up to whole cases", l.order_units % 10 == 0 and l.order_units >= l.need_units,
           f"gap {l.need_units}, order {l.order_units}")
-    o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2")))
+    o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S1", "S2", 0.2)]))
     tr = o["transfers"]
     check("Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy",
           len(tr) == 1 and tr.iloc[0].from_store == "S1" and tr.iloc[0].units == 168 and o["order_lines"].empty,
@@ -239,11 +239,31 @@ def eval_engine():
     o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S1", "S2", 5.0)]))
     check("Moving costs more than buying: buy instead", o["transfers"].empty and len(o["order_lines"]) == 1,
           f"transport $5.00/unit vs buying $2.10/unit; transfers {len(o['transfers'])}, order lines {len(o['order_lines'])}")
+    o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2")))
+    check("No store-to-store costs in the file: no transfers, and the plan says so",
+          o["transfers"].empty and "No store-to-store" in " ".join(o["notes"].note),
+          f"transfers {len(o['transfers'])}; note: {' '.join(o['notes'].note)[:70]}")
     o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S2", "S1", 0.2)]))
     check("Only store pairs listed in the transport sheet can transfer", o["transfers"].empty,
           f"only S2 -> S1 listed; transfers {len(o['transfers'])}")
     p = plan(tiny(3, 2.0, lt=5, on_order=40, eta=pd.Timestamp("2016-04-01")))["positions"].iloc[0]
     check("A delivery due tomorrow prevents a stock-out", p.status != "CRITICAL", f"status {p.status}")
+    p = plan(tiny(20, 2.0, lt=5, on_order=100))["positions"].iloc[0]
+    check("Stock on order with no arrival date counts by the time a new order would land",
+          p.stock_at_delivery == 20 - 4 * 2 + 100, f"stock at delivery {p.stock_at_delivery} (20 - 4 days x 2 + 100 on order)")
+    o = plan(tiny([400, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), on_order=300, transport=[("S1", "S2", 0.2)]))
+    sp = o["positions"].set_index("store_id").loc["S1"]
+    check("A store gives only stock on its shelf, above its own safety stock",
+          sp.spare_on_shelf == 400 - 42 and (o["transfers"].units.sum() <= sp.spare_on_shelf if len(o["transfers"]) else True),
+          f"S1: 400 on hand + 300 on order; spare on shelf {sp.spare_on_shelf} (400 - 6 x 7 x 1)")
+    l = plan(tiny(0, 1.0, lt=3))["order_lines"].iloc[0]
+    check("EOQ never fills a store past 26 weeks of supply", l.order_units <= 26 * 7 + 1 and l.order_basis == "EOQ",
+          f"EOQ capped at {l.eoq} (26 weeks = 182 units), order {l.order_units}")
+    t = tiny(30, 3.0, lt=7)
+    t["forecast"] = t["forecast"].iloc[:14]
+    p = plan(t)["positions"].iloc[0]
+    check("Missing forecast days are not counted as zero demand", p.avg_daily_forecast == 3.0 and p.forecast_days == 14,
+          f"14 of 28 days given at 3 a day: average {p.avg_daily_forecast}, weekly {p.weekly_forecast}")
     p = plan(tiny(25, 3.0, lt=3, inv_lt=10))["positions"].iloc[0]
     check("A store's own lead time overrides the item's", p.status == "CRITICAL" and p.lead_time_days == 10,
           f"status {p.status}, lead time {p.lead_time_days} days (item says 3)")
@@ -272,6 +292,14 @@ def eval_engine():
           f"used {fx.used}: {fx.why}")
     fx2 = forecasts.prepare(fc, snap, 28, "Bad")
     check("A forecast chosen in Settings overrides the backtest", fx2.used == "Bad", f"used {fx2.used} ({fx2.why})")
+    fx3 = forecasts.prepare(fc, snap, 28, "V6")
+    check("A model named in Settings but missing from the file is said so", fx3.used == "Good" and "isn't in this file" in fx3.why,
+          f"used {fx3.used}: {fx3.why[:80]}")
+    only_future = fc[(fc.model == "Good") & (fc.date > snap)].drop(columns=["actual_units"])
+    fx4 = forecasts.prepare(pd.concat([only_future, fc[(fc.model == "Bad") & (fc.date <= snap)][["item_id", "store_id",
+                                       "date", "actual_units"]]]), snap, 28, "auto")
+    check("An uploaded forecast with no backtest still beats the baselines", fx4.used == "Good",
+          f"used {fx4.used}: {fx4.why[:80]}")
     try:
         plan(tiny(30, 3.0) | {"forecast": fc[fc.date > snap].assign(store_id="S1")})
         refused = False

@@ -274,7 +274,8 @@ function Suppliers() {
   );
 }
 
-type ModelScore = { model: string; kind: string; rows: number; weeks: number; mae: number; wape: number | null; r2: number | null; used: boolean };
+type ModelScore = { model: string; kind: string; rows: number | null; weeks: number | null; mae: number | null; wape: number | null;
+  r2: number | null; used: boolean; covers?: number; of?: number };
 type ForecastView = {
   used?: string; why?: string; setting: string; snapshot?: string; models: ModelScore[];
   disagree: { item_id: string; store_id: string; status: string; plan_weekly: number; others_weekly: number }[];
@@ -285,7 +286,7 @@ function Forecast() {
   const { data } = useSWR<ForecastView>("/data/forecast", fetcher);
   if (!data) return <Spinner />;
   const ms = [...data.models].sort((a, b) => (a.wape ?? 9) - (b.wape ?? 9));
-  const weeks = ms[0]?.weeks;
+  const weeks = ms.find((m) => m.weeks != null)?.weeks;
   return (
     <div className="space-y-4">
       <Card className="p-5">
@@ -302,7 +303,8 @@ function Forecast() {
                 <tr key={m.model} className={m.used ? "bg-brand-50/60" : ""}>
                   <td className="py-2.5 font-medium">{m.model}{m.used && <span className="ml-2"><Pill tone="green">used</Pill></span>}</td>
                   <td className="text-mute">{m.kind === "baseline" ? "baseline, from actual sales" : "from the file"}</td>
-                  <td className="text-right">{pct(m.wape)}</td><td className="text-right">{m.mae.toFixed(2)}</td>
+                  <td className="text-right">{m.wape == null ? <span className="text-mute">not backtested</span> : pct(m.wape)}</td>
+                  <td className="text-right">{m.mae == null ? "–" : m.mae.toFixed(2)}</td>
                   <td className="text-right">{m.r2 == null ? "–" : m.r2.toFixed(2)}</td>
                 </tr>
               ))}

@@ -9,11 +9,12 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 import pandas as pd
 
 from . import llm
 
-NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+NUM = re.compile(r"\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?")     # a date is one token, never 2016 + 3 + 31
 KIND_LABEL = {"supplier_po": "Purchase order to supplier", "store_arrival": "Delivery notice to store",
               "transfer": "Store-to-store transfer", "overstock_plan": "Overstock plan to merchandising",
               "escalation": "Escalation summary to manager", "store_update": "Delivery change to store",
@@ -34,7 +35,7 @@ def money(x) -> str:
 
 
 def numbers(text: str) -> set[str]:
-    return {n.replace(",", "").rstrip(".").lstrip("0") or "0" for n in NUM.findall(text or "")}
+    return {n if "-" in n else (n.replace(",", "").rstrip(".").lstrip("0") or "0") for n in NUM.findall(text or "")}
 
 
 def allowed_numbers(facts) -> set[str]:
@@ -56,7 +57,7 @@ def allowed_numbers(facts) -> set[str]:
 
 def table(df: pd.DataFrame) -> tuple[str, str]:
     th = "".join(f"<th style='text-align:left;padding:4px 10px;border-bottom:1px solid #999'>{c}</th>" for c in df.columns)
-    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px'>{v}</td>" for v in r) + "</tr>"
+    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px;white-space:nowrap'>{v}</td>" for v in r) + "</tr>"
                    for r in df.astype(str).itertuples(index=False))
     html = f"<table style='border-collapse:collapse;font-family:Arial;font-size:13px'><tr>{th}</tr>{rows}</table>"
     return html, df.to_string(index=False)
@@ -84,9 +85,10 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
 
     for _, po in pos.iterrows():
         g = lines[lines.supplier_id == po.supplier_id].sort_values(["store_id", "item_id"])
+        due = (pd.Timestamp(snap) + pd.to_timedelta(np.ceil(g.lead_time_days.astype(float)), unit="D")).dt.date.astype(str)
         t = pd.DataFrame({"Ship to": g.store_id, "Item": g.item_id, "Units": g.order_units.astype(int),
-                          "Cases": (g.order_units // g.case_pack).astype(int), "Unit cost": g.unit_cost.map(money),
-                          "Line value": g.order_value.map(money)})
+                          "Cases": (g.order_units // g.case_pack).astype(int), "Deliver by": due.values,
+                          "Unit cost": g.unit_cost.map(money), "Line value": g.order_value.map(money)})
         totals = pd.DataFrame({"": ["Merchandise", "Order fee", "Freight", "Total"],
                                "Amount": [money(po.merchandise), money(po.order_fee), money(po.freight), money(po.total)]})
         h1, t1 = table(t); h2, t2 = table(totals)
@@ -102,20 +104,22 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             needs_manager=bool(po.needs_manager_approval),
             subject=f"Purchase order {po.po_id}: {int(po.units)} units, delivery by {po.delivery_date}",
             opening=(f"Dear {facts['contact']},\n\nPlease find below purchase order {po.po_id} for {int(po.units)} "
-                     f"units across {len(facts['stores'])} stores. Please deliver by {po.delivery_date}."),
+                     f"units across {len(facts['stores'])} stores. Please deliver each line by the date shown, "
+                     f"{po.delivery_date} at the latest."),
             closing="Please confirm the quantities and the delivery date by replying to this email.\n\nKind regards,\nReplenishment team"))
-        for store, gs in g.groupby("store_id"):
+        for store, gs in g.assign(due=due.values).groupby("store_id"):
             addr, name = contact("store_team", store)
+            arrive = str(gs.due.max())
             ts = pd.DataFrame({"Item": gs.item_id, "Units": gs.order_units.astype(int),
                                "Cases": (gs.order_units // gs.case_pack).astype(int)})
             h, tt = table(ts)
-            f2 = {"store": store, "supplier": po.supplier_name, "po_id": po.po_id, "arrival": str(po.delivery_date),
+            f2 = {"store": store, "supplier": po.supplier_name, "po_id": po.po_id, "arrival": arrive,
                   "lines": len(gs), "units": int(gs.order_units.sum())}
             drafts.append(dict(
                 kind="store_arrival", ref=f"{po.po_id}/{store}", recipient_role="store_team", to_addr=addr,
                 to_name=name, facts=f2, table_html=h, table_text=tt, needs_manager=False, depends_on=po.po_id,
-                subject=f"{store}: delivery from {po.supplier_name} on {po.delivery_date} ({f2['units']} units)",
-                opening=(f"Hi {name},\n\n{po.supplier_name} will deliver {f2['units']} units on {po.delivery_date} "
+                subject=f"{store}: delivery from {po.supplier_name} expected by {arrive} ({f2['units']} units)",
+                opening=(f"Hi {name},\n\n{po.supplier_name} is expected to deliver {f2['units']} units by {arrive} "
                          f"under {po.po_id}. Please plan receiving and shelf space."),
                 closing="Thanks,\nReplenishment team"))
 
@@ -137,7 +141,7 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                 opening=(f"Hi {name},\n\n{frm} holds more of these items than it will sell in the next "
                          f"{params['overstock_weeks']:g} weeks, while {', '.join(f3['to_stores'])} is running short. "
                          f"Please send the units below."),
-                closing="Please reply once the transfer has shipped.\n\nThanks,\nReplenishment team"))
+                closing="Thanks,\nReplenishment team"))
 
     if not over.empty:
         addr, name = contact("merchandising")
@@ -152,8 +156,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             to_name=name, facts=f4, table_html=h, table_text=tt, needs_manager=True,
             subject=f"Overstock: {len(o)} item-store positions, {money(f4['excess_value'])} above {params['overstock_weeks']:g} weeks of supply",
             opening=(f"Hi {name},\n\nThe positions below hold more than {params['overstock_weeks']:g} weeks of supply after "
-                     f"store-to-store transfers, {money(f4['excess_value'])} at cost in total. Please propose a markdown, "
-                     f"a promotion or another store that could sell them, for each."),
+                     f"store-to-store transfers, {money(f4['excess_value'])} at cost in total. Please decide on a markdown or "
+                     f"promotion for them; the largest amounts are at the top."),
             closing="Thanks,\nReplenishment team"))
 
     addr, name = contact("manager")
@@ -199,8 +203,8 @@ def polish(d: dict) -> dict:
         r = llm.chat_json(SYSTEM, json.dumps({"FACTS": d["facts"], "DRAFT": {k: d[k] for k in ("subject", "opening", "closing")},
                                                "recipient": d["to_name"], "purpose": KIND_LABEL[d["kind"]]},
                                               ensure_ascii=False, default=str))
-    except Exception as e:
-        return {**d, "llm_used": 0, "check_note": f"template (LLM error: {str(e)[:80]})"}
+    except Exception:
+        return {**d, "llm_used": 0, "check_note": "template (the language model is unavailable)"}
     allowed = allowed_numbers(d["facts"]) | numbers(d["subject"] + d["opening"] + d["closing"])
     text = " ".join(str(r.get(k, "")) for k in ("subject", "opening", "closing"))
     bad = sorted(numbers(text) - allowed)
@@ -231,11 +235,11 @@ def redraft(d: dict, instruction: str) -> tuple[dict | None, str]:
         r = llm.chat_json(REDRAFT, json.dumps({"FACTS": d["facts"], "INSTRUCTION": instruction[:500],
                                                 "DRAFT": {k: d[k] for k in ("subject", "opening", "closing")}},
                                                ensure_ascii=False, default=str))
-    except Exception as e:
-        return None, f"The LLM didn't answer ({str(e)[:60]}). Try again or edit it yourself."
+    except Exception:
+        return None, "The language model isn't available right now. Edit the wording yourself, or try again later."
     if r.get("refused"):
         return None, f"I can only change the wording here: {r['refused']} Quantities and dates come from the plan."
-    allowed = allowed_numbers(d["facts"]) | numbers(d["subject"] + d["opening"] + d["closing"])
+    allowed = numbers(" ".join(d[k] for k in ("subject", "opening", "closing"))) | numbers(d.get("table_text") or "")
     text = " ".join(str(r.get(k, "")) for k in ("subject", "opening", "closing"))
     bad = sorted(numbers(text) - allowed)
     if bad:
@@ -254,8 +258,9 @@ def polish_all(drafts: list[dict], workers: int = 8) -> list[dict]:
         return list(ex.map(polish, drafts))
 
 
-def edited_numbers_ok(original_facts: dict, old: dict, new: dict) -> tuple[bool, str]:
-    """A reviewer may reword a draft but may not introduce numbers that are not in the plan."""
-    allowed = allowed_numbers(original_facts) | numbers(" ".join(old.values()))
+def edited_numbers_ok(old: dict, new: dict, table_text: str = "") -> tuple[bool, str]:
+    """A reviewer may reword a draft but may only use numbers (and dates) already in the draft or its table:
+    a quantity or a date can't be swapped for a fragment of another number."""
+    allowed = numbers(" ".join(old.values())) | numbers(table_text)
     bad = sorted(numbers(" ".join(new.values())) - allowed)
     return (not bad, f"numbers not in the plan: {', '.join(bad)}" if bad else "")

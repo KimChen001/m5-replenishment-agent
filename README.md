@@ -88,7 +88,7 @@ streamlit run app.py
 
 Sign in and click **Try it with the sample data** on Home (or **Run the sample** in the upload dialog). The sample (`data/dummy_data_filled.xlsx`, built by `data/make_sample.py`) is the upload template filled with dummy data: 30 FOODS items in the 4 California stores, 5 suppliers, transport costs, contacts, and the Project 1 XGBoost forecast made on 2016-03-31. Stock is spread so every path shows up: run-outs, below 6 weeks, overstock, transfers that beat buying, a minimum order above the need, and purchase orders in each approval band (sent automatically, operator, line manager). Prices come from M5; stock, costs, suppliers and contacts are invented. *Try a file with renamed columns* runs `data/demo_messy.xlsx` (24 items, 3 stores) to show the column matching; `data/demo_clean.xlsx` (`data/make_fixture.py`) is the evaluation workbook. Without an LLM key the platform still runs on rules and templates.
 
-**Upload template.** `data/dummy_data_template.xlsx` (rebuilt from the schema by `data/make_template.py`; *Download the blank template* in the app) has one sheet per table with the headers, a grey example row and a README sheet explaining every column. The optional `transport` sheet lists cost per unit by route: supplier to store (order freight) and store to store (transfers); once it has store-to-store rows, only those pairs can transfer. Lead time can be given per item and store in the inventory sheet, and a yearly holding cost per unit in the items sheet. Sales history for the Data pages (`data/m5/sales.csv.gz`, `data/m5_extract.py`) covers the items of both workbooks in CA_1 to CA_4.
+**Upload template.** `data/dummy_data_template.xlsx` (rebuilt from the schema by `data/make_template.py`; *Download the blank template* in the app) has one sheet per table with the headers, a grey example row and a README sheet explaining every column. The optional `transport` sheet lists cost per unit by route: supplier to store (order freight) and store to store (transfers); only listed store pairs can transfer, and with no store-to-store rows there are no transfers (the plan says so). Lead time can be given per item and store in the inventory sheet, and a yearly holding cost per unit in the items sheet. Sales history for the Data pages (`data/m5/sales.csv.gz`, `data/m5_extract.py`) covers the items of both workbooks in CA_1 to CA_4.
 
 **Real email.** Create a Gmail account for the agent, turn on 2-step verification and create an app password. Then, signed in as an admin, open Settings → Email → Connect Gmail: the app logs in once to check the password and switches to live (saved in `data/.mail.json`, git-ignored). Add a test inbox there for the demo and every email goes to it, labelled with who it was for. On a host without a disk, set `SMTP_USER`, `SMTP_PASSWORD` and `DRY_RUN=0` instead. The same credentials read replies over IMAP: the API checks the mailbox every minute (`MAIL_POLL_SECONDS`), and the Inbox has a Check now button. Only mail that points at a purchase order we sent (In-Reply-To header or PO number) or comes from an address we wrote to becomes a supplier message; Google's own notices are skipped.
 
@@ -101,12 +101,21 @@ Sign in and click **Try it with the sample data** on Home (or **Run the sample**
 | Test | Result |
 |---|---|
 | Field matching, 20 renamed workbooks (about 580 field decisions per mode) | Rules + LLM right without any human step 90%, rules only 83%; silent wrong matches 0% in both; the 2 workbooks missing a required column blocked in both modes |
-| Planning logic, 16 hand-checked scenarios (weeks of supply, EOQ / MOQ / gap, transfer vs buy, store lead times) | 16 of 16 |
+| Planning logic, 28 hand-checked scenarios (weeks of supply, EOQ / MOQ / gap, transfer vs buy, store lead times, on-order timing, forecast choice) | 28 of 28 |
 | Email wording, 48 drafts | LLM wording passed the number check 100% |
 | Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; blocked at upload after it |
 | Supplier replies, 27 labelled (incl. Chinese, replies with a shortfall, a new date and a question at once, and an injected instruction) | LLM everything right 100%; keyword rules 63% |
 
 The report also lists the problems the evaluation and end-to-end testing found and what changed, such as the LLM answering a supplier's question on the company's behalf (answers now need a person) and a mixed reply getting only one follow-up.
+
+## Safety checks
+
+- A new run closes the open drafts of earlier runs, and an order or notice that already went out is never sent again.
+- Reject and Return only work on items that are still open; rejecting an order also rejects its store notices.
+- Edits and requested rewrites may only reuse numbers already in the draft or its table (a date is one number), so a quantity or date can't be swapped.
+- If the language model is unavailable (no credit, bad key), the app says so, supplier replies are read by keyword rules, and nothing they trigger is sent automatically.
+- A reply from an address other than the supplier's is kept for a person and changes nothing.
+- A test copy of the database (`APP_DB`) writes its email to its own outbox, never the repo's.
 
 ## Limitations
 

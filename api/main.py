@@ -97,7 +97,7 @@ app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http:
                    allow_methods=["*"], allow_headers=["*"])
 STATUS = {"draft": "Needs you", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
           "approved_waiting": "Approved, waits for its order", "sent": "Sent", "rejected": "Rejected",
-          "send_failed": "Send failed"}
+          "send_failed": "Send failed", "superseded": "Replaced by a newer plan"}
 
 
 # ---------------- helpers ----------------
@@ -168,11 +168,14 @@ def login(body: Login):
 def me(user=Depends(current_user)):
     needs = inbox_items(user)[1]["needs"]
     s = store.settings()
-    return {"user": user, "needs_you": needs, "autonomy": autonomy_text(s),
-            "mail": "dry run" if mailer.dry_run() else "live", "llm": llm.model_name() if llm.available() else None}
+    return {"user": user, "needs_you": needs, "autonomy": autonomy_text(s), "auto_enabled": bool(s.get("auto_enabled", 1)),
+            "mail": "dry run" if mailer.dry_run() else "live", "llm": llm.model_name() if llm.available() else None,
+            "llm_status": llm.status()}
 
 
 def autonomy_text(s: dict) -> str:
+    if not s.get("auto_enabled", 1):
+        return "Automatic sending is off: every email waits for a person."
     parts = []
     if s.get("auto_store_notices"):
         parts.append("store notices")
@@ -260,6 +263,7 @@ def agent_home(user=Depends(current_user)):
                   "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"], "done": done_counts(m),
                   "plan": plan_counts(m), "outcome": outcome_counts(m, user),
                   "forecast": json.loads(run.summary or "{}").get("forecast"),
+                  "notes": [n for n in store.run_table(rid, "notes").get("note", pd.Series(dtype=str)).tolist() if n],
                   "auto_enabled": bool(store.settings().get("auto_enabled", 1)),
                   "did": brief.did(rid), "decide": _with_reply(brief.decide(user["role"], rid), r), "noticed": brief.noticed(rid),
                   "events": events, "autonomy": autonomy_text(store.settings()),
@@ -697,6 +701,8 @@ def approve(mid: int, body: Decision, user=Depends(current_user)):
                                             if changed else None)
     except NotAllowed as e:
         raise HTTPException(400, str(e))
+    if res not in STATUS:                               # _send returned the mail error instead of a status
+        raise HTTPException(502, f"Approved, but sending failed: {str(res)[:160]}. It is listed under Problems.")
     return {"status": res, "label": STATUS.get(res, res)}
 
 
@@ -756,7 +762,10 @@ async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     data = await file.read()
     uid = uuid.uuid4().hex
     UPLOADS[uid] = data
-    maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile)
+    try:
+        maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile)
+    except Exception as e:
+        raise HTTPException(400, f"I couldn't read this as an Excel workbook (.xlsx): {str(e)[:120]}")
     return {"upload_id": uid, "name": file.filename, **_mapping_json(maps)}
 
 
@@ -780,7 +789,11 @@ def run(body: RunReq, user=Depends(current_user)):
     else:
         raise HTTPException(400, "Upload the workbook again.")
     with trace.timed() as t_map:
-        maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides, memory=store.find_profile)
+        try:
+            maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides,
+                                memory=store.find_profile)
+        except Exception as e:
+            raise HTTPException(400, f"I couldn't read this as an Excel workbook (.xlsx): {str(e)[:120]}")
     mj = _mapping_json(maps)
     if mj["blocked"]:
         return {"run": None, "mapping": mj}
@@ -788,8 +801,14 @@ def run(body: RunReq, user=Depends(current_user)):
         if tm.sheet:
             store.save_profile(t, tm.sheet, tm.headers, {m.field: m.column for m in tm.matches}, user["username"])
     stats = map_summary(maps).method.value_counts().to_dict()
-    rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
-                             use_llm=llm.available(), mapping_stats=stats, intake={"ms": t_map["ms"]})
+    try:
+        rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
+                                 use_llm=llm.available(), mapping_stats=stats, intake={"ms": t_map["ms"]})
+    except NotAllowed:
+        raise
+    except Exception as e:
+        raise HTTPException(400, f"The plan could not be made from this file ({type(e).__name__}: {str(e)[:140]}). "
+                                 "Check the sheets against the template; nothing was saved.")
     m = store.messages(run_id=rid)
     pos = store.run_table(rid, "positions")
     return {"run": rid, "name": name, "positions": int(len(pos)), "auto": int((m.status == "sent").sum()),
@@ -978,17 +997,25 @@ class Rules(BaseModel):
 @app.get("/api/rules")
 def get_rules(user=Depends(current_user)):
     totals = []
-    for rid in store.runs().id.head(4).astype(int) if len(store.runs()) else []:
+    for rid in store.runs().id.head(1).astype(int) if len(store.runs()) else []:      # the latest plan
         po = store.run_table(rid, "purchase_orders")
         totals += [round(float(t), 2) for t in po.total] if len(po) else []
     return {"settings": store.settings(), "summary": autonomy_text(store.settings()), "can_edit": user["role"] == "admin",
-            "preview": {"po_totals": totals, "runs": int(min(4, len(store.runs())))}}
+            "preview": {"po_totals": totals, "runs": int(min(1, len(store.runs())))}}
 
 
 @app.put("/api/rules")
 def put_rules(body: Rules, user=Depends(current_user)):
     workflow.require(user, "admin")
     changed = {k: v for k, v in body.model_dump().items() if v is not None}
+    cur = {**store.settings(), **changed}
+    bounds = {"safety_weeks": (1, 26), "overstock_weeks": (2, 104), "holding_rate": (0.01, 1), "auto_po_limit": (0, 1e7),
+              "approval_threshold": (1, 1e7), "keep_months": (1, 120), "ask_document_over": (0, 1e7)}
+    for k, (lo, hi) in bounds.items():
+        if k in changed and not (isinstance(changed[k], (int, float)) and lo <= float(changed[k]) <= hi):
+            raise HTTPException(400, f"{k.replace('_', ' ')} must be between {lo:g} and {hi:g}.")
+    if float(cur["overstock_weeks"]) <= float(cur["safety_weeks"]):
+        raise HTTPException(400, "The overstock line must be above the safety stock (in weeks of supply).")
     for k, v in changed.items():
         store.save_setting(k, v)
     store.log(user, "changed rules", detail=json.dumps(changed))

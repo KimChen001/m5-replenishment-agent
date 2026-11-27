@@ -17,6 +17,7 @@ type Agent = {
   decide?: Need[];
   events?: { at: string; text: string; intent: string }[];
   plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number };
+  notes?: string[];
   outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
   forecast?: { used: string; why: string; models: number; disagree: number } | null;
   auto_enabled?: boolean;
@@ -46,6 +47,7 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const [msg, setMsg] = useState("");
+  const [failed, setFailed] = useState(false);
   const c = items[0];
   const many = items.length > 1;
   const answer = c.kind === "supplier_answer";
@@ -58,9 +60,12 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
     try {
       const labels = await approveAll(items.map((x) => x.id));
       setMsg(many ? `${labels.length} approved: ${labels[0]}` : labels[0]);
+      setFailed(false);
       setTimeout(onDone, 1200);
     } catch (e) {
       setMsg((e as Error).message);
+      setFailed(true);
+      setTimeout(onDone, 2500);
     } finally {
       setBusy(false);
       setSure(false);
@@ -74,9 +79,9 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
           {many ? `${GROUP[c.kind]?.[0] ?? c.title} · ${items.length} ${GROUP[c.kind]?.[1] ?? "items"}` : c.title}
           {(many ? total > 0 : !!c.value) && <span className="text-mute font-normal"> · {many ? money(total) : c.value}{c.kind === "transfer" ? " transport" : ""}</span>}
         </div>
-        <div className="text-[12.5px] text-mute line-clamp-1">{msg || (many ? items.map((x) => x.title).join(" · ") : c.why)}</div>
+        <div className={clsx("text-[12.5px] line-clamp-1", failed ? "text-risk-700" : "text-mute")}>{msg || (many ? items.map((x) => x.title).join(" · ") : c.why)}</div>
       </Link>
-      {msg ? <Check className="size-5 text-brand-600 shrink-0" />
+      {msg && !failed ? <Check className="size-5 text-brand-600 shrink-0" />
         : answer ? <Link href={href}><Button variant="primary">Answer</Button></Link>
         : c.kind === "overstock_plan" ? <Link href={href}><Button>Review</Button></Link>
         : <Button variant={sure ? "dark" : "primary"} loading={busy} onClick={approve} className="whitespace-nowrap"
@@ -128,6 +133,7 @@ export default function HomePage() {
   }
 
   const name = me?.user.display_name.split(" (")[0].split(" ")[0] ?? "";
+  const canRun = !!me && me.user.role !== "line_manager";      // a line manager signs off; uploading is the operator's
   const hello = me ? `${greeting()}${name ? `, ${name}` : ""}` : " ";   // only in the browser: the time of day isn't known at build time
   const s = data?.summary;
   const p = data?.plan;
@@ -156,7 +162,7 @@ export default function HomePage() {
                 </div>
               )}
             </div>
-            <Button variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setUpload(true)}><Upload className="size-4" />Upload this week&apos;s Excel</Button>
+            {canRun && <Button variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setUpload(true)}><Upload className="size-4" />Upload this week&apos;s Excel</Button>}
           </div>
 
           {isLoading && <Spinner />}
@@ -170,11 +176,11 @@ export default function HomePage() {
                   Upload this week&apos;s stock count. I&apos;ll check every item and store, plan orders and transfers,
                   send the routine emails your settings allow, and bring you the rest.
                 </div>
-                <div className="flex flex-wrap items-center gap-2 mt-3">
+                {canRun && <div className="flex flex-wrap items-center gap-2 mt-3">
                   <Button variant="primary" loading={busy} onClick={runSample}>Try it with the sample data</Button>
                   <Button onClick={() => setUpload(true)}>Upload my file</Button>
                   <span className="text-[12.5px] text-mute">Sample: 30 items, 4 California stores, 5 suppliers</span>
-                </div>
+                </div>}
               </Card>
             </div>
           )}
@@ -201,6 +207,7 @@ export default function HomePage() {
                       {data.forecast.disagree > 0 && <span className="text-warn-700"> Forecasts disagree on {data.forecast.disagree} item-store positions.</span>}
                     </Link>
                   )}
+                  {data.notes?.map((n) => <div key={n} className="text-[13px] text-warn-700 mt-1 leading-5">{n}</div>)}
                   {latest && <div className="text-[13.5px] text-mute mt-2 leading-6">Latest from suppliers: {latest.text}</div>}
                 </Card>
               </div>
@@ -213,6 +220,11 @@ export default function HomePage() {
               {rows.length ? (
                 <Card className="mt-3 divide-y divide-line">
                   {rows.slice(0, 5).map((r) => <NeedRow key={r.map((x) => x.id).join("-")} items={r} onDone={reload} />)}
+                  {rows.length > 5 && (
+                    <Link href="/inbox" className="block px-5 py-3 text-[13px] text-brand-700 font-medium">
+                      + {rows.slice(5).reduce((a, r) => a + r.length, 0)} more in the Inbox
+                    </Link>
+                  )}
                 </Card>
               ) : <Card className="mt-3 px-5 py-6 text-[14px] text-mute">Nothing right now. I&apos;ll bring you the next thing that needs a person.</Card>}
 

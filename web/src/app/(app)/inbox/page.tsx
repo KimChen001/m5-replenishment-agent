@@ -8,7 +8,7 @@ import { FilesCard, type FileCard } from "@/components/files";
 import { AddSupplierMessage, Direction, INTENT_TONE, ReplyView, ThreadView, type InCard } from "@/components/inbox-views";
 import { Button, Card, IconTile, Pill, STATUS_TONE, Spinner } from "@/components/ui";
 import { Why } from "@/components/why";
-import { ago, agoText, fetcher, post, type Card as CardT, type Explain } from "@/lib/api";
+import { ago, agoText, fetcher, post, type Card as CardT, type Explain, type Me } from "@/lib/api";
 
 type Mailbox = { mode: string; address: string | null; every_s: number; checked_at: string | null; error: string | null; read: number };
 type Gate = { why: string; who: string; next: string };
@@ -27,6 +27,7 @@ const ASK: Record<Ask, [string, "green" | "blue" | "gray"]> = { approve: ["Appro
 const KIND_PLURAL: Record<string, string> = { transfer: "transfers", store_arrival: "store notices", store_update: "store notices", doc_request: "document requests" };
 
 function MessageView({ id, similar, onChanged, openOrder }: { id: number; similar: number[]; onChanged: () => void; openOrder: (po: number) => void }) {
+  const { data: me } = useSWR<Me>("/me", fetcher);
   const { data: d, mutate } = useSWR<Detail>(`/messages/${id}`, fetcher);
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState({ subject: "", opening: "", closing: "" });
@@ -80,11 +81,11 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
     try {
       for (const x of [id, ...similar]) await post(`/messages/${x}/approve`, {});
       setMsg({ ok: true, text: `Approved all ${similar.length + 1}.` });
-      mutate();
-      onChanged();
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     } finally {
+      mutate();                 // refresh even when one of them failed half-way
+      onChanged();
       setBusy(false);
       setSure(false);
     }
@@ -140,7 +141,7 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
                 </Button>
               )}
               {d.actions.includes("edit") && !edit && <Button onClick={() => setEdit(true)}>Edit</Button>}
-              {d.actions.includes("edit") && !d.needs_answer && (
+              {d.actions.includes("edit") && !d.needs_answer && !!me?.llm && (
                 <Button onClick={() => setAsk("tell")}><Wand2 className="size-4" />Tell the agent…</Button>
               )}
               {d.actions.includes("return") && <Button onClick={() => setAsk("return")}>Return with a comment</Button>}
@@ -201,6 +202,7 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
 }
 
 export default function InboxPage() {
+  const { data: meTop } = useSWR<Me>("/me", fetcher);
   const [tab, setTab] = useState<string>("needs");
   const [sel, setSel] = useState<Sel>(null);
   const [back, setBack] = useState<Sel>(null);
@@ -223,7 +225,8 @@ export default function InboxPage() {
   const tabs = TABS.filter(([k]) => k !== "problems" || counts.problems || tab === "problems");
   const cur = list.data?.items.find((i) => i.type === "message" && current?.kind === "message" && i.id === current.id);
   const similar = tab === "needs" && cur && cur.type === "message" && KIND_PLURAL[cur.kind]
-    ? list.data!.items.filter((i) => i.type === "message" && i.kind === cur.kind && i.id !== cur.id).map((i) => i.id) : [];
+    ? list.data!.items.filter((i) => i.type === "message" && i.kind === cur.kind && i.id !== cur.id && i.run_id === cur.run_id)
+      .map((i) => i.id) : [];
 
   function go(next: Sel, keepBack = false) {
     setBack(keepBack ? current : null);
@@ -256,7 +259,9 @@ export default function InboxPage() {
         <div className="px-5 pt-6 pb-3 border-b border-line">
           <div className="flex items-center justify-between">
             <div className="text-[22px] font-semibold">Inbox</div>
-            <button onClick={() => setAdding(true)} className="text-[12.5px] text-brand-700 font-medium">Add a supplier message</button>
+            {meTop?.user.role !== "line_manager" && (
+              <button onClick={() => setAdding(true)} className="text-[12.5px] text-brand-700 font-medium">Add a supplier message</button>
+            )}
           </div>
           <div className="flex gap-1.5 mt-3 text-[13px] font-medium">
             {tabs.map(([k, l]) => (

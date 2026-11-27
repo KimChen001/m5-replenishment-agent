@@ -14,8 +14,10 @@ from email.utils import formataddr, make_msgid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTBOX = ROOT / "outbox"
-MAIL_FILE = Path(os.getenv("MAIL_FILE", ROOT / "data" / ".mail.json"))
+# a test copy of the database (APP_DB) keeps its own outbox and mailbox file, so tests never touch the real ones
+_HOME = Path(os.environ["APP_DB"]).resolve().parent if os.getenv("APP_DB") else ROOT / "data"
+OUTBOX = Path(os.getenv("OUTBOX_DIR") or (_HOME / "outbox" if os.getenv("APP_DB") else ROOT / "outbox"))
+MAIL_FILE = Path(os.getenv("MAIL_FILE", _HOME / ".mail.json"))
 
 
 def _saved() -> dict:
@@ -104,7 +106,7 @@ def send(m: dict) -> tuple[bool, str]:
         return False, "no recipient address"
     msg = compose(m)
     if dry_run():
-        OUTBOX.mkdir(exist_ok=True)
+        OUTBOX.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         path = OUTBOX / f"{stamp}_run{m.get('run_id', '-')}_{m.get('id', 'x')}_{m.get('kind', 'mail')}.eml"
         path.write_bytes(bytes(msg))

@@ -82,8 +82,14 @@ def match(reply: dict, sent: pd.DataFrame) -> dict | None:
     return None
 
 
-def rules(text: str) -> dict:
+SHIP_ONLY = re.compile(r"(?:only|just)\s+(?:ship|send|deliver|supply|have)\s+(\d[\d,]*)\s*(?:units?|pcs|pieces|cases)?\s*"
+                       r"(?:of\s+)?([A-Z]+_\d+_\d+)", re.I)
+
+
+def rules(text: str, items: list[str] | None = None) -> dict:
     t = text.lower()
+    changes = [{"item_id": i.upper(), "units": int(n.replace(",", ""))} for n, i in SHIP_ONLY.findall(text)
+               if not items or i.upper() in items]
     date = re.search(r"\b(20\d\d-\d\d-\d\d)\b", text)
     if re.search(r"cannot|can't|unable|discontinued|no longer|out of stock", t):
         intent = "cannot_supply"
@@ -98,7 +104,9 @@ def rules(text: str) -> dict:
     else:
         intent = "other"
     q = next((s.strip() for s in re.split(r"(?<=[.!?。！？])\s+", text) if s.strip().endswith(("?", "？"))), None)
-    return {"intent": intent, "new_date": date.group(1) if date else None, "changes": [], "question": q,
+    if changes and intent in ("delay", "other", "confirmed"):
+        intent = "quantity_change"
+    return {"intent": intent, "new_date": date.group(1) if date else None, "changes": changes, "question": q,
             "summary": short(text.strip().splitlines()[0], 160) if text.strip() else ""}
 
 
@@ -118,10 +126,10 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
             r = llm.chat_json(SYSTEM, json.dumps({"purchase_order": po_facts, "items_on_order": po_items,
                                                   "reply": body}, ensure_ascii=False, default=str))
             method = "llm"
-        except Exception as e:
-            r, method = rules(body), f"rules (LLM error: {str(e)[:60]})"
+        except Exception:
+            r, method = rules(body, po_items), "keyword rules (language model unavailable)"
     else:
-        r, method = rules(body), "rules"
+        r, method = rules(body, po_items), "keyword rules"
     intent = r.get("intent") if r.get("intent") in INTENTS else "other"
     nd = r.get("new_date")
     nd = str(pd.Timestamp(nd).date()) if nd and pd.notna(pd.to_datetime(nd, errors="coerce")) else None
