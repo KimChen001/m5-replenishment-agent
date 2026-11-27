@@ -136,7 +136,8 @@ def describe(r: dict, s: dict | None = None) -> dict:
     elif k == "transfer":
         dest = ", ".join(f.get("to_stores", []))
         c.update(icon="transfer", title=f"Move {f.get('units')} units from {f.get('from_store')} to {dest}",
-                 value=money(f.get("value", 0)), rank=float(f.get("value", 0)) + 1,
+                 value=money(f["transport_cost"]) if f.get("buy_cost") else money(f.get("value", 0)),
+                 rank=float(f.get("value", 0)) + 1,
                  why=(f"{f['reason']}; {f.get('from_store')} has spare stock." if f.get("reason") else
                       f"{f.get('from_store')} holds more than {_over_weeks(int(r['run_id'])):g} weeks of these items. "
                       + (f"Moving them costs {money(f['transport_cost'])} in transport; buying the same units would "
@@ -191,7 +192,8 @@ def explain(mid: int) -> dict:
         lines = store.run_table(rid, "order_lines")
         sid = po.loc[po.po_id == f.get("po_id"), "supplier_id"]
         g = lines[lines.supplier_id == sid.iloc[0]] if len(sid) else lines.iloc[0:0]
-        for t in g.sort_values("lost_sales_risk", ascending=False).head(4).itertuples():
+        total = len(g)
+        for t in g.sort_values(["lost_sales_risk", "need_units"], ascending=False).head(SHOW).itertuples():
             g_ = lambda c, d=None: getattr(t, c, d)
             steps.append({"item": t.item_id, "store": t.store_id, "on_hand": int(t.on_hand), "on_order": int(t.on_order),
                           "per_day": round(float(t.avg_daily_forecast), 1),
@@ -210,7 +212,8 @@ def explain(mid: int) -> dict:
         g = tr[tr.from_store == f.get("from_store")] if len(tr) else tr
         if f.get("item"):
             g = pd.DataFrame([{"item_id": f["item"], "to_store": dest[0], "units": f["units"]}])
-        for t in g.head(4).itertuples():
+        total = len(g)
+        for t in g.head(SHOW).itertuples():
             src = pos[(pos.item_id == t.item_id) & (pos.store_id == f.get("from_store"))]
             dst = pos[(pos.item_id == t.item_id) & (pos.store_id == t.to_store)]
             col = lambda d, c: _num(d[c].iloc[0], 1) if len(d) and c in d else None
@@ -221,11 +224,26 @@ def explain(mid: int) -> dict:
                           "transport_cost": _num(getattr(t, "transport_cost", None), 2),
                           "buy_cost": _num(getattr(t, "buy_cost", None), 2)})
     elif k == "overstock_plan":
-        ov = store.run_table(rid, "overstock").sort_values("excess_value", ascending=False).head(4)
+        ov = store.run_table(rid, "overstock").sort_values("excess_value", ascending=False)
+        total, ov = len(ov), ov.head(SHOW)
         steps = [{"item": t.item_id, "store": t.store_id,
                   "weeks": _num(getattr(t, "weeks_of_supply", None), 1) or round(float(t.days_of_supply) / 7, 1),
                   "excess": int(t.excess_after_transfers), "value": round(float(t.excess_value), 2)} for t in ov.itertuples()]
-    return {"kind": k, "steps": steps, "facts": f}
+    else:
+        total = 0
+    rp = run_params(rid)
+    sw, ow = rp.get("safety_weeks"), rp.get("overstock_weeks")
+    rule = None
+    if sw is not None:                                   # plans made with the weeks-of-supply rules
+        rule = {"supplier_po": f"Reorder when stock at delivery is below {float(sw):g} weeks of supply. Order the largest "
+                               f"of EOQ, the minimum order and the gap back to {float(sw):g} weeks, in whole cases.",
+                "transfer": f"Stores above {float(ow):g} weeks of supply send stock to stores below {float(sw):g} weeks, "
+                            "when transport costs less than buying.",
+                "overstock_plan": f"Stock above {float(ow):g} weeks of supply after transfers, at cost."}.get(k)
+    return {"kind": k, "steps": steps, "facts": f, "rule": rule, "more": max(0, total - len(steps))}
+
+
+SHOW = 12        # rows in the "numbers behind this" table
 
 
 def noticed(run_id: int) -> list[dict]:

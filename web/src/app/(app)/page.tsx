@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { ProposalCard, RichText, ToolSteps, ToolTableView } from "@/components/chat";
-import { UploadModal } from "@/components/upload";
+import { doneNote, UploadModal, type RunResult } from "@/components/upload";
 import { AgentAvatar, Button, Card, IconTile, Spinner } from "@/components/ui";
 import { agoText, fetcher, money, post, type Card as CardT, type ChatReply, type Me } from "@/lib/api";
 
@@ -16,7 +16,7 @@ type Agent = {
   summary?: { positions: number; critical: number; risk: number; pos: number; po_total: number; transfers: number; auto: number };
   decide?: Need[];
   events?: { at: string; text: string; intent: string }[];
-  plan?: { orders: number; order_value: string; transfers: number; notices: number; overstock: number };
+  plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number };
   outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
   auto_enabled?: boolean;
 };
@@ -71,7 +71,7 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
       <Link href={many ? "/inbox" : href} className="flex-1 min-w-0 group">
         <div className="text-[14.5px] font-medium group-hover:text-brand-700">
           {many ? `${GROUP[c.kind]?.[0] ?? c.title} · ${items.length} ${GROUP[c.kind]?.[1] ?? "items"}` : c.title}
-          {(many ? total > 0 : !!c.value) && <span className="text-mute font-normal"> · {many ? money(total) : c.value}</span>}
+          {(many ? total > 0 : !!c.value) && <span className="text-mute font-normal"> · {many ? money(total) : c.value}{c.kind === "transfer" ? " transport" : ""}</span>}
         </div>
         <div className="text-[12.5px] text-mute line-clamp-1">{msg || (many ? items.map((x) => x.title).join(" · ") : c.why)}</div>
       </Link>
@@ -94,7 +94,21 @@ export default function HomePage() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+
+  async function runSample() {
+    setBusy(true);
+    try {
+      const r = await post<RunResult>("/runs", { demo: "sample" });
+      setNote(doneNote(r));
+      reload();
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => { if (turns.length) end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]);
   const reload = () => { mutate(); refresh("/me"); refresh((k) => typeof k === "string" && k.startsWith("/inbox")); };
@@ -150,9 +164,16 @@ export default function HomePage() {
           {data && !data.run && (
             <div className="mt-7 flex gap-3.5">
               <AgentAvatar />
-              <Card className="flex-1 px-5 py-4 text-[15px] leading-7">
-                Upload this week&apos;s stock count. I&apos;ll check every item and store, plan orders and transfers,
-                send the routine emails your settings allow, and bring you the rest.
+              <Card className="flex-1 px-5 py-4">
+                <div className="text-[15px] leading-7">
+                  Upload this week&apos;s stock count. I&apos;ll check every item and store, plan orders and transfers,
+                  send the routine emails your settings allow, and bring you the rest.
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-3">
+                  <Button variant="primary" loading={busy} onClick={runSample}>Try it with the sample data</Button>
+                  <Button onClick={() => setUpload(true)}>Upload my file</Button>
+                  <span className="text-[12.5px] text-mute">Sample: 30 items, 4 California stores, 5 suppliers</span>
+                </div>
               </Card>
             </div>
           )}
@@ -165,7 +186,8 @@ export default function HomePage() {
                 <Card className="flex-1 rounded-tl-md px-5 py-4">
                   <div className="text-[12px] font-semibold text-mute uppercase tracking-wide">This week&apos;s plan</div>
                   <div className="text-[15px] leading-7 mt-1">
-                    {plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "transfer")} · {plural(p.notices, "store notice")}
+                    {plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "transfer")}
+                    {p.transfer_saving ? <span className="text-mute"> (save {p.transfer_saving} vs buying)</span> : null} · {plural(p.notices, "store notice")}
                     {p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}
                   </div>
                   <div className="text-[14px] text-ink/80 leading-6">
@@ -243,7 +265,7 @@ export default function HomePage() {
       </div>
 
       <UploadModal open={upload} onClose={() => setUpload(false)}
-        onDone={(r) => { setNote(`Done: ${r.auto} routine emails went out under your settings; ${r.needs_you} wait for you.`); reload(); }} />
+        onDone={(r) => { setNote(doneNote(r)); reload(); }} />
     </div>
   );
 }

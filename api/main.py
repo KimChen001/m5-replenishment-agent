@@ -200,7 +200,10 @@ def plan_counts(m: pd.DataFrame) -> dict:
     first = m[m.drafted_by == "agent"]
     k = lambda kind: int((first.kind == kind).sum())   # noqa: E731
     val = sum(json.loads(f).get("total", 0) for f in first[first.kind == "supplier_po"].facts)
+    tr = [json.loads(f) for f in first[first.kind == "transfer"].facts]
+    saved = sum(t.get("buy_cost", 0) - t.get("transport_cost", 0) for t in tr if t.get("buy_cost"))
     return {"orders": k("supplier_po"), "order_value": brief.money(val), "transfers": k("transfer"),
+            "transfer_saving": brief.money(saved) if saved > 0 else None,
             "notices": k("store_arrival"), "overstock": k("overstock_plan")}
 
 
@@ -361,16 +364,16 @@ def run_trace(rid: str, user=Depends(current_user)):
                                                    "by": r.created_by, "at": r.created_at}})
 
 
+DEMOS = {"sample": "dummy_data_filled.xlsx", "clean": "demo_clean.xlsx", "messy": "demo_messy.xlsx"}
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
 @app.get("/api/template")
-def template(user=Depends(current_user)):
-    """The workbook layout to upload: the demo's sheets with a few example rows."""
-    sheets = pd.read_excel(ROOT / "data" / "demo_clean.xlsx", sheet_name=None)
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf) as xw:
-        for name, df in sheets.items():
-            df.head(3).to_excel(xw, sheet_name=name, index=False)
-    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": "attachment; filename=stock_count_template.xlsx"})
+def template(filled: bool = False, user=Depends(current_user)):
+    """The workbook to upload: blank (headers, one example row, a README sheet) or filled with the sample data."""
+    f = "dummy_data_filled.xlsx" if filled else "dummy_data_template.xlsx"
+    return Response((ROOT / "data" / f).read_bytes(), media_type=XLSX,
+                    headers={"Content-Disposition": f"attachment; filename={f}"})
 
 
 # ---------------- inbox ----------------
@@ -767,7 +770,10 @@ class RunReq(BaseModel):
 def run(body: RunReq, user=Depends(current_user)):
     workflow.require(user, "run")
     if body.demo:
-        data, name = (ROOT / "data" / f"demo_{body.demo}.xlsx").read_bytes(), f"demo_{body.demo}.xlsx"
+        f = DEMOS.get(body.demo)
+        if f is None:
+            raise HTTPException(400, "Unknown demo file.")
+        data, name = (ROOT / "data" / f).read_bytes(), f
     elif body.upload_id in UPLOADS:
         data, name = UPLOADS[body.upload_id], body.name or "upload.xlsx"
     else:
@@ -784,7 +790,9 @@ def run(body: RunReq, user=Depends(current_user)):
     rid = workflow.run_agent(user, name, {k: v.data for k, v in maps.items()}, store.settings(),
                              use_llm=llm.available(), mapping_stats=stats, intake={"ms": t_map["ms"]})
     m = store.messages(run_id=rid)
-    return {"run": rid, "auto": int((m.submitted_by == "agent").sum()), "needs_you": int((m.status == "draft").sum())}
+    pos = store.run_table(rid, "positions")
+    return {"run": rid, "name": name, "positions": int(len(pos)), "auto": int((m.status == "sent").sum()),
+            "needs_you": int((m.status == "draft").sum())}
 
 
 class SimReply(BaseModel):

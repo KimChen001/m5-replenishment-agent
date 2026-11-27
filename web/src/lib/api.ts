@@ -88,4 +88,4 @@ export async function download(path: string, filename: string) {
   a.click();
   URL.revokeObjectURL(url);
 }
-export type Explain = { kind: string; steps: Step[]; facts: Record<string, unknown> };
+export type Explain = { kind: string; steps: Step[]; facts: Record<string, unknown>; rule?: string | null; more?: number };

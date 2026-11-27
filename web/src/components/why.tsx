@@ -4,73 +4,86 @@ import { Lightbulb } from "lucide-react";
 import type { Explain, Step } from "@/lib/api";
 import { money } from "@/lib/api";
 
-const Chip = ({ children, strong }: { children: React.ReactNode; strong?: boolean }) => (
-  <span className={strong ? "px-2 py-1 rounded-md bg-brand-50 border border-brand-200 text-brand-700"
-    : "px-2 py-1 rounded-md bg-white border border-line"}>{children}</span>
+const BASIS: Record<string, string> = { EOQ: "by EOQ", MOQ: "by min", gap: "by gap" };
+const n = (x: unknown) => (x == null || x === "" ? "–" : String(x));
+
+function Table({ head, rows, right = [] }: { head: string[]; rows: React.ReactNode[][]; right?: number[] }) {
+  return (
+    <div className="overflow-x-auto -mx-1">
+      <table className="w-full text-[12.5px] tabular-nums">
+        <thead>
+          <tr className="text-mute text-left">
+            {head.map((h, i) => <th key={h} className={`font-normal px-1 pb-1.5 whitespace-nowrap ${right.includes(i) ? "text-right" : ""}`}>{h}</th>)}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-brand-100">
+          {rows.map((r, j) => (
+            <tr key={j}>{r.map((c, i) => <td key={i} className={`px-1 py-1.5 whitespace-nowrap ${right.includes(i) ? "text-right" : ""}`}>{c}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const Who = ({ a, b, risk }: { a: unknown; b: unknown; risk?: unknown }) => (
+  <div className="leading-4">
+    <div className="font-medium text-ink">{String(a)}</div>
+    <div className="text-[11.5px] text-mute">{String(b)}{Number(risk) > 0 && <span className="text-risk-700"> · {money(Number(risk))} at risk</span>}</div>
+  </div>
 );
-const B = ({ children }: { children: React.ReactNode }) => <b className="text-ink font-medium">{children}</b>;
 
-const BASIS: Record<string, string> = { EOQ: "EOQ", MOQ: "minimum order", gap: "gap to safety stock" };
-
-function PoStep({ s }: { s: Step }) {
-  if (s.weeks_at_delivery == null && s.per_week == null) {   // plans made before the weeks-of-supply rules
-    return (
-      <div className="flex flex-wrap items-center gap-1.5 text-mute">
-        <span className="text-ink font-medium w-full sm:w-auto sm:min-w-[150px]">{s.item} · {s.store}</span>
-        <Chip><B>{s.days_left ?? "–"}</B> days left</Chip><span>vs</span>
-        <Chip><B>{s.lead_time}</B> days to deliver</Chip><span>→</span>
-        <Chip strong>order {s.order}</Chip>
-      </div>
-    );
+// purchase order lines: weeks left at delivery vs safety stock, and which of EOQ / minimum / gap set the quantity
+function PoTable({ steps }: { steps: Step[] }) {
+  if (steps[0]?.weeks_at_delivery == null && steps[0]?.per_week == null) {       // plans made before the weeks-of-supply rules
+    return <Table head={["Item", "Days left", "Lead time", "Order"]} right={[1, 2, 3]}
+      rows={steps.map((s) => [<Who key="i" a={s.item} b={s.store} />, n(s.days_left), `${n(s.lead_time)} d`, <b key="o">{n(s.order)}</b>])} />;
   }
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-mute">
-      <span className="text-ink font-medium w-full sm:w-auto sm:min-w-[150px]">{s.item} · {s.store}</span>
-      <Chip><B>{s.on_hand}</B> on hand{Number(s.on_order) ? <> + <B>{s.on_order}</B> on order</> : null}</Chip><span>÷</span>
-      <Chip><B>{s.per_week}</B> sold / week</Chip><span>→</span>
-      <Chip><B>{s.weeks_at_delivery ?? "–"}</B> weeks left when an order arrives in <B>{s.lead_time}</B> days</Chip><span>&lt;</span>
-      <Chip><B>{s.safety_weeks}</B> weeks safety stock</Chip><span>→</span>
-      <Chip strong>{Number(s.transfer_in) ? `move ${s.transfer_in} in + ` : ""}order {s.order}</Chip>
-      <span className="text-[12px]">largest of EOQ {s.eoq}, minimum {s.moq}, gap {s.gap}{s.basis ? ` · set by ${BASIS[String(s.basis)] ?? s.basis}` : ""}</span>
-      {Number(s.risk) > 0 && <span className="text-risk-700">{money(Number(s.risk))} at risk</span>}
-      {s.note && <span className="text-warn-700">{s.note}</span>}
-    </div>
+    <Table right={[1, 2, 3, 4, 5, 6]}
+      head={["Item", "Sells/wk", "Wks left", "Gap", "EOQ", "Min", "Order"]}
+      rows={steps.map((s) => [
+        <Who key="i" a={s.item} b={s.store} risk={s.risk} />,
+        n(s.per_week),
+        <span key="w" className={Number(s.weeks_at_delivery) < 1 ? "text-risk-700 font-medium" : ""}>{n(s.weeks_at_delivery)}</span>,
+        n(s.gap), n(s.eoq), n(s.moq),
+        <div key="o" className="leading-4"><b className="text-ink">{n(s.order)}</b>
+          <div className="text-[11.5px] text-mute">{BASIS[String(s.basis)] ?? ""}{Number(s.transfer_in) ? ` +${s.transfer_in} moved` : ""}</div></div>,
+      ])} />
   );
 }
 
-function TransferStep({ s }: { s: Step }) {
+function TransferTable({ steps }: { steps: Step[] }) {
+  const costs = steps.some((s) => s.buy_cost != null);
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-mute">
-      <span className="text-ink font-medium min-w-[110px]">{s.item}</span>
-      <Chip>{s.from} holds <B>{s.from_weeks ?? "–"}</B> weeks</Chip><span>·</span>
-      {s.to_weeks != null ? <Chip>{s.to} has <B>{s.to_weeks}</B> weeks at delivery</Chip>
-        : <Chip>{s.to} has <B>{s.to_days ?? "–"}</B> days left</Chip>}<span>→</span>
-      <Chip strong>move {s.units}</Chip>
-      {s.buy_cost != null && <span className="text-[12px]">transport {money(Number(s.transport_cost))} vs buying {money(Number(s.buy_cost))}</span>}
-    </div>
+    <Table right={[1, 2, 3, 4, 5]}
+      head={["Item", "From wks", "To wks", "Units", ...(costs ? ["Transport", "Buying"] : [])]}
+      rows={steps.map((s) => [
+        <Who key="i" a={s.item} b={`${s.from} → ${s.to}`} />, n(s.from_weeks),
+        s.to_weeks != null ? n(s.to_weeks) : `${n(s.to_days)} d`, <b key="u" className="text-ink">{n(s.units)}</b>,
+        ...(costs ? [money(Number(s.transport_cost)), <span key="b" className="text-mute line-through decoration-mute/40">{money(Number(s.buy_cost))}</span>] : []),
+      ])} />
   );
 }
 
-function OverStep({ s }: { s: Step }) {
+function OverTable({ steps }: { steps: Step[] }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-mute">
-      <span className="text-ink font-medium min-w-[150px]">{s.item} · {s.store}</span>
-      <Chip><B>{s.weeks}</B> weeks of supply</Chip><span>→</span>
-      <Chip strong>{s.excess} extra units · {money(Number(s.value))}</Chip>
-    </div>
+    <Table right={[1, 2, 3]} head={["Item", "Wks of supply", "Extra units", "At cost"]}
+      rows={steps.map((s) => [<Who key="i" a={s.item} b={s.store} />, n(s.weeks), n(s.excess), money(Number(s.value))])} />
   );
 }
 
 export function Why({ data, title }: { data?: Explain; title?: string }) {
-  if (!data) return null;
-  if (!data.steps.length) return null;
-  const Row = data.kind === "supplier_po" ? PoStep : data.kind === "transfer" ? TransferStep : OverStep;
+  if (!data?.steps.length) return null;
+  const T = data.kind === "supplier_po" ? PoTable : data.kind === "transfer" ? TransferTable : OverTable;
   return (
-    <div className="rounded-xl bg-canvas px-3.5 py-3 text-[12.5px]">
-      <div className="font-medium mb-2.5 flex items-center gap-1.5">
+    <div className="rounded-xl bg-canvas px-3.5 py-3">
+      <div className="text-[12.5px] font-medium mb-1 flex items-center gap-1.5">
         <Lightbulb className="size-3.5 text-brand-600" />{title ?? "How I got these numbers"}
       </div>
-      <div className="space-y-2">{data.steps.map((s, i) => <Row key={i} s={s} />)}</div>
+      {data.rule && <div className="text-[12px] text-mute mb-2.5 leading-5">{data.rule}{data.kind === "supplier_po" ? " Wks left = weeks of supply when this order arrives." : ""}</div>}
+      <T steps={data.steps} />
+      {!!data.more && <div className="text-[12px] text-mute mt-2">and {data.more} more</div>}
     </div>
   );
 }

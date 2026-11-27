@@ -11,14 +11,17 @@ type Mapping = {
   upload_id?: string; name?: string; matched: number; fields: number; to_confirm: number; remembered: number; blocked: boolean;
   tables: { table: string; sheet: string | null; errors: string[]; warnings: string[]; fields: Field[] }[];
 };
-type RunResult = { run: number | null; auto?: number; needs_you?: number; mapping?: Mapping };
+export type RunResult = { run: number | null; name?: string; positions?: number; auto?: number; needs_you?: number; mapping?: Mapping };
+export const doneNote = (r: RunResult) =>
+  `Read ${r.name ?? "the workbook"}: checked ${r.positions ?? 0} item-store positions. Here is the plan.`;
 
 const SHEETS = [
-  ["Stock", "on hand and on order, per item and store, with the count date"],
-  ["Forecast", "daily units for the next 28 days and the forecast error"],
-  ["Items", "unit cost and price, case pack, minimum order, lead time, supplier"],
-  ["Suppliers", "name, email, order fee, freight per unit"],
+  ["Inventory", "on hand and on order per item and store; lead time per store if it differs"],
+  ["Forecast", "daily units for the next 28 days (Project 1)"],
+  ["Items", "supplier, unit cost and price, case pack, minimum order, holding cost"],
+  ["Suppliers", "name, email, order fee"],
   ["Contacts", "store teams, line manager, merchandising"],
+  ["Transport", "optional: cost per unit from each supplier to each store, and between stores"],
 ];
 
 const METHOD: Record<string, string> = {
@@ -70,7 +73,7 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
     <Modal open={open} onClose={onClose} title="Upload this week's stock count" wide={!!map}>
       {!map ? (
         <div>
-          <div className="text-[13.5px] text-mute">One Excel file with these five sheets. Sheet and column names can differ: I match them and ask you about anything unclear.</div>
+          <div className="text-[13.5px] text-mute">One Excel file with these sheets. Start from the template, or try the sample data first. Sheet and column names can differ: I match them and ask you about anything unclear.</div>
           <ul className="mt-3 rounded-xl border border-line divide-y divide-line text-[13px]">
             {SHEETS.map(([n, d]) => <li key={n} className="flex gap-3 px-3.5 py-2"><span className="w-24 font-medium shrink-0">{n}</span><span className="text-mute">{d}</span></li>)}
           </ul>
@@ -83,12 +86,19 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
             <div className="font-medium mt-2">{busy === "read" ? "Reading the workbook…" : "Choose the Excel file"}</div>
           </button>
           <input ref={input} type="file" accept=".xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
-          <div className="flex flex-wrap items-center gap-2 mt-4 text-[13px] text-mute">
-            <Button size="sm" onClick={() => download("/template", "stock_count_template.xlsx").catch((e) => setErr(e.message))}>Download template</Button>
-            <span className="ml-auto">Or run the demo:</span>
-            <Button size="sm" loading={busy === "run"} onClick={() => run({ demo: "clean" })}>Clean file</Button>
-            <Button size="sm" loading={busy === "run"} onClick={() => run({ demo: "messy" })}>Messy file</Button>
+          <div className="mt-4 rounded-xl bg-brand-50/60 border border-brand-100 px-4 py-3 flex items-center gap-3">
+            <div className="flex-1 min-w-0 text-[13px]">
+              <div className="font-medium">No file yet?</div>
+              <div className="text-mute">Run the sample: 30 items in 4 California stores, 5 suppliers.</div>
+            </div>
+            <Button size="sm" variant="primary" className="whitespace-nowrap" loading={busy === "run"} onClick={() => run({ demo: "sample" })}>Run the sample</Button>
           </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12.5px]">
+            <button className="text-brand-700 hover:underline" onClick={() => download("/template", "upload_template.xlsx").catch((e) => setErr(e.message))}>Download the blank template</button>
+            <button className="text-brand-700 hover:underline" onClick={() => download("/template?filled=true", "sample_data.xlsx").catch((e) => setErr(e.message))}>Download the sample</button>
+            <button className="text-mute hover:text-ink ml-auto" disabled={!!busy} onClick={() => run({ demo: "messy" })}>Try a file with renamed columns</button>
+          </div>
+          {err && <div className="text-[13px] text-risk-700 mt-3">{err}</div>}
         </div>
       ) : (
         <div>
