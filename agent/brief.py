@@ -107,12 +107,14 @@ def _po_reason(run_id, f) -> str:
     g = g.sort_values("lost_sales_risk", ascending=False)
     if len(g) and g.iloc[0].lost_sales_risk > 0:
         t = g.iloc[0]
-        return (f"{t.item_id} at {t.store_id} runs out on {str(t.stockout_date)[:10]}: "
-                f"{money(t.lost_sales_risk)} of sales at risk.")
-    rp = run_params(run_id)
-    if "safety_weeks" not in rp:                       # plans made before the weeks-of-supply rules
-        return f"Keeps {len(g)} item-store positions above safety stock."
-    return f"Brings {len(g)} item-store positions back to {float(rp['safety_weeks']):g} weeks of supply at delivery."
+        why = f"{t.item_id} at {t.store_id} runs out on {str(t.stockout_date)[:10]}: {money(t.lost_sales_risk)} of sales at risk."
+    elif "safety_weeks" not in run_params(run_id):     # plans made before the weeks-of-supply rules
+        why = f"Keeps {len(g)} item-store positions above safety stock."
+    else:
+        why = (f"Brings {len(g)} item-store positions back to {float(run_params(run_id)['safety_weeks']):g} weeks of "
+               "supply at delivery.")
+    off = int(g.models_disagree.fillna(False).astype(bool).sum()) if "models_disagree" in g else 0
+    return (f"Forecasts disagree on {off} of {len(g)} lines: check the numbers. " if off else "") + why
 
 
 TITLES = {"store_arrival": "Delivery notice to {store}", "store_update": "Delivery change for {store}",
@@ -203,6 +205,7 @@ def explain(mid: int) -> dict:
                           "safety_weeks": float(run_params(rid).get("safety_weeks", 6)),
                           "lead_time": int(t.lead_time_days), "safety_stock": round(float(t.safety_stock), 1),
                           "gap": _num(g_("need_units"), 0), "eoq": _num(g_("eoq"), 0), "moq": int(t.moq),
+                          "others_week": _num(g_("ref_weekly"), 1), "disagree": bool(g_("models_disagree") or False),
                           "basis": g_("order_basis") or "",
                           "transfer_in": int(t.transfer_in), "order": int(t.order_units),
                           "risk": round(float(t.lost_sales_risk), 2), "note": t.moq_note if isinstance(t.moq_note, str) else ""})

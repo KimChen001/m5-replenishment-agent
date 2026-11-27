@@ -44,6 +44,12 @@ TABLES: dict[str, list[Field]] = {
         Field("date", "date", True, "Day the forecast is for", ("day", "forecast date", "sales date", "日期")),
         Field("forecast_units", "float", True, "Forecast unit sales for that day",
               ("forecast", "fcst", "forecast qty", "predicted units", "prediction", "demand", "预测销量", "预测")),
+        Field("model", "str", False,
+              "Which forecast this row comes from (e.g. XGBoost M3); several models can share the sheet",
+              ("model name", "forecast model", "method", "source model", "模型")),
+        Field("actual_units", "float", False,
+              "Units actually sold that day, for rows on or before the stock count; used to score each model",
+              ("actual", "actuals", "actual sales", "units sold", "sold", "实际销量")),
         Field("error_sd", "float", False,
               "Standard deviation of the daily forecast error for this item and store (not used by the current rules)",
               ("forecast error sd", "error sd", "rmse", "sigma", "forecast std", "forecast deviation",
@@ -115,6 +121,7 @@ DEFAULTS = {
     "safety_weeks": 6,          # safety stock, in weeks of supply: reorder when stock at delivery falls below it
     "overstock_weeks": 26,      # above this many weeks of supply = overstock; such stock can move to other stores
     "holding_rate": 0.25,       # yearly holding cost as a share of unit cost, when the workbook gives none (EOQ)
+    "forecast_model": "auto",   # which forecast the plan uses: "auto" = lowest backtest error, or a model's name
     "horizon_days": 28,         # forecast horizon from Project 1
     "approval_threshold": 1000,  # purchase orders above this many dollars need line-manager approval
     # what the agent may send without a person (admin setting)

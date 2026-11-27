@@ -17,7 +17,7 @@ import json
 
 import pandas as pd
 
-from . import emails, files, inbox, mailer, store, trace
+from . import emails, files, forecasts, inbox, mailer, store, trace
 from .engine import plan as make_plan
 from .llm import model_name as llm_name
 
@@ -44,14 +44,23 @@ def require(user: dict, action: str):
 def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: dict, use_llm=True,
               mapping_stats: dict | None = None, intake: dict | None = None) -> int:
     require(user, "run")
+    snap0 = forecasts.snapshot_of(tables)
+    with trace.timed() as t_fc:
+        fx = forecasts.prepare(tables["forecast"], snap0, int(params.get("horizon_days", 28)),
+                               params.get("forecast_model", "auto"))
     with trace.timed() as t_plan:
-        out = make_plan(tables, params)
+        out = make_plan({**tables, "forecast": fx.plan_rows}, params)
+    for k in ("positions", "order_lines"):
+        out[k] = forecasts.annotate(out[k], fx)
+    out["model_scores"], out["forecast_used"], out["forecast_weekly"] = fx.scores, fx.plan_rows, fx.weekly
     pos = out["positions"]
     summary = {"critical": int((pos.status == "CRITICAL").sum()), "reorder": int((pos.status == "REORDER").sum()),
                "overstock": int((pos.status == "OVERSTOCK").sum()), "ok": int((pos.status == "OK").sum()),
                "no_data": int((pos.status == "NO DATA").sum()),
                "po_total": round(float(out["purchase_orders"].total.sum()), 2) if len(out["purchase_orders"]) else 0.0,
-               "sales_at_risk": round(float(pos.lost_sales_risk.sum()), 2), "mapping": mapping_stats or {}}
+               "sales_at_risk": round(float(pos.lost_sales_risk.sum()), 2), "mapping": mapping_stats or {},
+               "forecast": {"used": fx.used, "why": fx.why, "models": int(len(fx.scores)) or 1,
+                            "disagree": int(pos.get("models_disagree", pd.Series(dtype=bool)).fillna(False).sum())}}
     snap = out["snapshot"].snapshot_date.iloc[0]
     rid = store.save_run(user["username"], source_name, snap, params, summary,
                          {**{k: v for k, v in out.items()}, **{f"input_{k}": v for k, v in tables.items()}})
@@ -66,6 +75,11 @@ def run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: d
               + (f"; {ms_.get('llm')} by the LLM" if ms_.get("llm") else "")
               + (f"; {ms_.get('confirmed')} confirmed by a person" if ms_.get("confirmed") else ""))
     trace.log(rid, "intake", "screen_text", "names and emails checked for hidden instructions: none found")
+    sc = fx.scores
+    trace.log(rid, "stock", "choose_forecast", f"{len(sc) or 1} forecasts compared"
+              + (f" on {sc.weeks.max():g} weeks of past sales: " + ", ".join(f"{r.model} WAPE {r.wape:.0%}"
+                 for r in sc.sort_values('wape').itertuples() if pd.notna(r.wape)) if len(sc) else "")
+              + f"; the plan uses {fx.used} ({fx.why})", ms=t_fc["ms"])
     trace.log(rid, "stock", "project_stock", f"{len(pos)} item-store positions projected day by day over "
               f"{params.get('horizon_days', 28)} days with the forecast, to the day a new order would arrive")
     trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} below "

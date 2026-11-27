@@ -53,10 +53,15 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | A delivery due tomorrow prevents a stock-out | pass | status REORDER |
 | A store's own lead time overrides the item's | pass | status CRITICAL, lead time 10.0 days (item says 3) |
 | No forecast: reported, not guessed | pass | status NO DATA |
+| Baseline: the sale on the same weekday 4 weeks earlier | pass | forecast for 2016-04-01 = 4.0, sale 28 days earlier = 4.0 |
+| The plan uses the forecast with the lowest backtest error | pass | used Good: lowest error in the backtest: WAPE 0% over 8 weeks, against 42% for 28-day average |
+| A forecast chosen in Settings overrides the backtest | pass | used Bad (chosen in Settings) |
+| A forecast sheet with several models is never summed | pass | the engine refuses until one model is picked |
+| Forecasts far apart are flagged on the position | pass | plan 70.0/wk vs others 33.2/wk |
 | PO below the $1,000 threshold skips the line manager | pass | total $919.90, needs approval False |
 | PO above the $1,000 threshold needs the line manager | pass | total $1,176.10, needs approval True |
 
-16 of 16 passed.
+21 of 21 passed.
 
 ## 3. Email drafting guard
 

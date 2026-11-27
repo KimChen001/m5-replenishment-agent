@@ -1,4 +1,5 @@
 """SKU, store and supplier views: M5 sales history and prices joined with the latest plan's stock and forecast."""
+import json
 from functools import lru_cache
 from pathlib import Path
 
@@ -22,7 +23,8 @@ def _tables(rid):
     if rid is None:
         return None
     t = {k: store.run_table(rid, k) for k in ("input_items", "input_suppliers", "positions", "input_forecast",
-                                               "order_lines", "transfers", "purchase_orders", "input_inventory")}
+                                               "order_lines", "transfers", "purchase_orders", "input_inventory",
+                                               "forecast_used", "model_scores")}
     t["positions"]["status_order"] = t["positions"].status.map(ORDER)
     return t
 
@@ -73,7 +75,7 @@ def sku(rid, item_id: str) -> dict:
            "recent": recent.to_dict("records"),
            "price": h.sort_values("date").groupby("store_id").sell_price.last().round(2).to_dict()}
     if t is not None:
-        fc = t["input_forecast"]
+        fc = t["forecast_used"] if len(t["forecast_used"]) else t["input_forecast"]     # the model the plan used
         fc = fc[fc.item_id == item_id].pivot_table(index="date", columns="store_id", values="forecast_units").reset_index()
         fc["date"] = fc.date.astype(str).str[:10]
         out["forecast"] = fc.round(2).to_dict("records")
@@ -88,6 +90,24 @@ def sku(rid, item_id: str) -> dict:
         tr = t["transfers"]
         out["transfers"] = tr[tr.item_id == item_id].to_dict("records") if len(tr) else []
     return out
+
+
+def forecast(rid) -> dict:
+    """Every forecast in the run's file and the baselines, scored on past sales; which one the plan used and why."""
+    if rid is None:
+        return {"models": []}
+    run = store.runs()
+    run = run[run.id == rid].iloc[0]
+    fx = json.loads(run.summary or "{}").get("forecast") or {}
+    sc = store.run_table(rid, "model_scores")
+    pos = store.run_table(rid, "positions")
+    off = []
+    if "models_disagree" in pos:
+        d = pos[pos.models_disagree.fillna(False).astype(bool)]
+        off = [{"item_id": r.item_id, "store_id": r.store_id, "status": r.status, "plan_weekly": round(float(r.weekly_forecast), 1),
+                "others_weekly": round(float(r.ref_weekly), 1)} for r in d.itertuples()]
+    return {"used": fx.get("used"), "why": fx.get("why"), "setting": store.settings().get("forecast_model", "auto"),
+            "models": sc.to_dict("records") if len(sc) else [], "disagree": off, "snapshot": str(run.snapshot_date)[:10]}
 
 
 def stores(rid) -> dict:

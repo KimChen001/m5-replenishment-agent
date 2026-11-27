@@ -86,6 +86,9 @@ def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_wee
     """Re-run the plan on a copy of the run's inputs with one change; nothing is saved or sent."""
     rid = _run(run_id)
     t = {k: store.run_table(rid, f"input_{k}") for k in TABLES}
+    used = store.run_table(rid, "forecast_used")
+    if len(used):                                      # the model the plan used, not every model in the sheet
+        t["forecast"] = used
     params = _params(rid)
     changes = []
     if supplier_id and extra_lead_days:

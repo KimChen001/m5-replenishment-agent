@@ -44,7 +44,8 @@ function PoTable({ steps }: { steps: Step[] }) {
       head={["Item", "Sells/wk", "Wks left", "Gap", "EOQ", "Min", "Order"]}
       rows={steps.map((s) => [
         <Who key="i" a={s.item} b={s.store} risk={s.risk} />,
-        n(s.per_week),
+        s.disagree ? <div key="f" className="leading-4 text-warn-700"><div>{n(s.per_week)}</div>
+          <div className="text-[11.5px]">others {n(s.others_week)}</div></div> : n(s.per_week),
         <span key="w" className={Number(s.weeks_at_delivery) < 1 ? "text-risk-700 font-medium" : ""}>{n(s.weeks_at_delivery)}</span>,
         n(s.gap), n(s.eoq), n(s.moq),
         <div key="o" className="leading-4"><b className="text-ink">{n(s.order)}</b>

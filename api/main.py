@@ -259,6 +259,7 @@ def agent_home(user=Depends(current_user)):
     return clean({"run": {"id": rid, "snapshot": run.snapshot_date, "source": run.source_name, "at": run.created_at},
                   "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"], "done": done_counts(m),
                   "plan": plan_counts(m), "outcome": outcome_counts(m, user),
+                  "forecast": json.loads(run.summary or "{}").get("forecast"),
                   "auto_enabled": bool(store.settings().get("auto_enabled", 1)),
                   "did": brief.did(rid), "decide": _with_reply(brief.decide(user["role"], rid), r), "noticed": brief.noticed(rid),
                   "events": events, "autonomy": autonomy_text(store.settings()),
@@ -947,6 +948,11 @@ def stores(user=Depends(current_user)):
     return clean(datasets.stores(latest_run()))
 
 
+@app.get("/api/data/forecast")
+def forecast_view(user=Depends(current_user)):
+    return clean(datasets.forecast(latest_run()))
+
+
 @app.get("/api/data/suppliers")
 def suppliers(user=Depends(current_user)):
     return clean(datasets.suppliers(latest_run()))
@@ -960,6 +966,7 @@ class Rules(BaseModel):
     safety_weeks: float | None = None
     overstock_weeks: float | None = None
     holding_rate: float | None = None
+    forecast_model: str | None = None
     approval_threshold: float | None = None
     auto_enabled: int | None = None
     keep_months: int | None = None

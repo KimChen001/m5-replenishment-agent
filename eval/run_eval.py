@@ -17,7 +17,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from agent import emails, inbox, llm  # noqa: E402
+from agent import emails, forecasts, inbox, llm  # noqa: E402
 from agent.engine import plan  # noqa: E402
 from agent.mapping import map_workbook  # noqa: E402
 from agent.schema import DEFAULTS  # noqa: E402
@@ -251,6 +251,38 @@ def eval_engine():
     t["forecast"] = t["forecast"].iloc[0:0]
     p = plan(t)["positions"].iloc[0]
     check("No forecast: reported, not guessed", p.status == "NO DATA", f"status {p.status}")
+    # several forecasts: baselines, backtest choice, a person's choice, disagreement
+    snap = pd.Timestamp("2016-03-31")
+    past = pd.date_range(snap - pd.Timedelta(days=83), snap)            # 3 blocks of 28 days of sales
+    fut = pd.date_range(snap + pd.Timedelta(days=1), periods=28)
+    y = np.tile([2.0, 4.0, 6.0, 8.0, 3.0], 17)[:len(past)]               # a 5-day cycle: last month is no perfect guide
+    rows = []
+    for name, k in (("Good", 1.0), ("Bad", 2.0)):
+        rows.append(pd.DataFrame({"item_id": "A", "store_id": "S1", "date": past, "model": name, "forecast_units": y * k,
+                                  "actual_units": y}))
+        rows.append(pd.DataFrame({"item_id": "A", "store_id": "S1", "date": fut, "model": name, "forecast_units": 5.0 * k}))
+    fc = pd.concat(rows, ignore_index=True)
+    fx = forecasts.prepare(fc, snap, 28, "auto")
+    base = fx.plan_rows
+    nv = forecasts._baselines(forecasts._actuals(forecasts._clean(fc), snap), snap, 28)
+    nv0 = nv[(nv.model == forecasts.NAIVE) & (nv.date == fut[0])].forecast_units
+    check("Baseline: the sale on the same weekday 4 weeks earlier", len(nv0) == 1 and nv0.iloc[0] == y[len(past) - 28],
+          f"forecast for {fut[0].date()} = {nv0.iloc[0] if len(nv0) else None}, sale 28 days earlier = {y[len(past) - 28]}")
+    check("The plan uses the forecast with the lowest backtest error", fx.used == "Good" and len(base) == 28,
+          f"used {fx.used}: {fx.why}")
+    fx2 = forecasts.prepare(fc, snap, 28, "Bad")
+    check("A forecast chosen in Settings overrides the backtest", fx2.used == "Bad", f"used {fx2.used} ({fx2.why})")
+    try:
+        plan(tiny(30, 3.0) | {"forecast": fc[fc.date > snap].assign(store_id="S1")})
+        refused = False
+    except ValueError:
+        refused = True
+    check("A forecast sheet with several models is never summed", refused, "the engine refuses until one model is picked")
+    t = tiny(30, 3.0)
+    t["forecast"] = fx2.plan_rows.assign(item_id="A")
+    pos = forecasts.annotate(plan(t)["positions"], fx2)
+    check("Forecasts far apart are flagged on the position", bool(pos.models_disagree.iloc[0]),
+          f"plan {pos.weekly_forecast.iloc[0]}/wk vs others {pos.ref_weekly.iloc[0]}/wk")
     for daily, want in ((3.0, False), (5.0, True)):
         po = plan(tiny(0, daily, lt=7, case=1), {"approval_threshold": 1000})["purchase_orders"].iloc[0]
         check(f"PO {'above' if want else 'below'} the $1,000 threshold {'needs' if want else 'skips'} the line manager",

@@ -60,6 +60,8 @@ def _simulate(on_hand: float, arrivals: np.ndarray, daily: np.ndarray) -> tuple[
 def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[str, pd.DataFrame]:
     p = {**DEFAULTS, **(params or {})}
     inv, fc, items, sup = (tables[k].copy() for k in ("inventory", "forecast", "items", "suppliers"))
+    if "model" in fc and fc["model"].nunique(dropna=True) > 1:
+        raise ValueError("The forecast holds several models: pick one first (agent.forecasts.prepare).")
     routes = _routes(tables.get("transport"))
     stores = set(inv.store_id.astype(str))
     store_routes = {k: v for k, v in routes.items() if k[0] in stores}

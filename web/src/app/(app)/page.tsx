@@ -18,6 +18,7 @@ type Agent = {
   events?: { at: string; text: string; intent: string }[];
   plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number };
   outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
+  forecast?: { used: string; why: string; models: number; disagree: number } | null;
   auto_enabled?: boolean;
 };
 type Turn = { role: "user" | "assistant"; content: string; reply?: ChatReply; pending?: boolean };
@@ -194,6 +195,12 @@ export default function HomePage() {
                     <b className="font-semibold">{o.auto} went out under your rules</b>; <b className="font-semibold">{o.needs} need you</b>.
                     {s.critical > 0 && <> {s.critical} item-store positions run short ({money(s.risk)} of sales at risk).</>}
                   </div>
+                  {data.forecast && (
+                    <Link href="/data?tab=forecast" className="block text-[13px] text-mute mt-2 leading-5 hover:text-ink">
+                      Forecast: <span className="text-ink/80 font-medium">{data.forecast.used}</span>{data.forecast.models > 1 ? `, ${data.forecast.why}` : ""}.
+                      {data.forecast.disagree > 0 && <span className="text-warn-700"> Forecasts disagree on {data.forecast.disagree} item-store positions.</span>}
+                    </Link>
+                  )}
                   {latest && <div className="text-[13.5px] text-mute mt-2 leading-6">Latest from suppliers: {latest.text}</div>}
                 </Card>
               </div>

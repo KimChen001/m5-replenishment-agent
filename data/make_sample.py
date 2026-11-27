@@ -4,7 +4,9 @@
 
 30 FOODS items in the 4 California stores (the stores with a local Project 1 XGBoost forecast; Texas and
 Wisconsin need the full-panel predictions), 5 suppliers, transport costs for every supplier-to-store and
-store-to-store route in California, and contacts. Forecast: XGBoost M3, made on 2016-03-31 (d_1889).
+store-to-store route in California, and contacts. Forecasts: Project 1 XGBoost M1, M2 and M3, made on 2016-03-31
+(d_1889) for the next 28 days, plus their forecasts for the 6 four-week windows before it with the sales that
+actually happened (actual_units), so the app can backtest each model and build its two baselines.
 Prices come from M5; stock, costs, suppliers and contacts are invented, and stock is spread so that every
 path the agent handles shows up: run-outs before delivery, below 6 weeks, healthy, overstock, a transfer
 that beats buying, a route where buying beats moving, a minimum order above the need, and purchase orders
@@ -30,7 +32,9 @@ d1 = pd.Timestamp("2011-01-29")
 day = lambda d: d1 + pd.Timedelta(days=int(d) - 1)
 snapshot = day(ORIGIN)
 
-pred = pd.read_csv(PRED, usecols=["id", "d_num", "y", "xgb_M3_full", "store", "dept"])
+MODELS = {"xgb_M3_full": "XGBoost M3", "xgb_M2_price_event": "XGBoost M2", "xgb_M1_calendar": "XGBoost M1"}
+BACK = 6                                             # past four-week windows kept for the backtest
+pred = pd.read_csv(PRED, usecols=["id", "d_num", "y", "store", "dept", *MODELS])
 pred = pred[pred.store.isin(STORES)]
 pred["item_id"] = pred.id.str.replace(r"_CA_\d_evaluation$", "", regex=True)
 fc = pred[(pred.d_num > ORIGIN) & (pred.d_num <= ORIGIN + H)].rename(columns={"store": "store_id"})
@@ -42,10 +46,15 @@ items = sorted(ok.groupby("dept").sample(10, random_state=11).item_id)
 fc = fc[fc.item_id.isin(items)]
 forecast = pd.DataFrame({"item_id": fc.item_id, "store_id": fc.store_id, "date": fc.d_num.map(day).dt.date,
                          "forecast_units": fc.xgb_M3_full.round(2)}).sort_values(["item_id", "store_id", "date"])
-hist = pred[(pred.d_num > ORIGIN - 90) & (pred.d_num <= ORIGIN) & pred.item_id.isin(items)]
-sd = (hist.assign(err=hist.y - hist.xgb_M3_full).groupby(["item_id", "store"]).err.std().round(2)
-      .rename("error_sd").reset_index().rename(columns={"store": "store_id"}))
-forecast = forecast.merge(sd, on=["item_id", "store_id"], how="left")
+
+# the forecast sheet: every model, the plan's 28 days and the past windows with what actually sold
+w = pred[pred.item_id.isin(items) & (pred.d_num > ORIGIN - BACK * H) & (pred.d_num <= ORIGIN + H)]
+sheet = []
+for col, name in MODELS.items():
+    sheet.append(pd.DataFrame({"item_id": w.item_id, "store_id": w.store, "date": w.d_num.map(day).dt.date,
+                               "model": name, "forecast_units": w[col].round(2),
+                               "actual_units": np.where(w.d_num <= ORIGIN, w.y, np.nan)}))
+forecast_sheet = pd.concat(sheet).sort_values(["model", "item_id", "store_id", "date"], ascending=[False, True, True, True])
 
 # suppliers: FOODS_1 from A; FOODS_2 split between B and D; FOODS_3 split between C and E
 by_dept = {d: [i for i in items if i.startswith(d)] for d in ("FOODS_1", "FOODS_2", "FOODS_3")}
@@ -119,10 +128,11 @@ contacts = pd.DataFrame({
 
 tables = {"inventory": inv[["item_id", "store_id", "on_hand", "on_order", "on_order_eta", "snapshot_date",
                             "lead_time_days"]],
-          "forecast": forecast, "items": it, "suppliers": SUP, "contacts": contacts, "transport": transport}
+          "forecast": forecast_sheet, "items": it, "suppliers": SUP, "contacts": contacts, "transport": transport}
 build(OUT, tables, title="Sample data: replenishment agent (dummy data in the upload template)",
-      about=["30 FOODS items x 4 California stores, 5 suppliers. Forecast: Project 1 XGBoost, made on 2016-03-31.",
+      about=["30 FOODS items x 4 California stores, 5 suppliers. Forecasts: Project 1 XGBoost M1, M2, M3, made on "
+             "2016-03-31, with 24 weeks of past forecasts and actual sales for the backtest.",
              "Prices from M5; stock, costs, suppliers and contacts are invented. Upload this file as it is to try "
              "the agent, or replace the rows with your own."])
-print(f"wrote {OUT}: {len(items)} items x {len(STORES)} stores, {len(forecast)} forecast rows; "
+print(f"wrote {OUT}: {len(items)} items x {len(STORES)} stores, {len(forecast_sheet)} forecast rows; "
       f"scenarios {pd.Series(scenario).value_counts().to_dict()}")

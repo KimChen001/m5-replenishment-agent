@@ -31,7 +31,8 @@ type SupplierT = {
   order: { po: string; units: number; total: number; delivery: string; status: string; supplier_status?: string; note?: string } | null;
 };
 
-const TABS = [["skus", "SKUs", "basket"], ["stores", "Stores", "store-pin"], ["suppliers", "Suppliers", "fast-truck"]] as const;
+const TABS = [["skus", "SKUs", "basket"], ["stores", "Stores", "store-pin"], ["suppliers", "Suppliers", "fast-truck"],
+  ["forecast", "Forecast", "search"]] as const;
 const LINE = ["#12894a", "#7c9cf0", "#f5a524"];
 const axis = { fontSize: 11, fill: "#66746c" };
 
@@ -273,11 +274,74 @@ function Suppliers() {
   );
 }
 
+type ModelScore = { model: string; kind: string; rows: number; weeks: number; mae: number; wape: number | null; r2: number | null; used: boolean };
+type ForecastView = {
+  used?: string; why?: string; setting: string; snapshot?: string; models: ModelScore[];
+  disagree: { item_id: string; store_id: string; status: string; plan_weekly: number; others_weekly: number }[];
+};
+const pct = (x: number | null) => (x == null ? "–" : `${Math.round(x * 1000) / 10}%`);
+
+function Forecast() {
+  const { data } = useSWR<ForecastView>("/data/forecast", fetcher);
+  if (!data) return <Spinner />;
+  const ms = [...data.models].sort((a, b) => (a.wape ?? 9) - (b.wape ?? 9));
+  const weeks = ms[0]?.weeks;
+  return (
+    <div className="space-y-4">
+      <Card className="p-5">
+        <div className="text-[15px] font-semibold">The plan uses {data.used ?? "the forecast in the file"}</div>
+        {data.why && <div className="text-[13px] text-mute mt-0.5">{data.why[0].toUpperCase() + data.why.slice(1)}. Change it in Settings, Planning.</div>}
+        {ms.length ? (
+          <table className="w-full text-[13px] mt-4 tabular-nums">
+            <thead><tr className="text-mute text-left border-b border-line">
+              <th className="font-normal py-2">Forecast</th><th className="font-normal">Source</th>
+              <th className="font-normal text-right">WAPE</th><th className="font-normal text-right">MAE</th><th className="font-normal text-right">R²</th>
+            </tr></thead>
+            <tbody className="divide-y divide-line">
+              {ms.map((m) => (
+                <tr key={m.model} className={m.used ? "bg-brand-50/60" : ""}>
+                  <td className="py-2.5 font-medium">{m.model}{m.used && <span className="ml-2"><Pill tone="green">used</Pill></span>}</td>
+                  <td className="text-mute">{m.kind === "baseline" ? "baseline, from actual sales" : "from the file"}</td>
+                  <td className="text-right">{pct(m.wape)}</td><td className="text-right">{m.mae.toFixed(2)}</td>
+                  <td className="text-right">{m.r2 == null ? "–" : m.r2.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : <div className="text-[13px] text-mute mt-3">The file has no past sales, so there is nothing to compare. Add past rows with actual_units to see how each model did.</div>}
+        {!!ms.length && (
+          <div className="text-[12px] text-mute mt-3 leading-5">
+            Backtest: the {weeks} weeks before the stock count of {data.snapshot}, the same item-store days for every forecast; lower WAPE and MAE are better.
+            Baselines come from the actual sales in the file: the sale on the same weekday 4 weeks earlier, and the average of the 28 days before each forecast.
+            To add a model, such as the team&apos;s V6 ensemble, add its rows to the forecast sheet under its own name.
+          </div>
+        )}
+      </Card>
+      {!!data.disagree.length && (
+        <Card className="p-5">
+          <div className="text-[15px] font-semibold">Where the forecasts disagree</div>
+          <div className="text-[13px] text-mute mt-0.5">The plan&apos;s forecast is more than 50% (and 7 units a week) away from the other forecasts. Worth a look before approving.</div>
+          <table className="w-full text-[13px] mt-3 tabular-nums">
+            <thead><tr className="text-mute text-left border-b border-line"><th className="font-normal py-2">Item · store</th><th className="font-normal">Status</th>
+              <th className="font-normal text-right">Plan uses, units/wk</th><th className="font-normal text-right">Other forecasts, units/wk</th></tr></thead>
+            <tbody className="divide-y divide-line">
+              {data.disagree.map((d) => (
+                <tr key={`${d.item_id}-${d.store_id}`}><td className="py-2 font-medium">{d.item_id} · {d.store_id}</td>
+                  <td>{STOCK_LABEL[d.status] ?? d.status}</td><td className="text-right">{d.plan_weekly}</td><td className="text-right">{d.others_weekly}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 export default function DataPage() {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("skus");
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t === "stores" || t === "suppliers") setTab(t);
+    if (t === "stores" || t === "suppliers" || t === "forecast") setTab(t);
   }, []);
   return (
     <div className="h-screen overflow-y-auto no-scrollbar">
@@ -292,7 +356,7 @@ export default function DataPage() {
             </button>
           ))}
         </div>
-        {tab === "skus" ? <Skus /> : tab === "stores" ? <Stores /> : <Suppliers />}
+        {tab === "skus" ? <Skus /> : tab === "stores" ? <Stores /> : tab === "suppliers" ? <Suppliers /> : <Forecast />}
       </div>
     </div>
   );
