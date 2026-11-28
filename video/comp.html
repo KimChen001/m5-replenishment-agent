@@ -28,7 +28,11 @@ window.COMP_READY = (async () => {
   await document.fonts.load("500 40px 'JetBrains Mono'");
   await document.fonts.ready;
   if (window.SCENES.load) await window.SCENES.load();
+  if (params.get("vo") !== "0") await window.AUDIO.loadVoice();   // also re-times the captions to the voice
 })();
+// the voice cut: how the take was split and where each line lands
+window.voReport = () => { const v = window.AUDIO.voice; if (!v) return { none: true }; if (v.error) return v;
+  return { ...v.report, lines: v.segs.map((s, i) => ({ i, target: s.target, off: +s.off.toFixed(2), conf: s.conf, start: +s.start.toFixed(2), dur: +s.dur.toFixed(2), speed: +s.speed.toFixed(3), end: +(s.start + s.dur).toFixed(2), text: window.SCENES.SUBS[i][2] })) }; };
 
 window.renderStill = async (t, scale = 0.5) => {
   drawFrame(t);
@@ -93,8 +97,8 @@ function stats(buf, from = 0, to = buf.duration) {
   return { rmsPerSecond: out, peakDb: +(20 * Math.log10(peak)).toFixed(2) };
 }
 window.audioStats = async () => { const t0 = performance.now(); const buf = await window.AUDIO.render(window.SCENES.duration); return { renderMs: Math.round(performance.now() - t0), peakBeforeNorm: +(20 * Math.log10(buf.peakBefore)).toFixed(2), ...stats(buf) }; };
-window.saveWav = async (name) => {                     // 16-bit WAV of the sound track (for editing with a recorded voice later)
-  const buf = await window.AUDIO.render(window.SCENES.duration), n = buf.length, L = buf.getChannelData(0), R = buf.getChannelData(1);
+window.saveWav = async (name, stem = null) => {         // 16-bit WAV of the sound track, or of one stem ("vo", "music", "sfx")
+  const buf = await window.AUDIO.render(window.SCENES.duration, stem), n = buf.length, L = buf.getChannelData(0), R = buf.getChannelData(1);
   const dv = new DataView(new ArrayBuffer(44 + n * 4)); const w = (o, s) => [...s].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
   w(0, "RIFF"); dv.setUint32(4, 36 + n * 4, true); w(8, "WAVE"); w(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 2, true);
   dv.setUint32(24, SR, true); dv.setUint32(28, SR * 4, true); dv.setUint16(32, 4, true); dv.setUint16(34, 16, true); w(36, "data"); dv.setUint32(40, n * 4, true);
@@ -114,6 +118,39 @@ window.balance = async (cues) => {
     const rms = Math.sqrt(s / n);
     return { t, fxPeak: db(pk), musicRms: db(rms), margin: db(pk) - db(rms) };
   });
+};
+// 16 kHz mono WAV of a stem, for the offline recognizer (vo_align.ps1) to check that the placed voice still reads
+window.saveWav16 = async (name, stem = null) => {
+  const src = await window.AUDIO.render(window.SCENES.duration, stem), oc = new OfflineAudioContext(1, Math.ceil(src.duration * 16000), 16000);
+  const b = oc.createBufferSource(); b.buffer = src; b.connect(oc.destination); b.start(); const buf = await oc.startRendering();
+  const d = buf.getChannelData(0), n = d.length, dv = new DataView(new ArrayBuffer(44 + n * 2)), w = (o, t) => [...t].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, "data"); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
+  const r = await fetch(`/save?name=${encodeURIComponent(name)}`, { method: "POST", body: dv.buffer });
+  return `${name}: ${(dv.byteLength / 1e6).toFixed(1)} MB, save ${r.status}`;
+};
+// every voice line's window cut out of the full mix (music and effects included), 0.8 s of silence between them:
+// if the recognizer still names each window's line, the voice reads over the bed
+window.saveLineWindows16 = async (name) => {
+  const src = await window.AUDIO.render(window.SCENES.duration), oc = new OfflineAudioContext(1, Math.ceil(src.duration * 16000), 16000);
+  const b = oc.createBufferSource(); b.buffer = src; b.connect(oc.destination); b.start(); const d = (await oc.startRendering()).getChannelData(0);
+  const parts = window.AUDIO.voice.segs.map((s) => d.subarray(Math.round((s.start - 0.05) * 16000), Math.round((s.start + s.dur + 0.05) * 16000)));
+  const gap = 12800, n = parts.reduce((t, p) => t + p.length + gap, gap), out = new Float32Array(n);
+  let o = gap; for (const p of parts) { out.set(p, o); o += p.length + gap; }
+  const dv = new DataView(new ArrayBuffer(44 + n * 2)), w = (q, t) => [...t].forEach((c, i) => dv.setUint8(q + i, c.charCodeAt(0)));
+  w(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, "data"); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, out[i])) * 32767, true);
+  const r = await fetch(`/save?name=${encodeURIComponent(name)}`, { method: "POST", body: dv.buffer });
+  return `${name}: ${parts.length} windows, save ${r.status}`;
+};
+// voice vs bed: per line, the voice's loudness and the (ducked) music's and effects' loudness over the same span, dB
+window.voBalance = async () => {
+  const d = window.SCENES.duration, vo = await window.AUDIO.render(d, "vo"), mu = await window.AUDIO.render(d, "music"), fx = await window.AUDIO.render(d, "sfx");
+  const rms = (b, a, z) => { const L = b.getChannelData(0); let s = 0, n = 0; for (let i = Math.round(a * SR); i < Math.round(z * SR); i++) { s += L[i] * L[i]; n++; } return 10 * Math.log10(s / n + 1e-12); };
+  return window.AUDIO.voice.segs.map((s, i) => { const a = s.start, z = s.start + s.dur, v = rms(vo, a, z), m = rms(mu, a, z), f = rms(fx, a, z);
+    return { i, t: +a.toFixed(1), vo: Math.round(v), music: Math.round(m), fx: Math.round(f), overMusic: Math.round(v - m), overFx: Math.round(v - f) }; });
 };
 // decode the audio back out of a rendered MP4 and compare it with the source (offset in ms, loudness)
 window.checkMp4Audio = async (file) => {

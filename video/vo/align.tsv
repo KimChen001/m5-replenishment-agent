@@ -1,0 +1,40 @@
+OK	0	0.120	1.670	1.00	Monday seven forty
+OK	1+2	2.100	7.220	0.99	Ten stores thirty products five suppliers three hundred numbers that decide whether shelves are empty on Friday
+SPLIT	1+2	3.260	3.420	suppliers|three
+OK	3	9.740	2.070	1.00	I have until ten to place the orders
+OK	4	12.130	1.400	0.99	Last week I missed one
+OK	5+6	13.780	6.390	1.00	The forecast isn't the hard part anymore our X G Boost model already predicts each store's next twenty eight days
+SPLIT	5+6	2.080	2.100	anymore|our
+OK	7+8	20.490	4.090	0.99	The hard part is everything after it turning forecasts into orders and transfers
+SPLIT	7+8	1.600	1.750	it|turning
+OK	9	24.760	3.460	1.00	and getting every email right to suppliers stores and my manager
+OK	10	28.460	1.650	0.97	So I hand the workbook to the agent
+OK	11+12	30.440	7.690	0.99	It backtests every forecast against simple baselines and keeps the best It projects stock day by day to the day an order would land
+SPLIT	11+12	3.770	4.080	best|It
+OK	13+14	38.360	5.790	0.99	moves stock between stores when that's cheaper than buying and sizes orders with E O Q and minimums
+SPLIT	13+14	2.830	3.060	buying|and
+OK	15	44.420	2.740	0.99	Routine store notices go out under my rules
+OK	16	47.490	2.760	0.98	Thirteen decisions come to me not three hundred
+OK	17+18	50.710	5.740	0.97	Every number is computed by code Even my own edits are checked change a unit and it's refused
+SPLIT	17+18	1.770	2.010	code|Even
+OK	19+20	56.680	7.720	0.96	The language model only writes the words If it touches a quantity a unit or a date the draft goes back to the template
+SPLIT	19+20	2.290	2.530	words|If
+OK	21+22	64.470	3.330	0.97	Orders over a thousand dollars still need my manager Wednesday
+SPLIT	21+22	2.610	2.710	manager|Wednesday
+OK	23+24	68.040	4.020	0.98	Supplier B can only ship part of an order and doesn't say which stores lose out
+SPLIT	23+24	2.080	2.080	order|and
+OK	25+26	72.220	4.600	0.94	The agent reads the reply and drafts the store updates and holds them because it would be guessing
+SPLIT	25+26	2.610	2.610	updates|and
+OK	27	77.070	2.310	0.96	It checks whether another store can cover the gap
+OK	28+29	79.720	5.940	0.97	Here moving stock would cost more than buying so it tells my manager exactly what is still uncovered
+SPLIT	28+29	2.650	2.890	buying|so
+OK	30	85.860	2.160	0.97	It stops exactly where I'd want a human
+OK	31	88.350	1.300	0.97	We tested it the hard way
+OK	32+33	90.040	10.490	0.92	On twenty seven labelled supplier replies the language model read every one correctly Our keyword fallback gets eighty five percent so nothing it reads goes out on its own
+SPLIT	32+33	5.160	5.420	correctly|Our
+OK	34+35	100.830	8.770	0.98	Replaying April twenty sixteen on real sales doing nothing loses six thousand and sixty dollars of sales the agent's plan loses four hundred and fourteen
+SPLIT	34+35	2.550	2.770	sales|doing
+OK	36+37	109.810	8.050	0.98	The stock and costs are invented the plan is only as good as the count it's given To roll it out we'd start with one store per state
+SPLIT	36+37	4.500	4.770	given|To
+OK	38	118.200	2.540	0.95	let the agent send only store notices
+OK	39	121.000	2.600	0.97	and raise its limits as the numbers earn trust

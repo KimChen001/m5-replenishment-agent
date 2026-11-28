@@ -1,7 +1,7 @@
 // Sound for the Replenish video, synthesized in the page (no samples, nothing downloaded): a music bed plus
 // effects keyed to the scene times in scenes.js. Rendered offline, so every render sounds exactly the same.
 (function () {
-  const SR = 48000;
+  const SR = 48000, VO_DUCK = 0.42;                // the bed sits about 7.5 dB lower while the voice speaks
   const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
   function mulberry(seed) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -17,13 +17,24 @@
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 2.5; comp.knee.value = 10; comp.attack.value = 0.01; comp.release.value = 0.25;
     const lim = ac.createDynamicsCompressor(); lim.threshold.value = -4; lim.ratio.value = 20; lim.knee.value = 0; lim.attack.value = 0.001; lim.release.value = 0.1;
     comp.connect(lim); lim.connect(ac.destination);
-    const level = ac.createGain(); level.connect(comp);               // section levels of the bed
+    const bedMute = ac.createGain(); bedMute.connect(comp);          // only for stems (the section levels below automate level)
+    const duck = ac.createGain(); duck.connect(bedMute);             // the bed dips under the voice
+    const level = ac.createGain(); level.connect(duck);               // section levels of the bed
     const music = ac.createGain(); music.connect(level);              // the whole bed (fade in / out)
     const pump = ac.createGain(); pump.connect(music);               // pads and arps duck on each kick
     const drums = ac.createGain(); drums.connect(music);
-    const sfx = ac.createGain(); sfx.gain.value = 1.0; sfx.connect(comp);
-    if (stem === "music") sfx.gain.value = 0; if (stem === "sfx") level.gain.value = 0;   // stems, for checking the balance
-    const verb = ac.createConvolver(); verb.buffer = ir; const verbOut = ac.createGain(); verbOut.gain.value = 0.32; verb.connect(verbOut); verbOut.connect(comp);
+    const sfxDuck = ac.createGain(); sfxDuck.connect(comp);
+    const sfx = ac.createGain(); sfx.gain.value = 1.0; sfx.connect(sfxDuck);
+    // voice: low cut, a little presence, its own compressor, then straight to the limiter (not the bed's compressor)
+    const voIn = ac.createGain(), voHp = ac.createBiquadFilter(), voPr = ac.createBiquadFilter(), voComp = ac.createDynamicsCompressor(), voOut = ac.createGain();
+    voHp.type = "highpass"; voHp.frequency.value = 85; voPr.type = "peaking"; voPr.frequency.value = 3800; voPr.Q.value = 0.8; voPr.gain.value = 2;
+    voComp.threshold.value = -24; voComp.ratio.value = 3; voComp.knee.value = 6; voComp.attack.value = 0.005; voComp.release.value = 0.15;
+    voIn.connect(voHp); voHp.connect(voPr); voPr.connect(voComp); voComp.connect(voOut); voOut.connect(lim); voOut.gain.value = 1.6;
+    if (stem === "music") sfx.gain.value = 0; if (stem === "sfx") bedMute.gain.value = 0;   // stems, for checking the balance
+    if (stem === "music" || stem === "sfx") voOut.gain.value = 0;
+    if (stem === "vo") { bedMute.gain.value = 0; sfx.gain.value = 0; }
+    const verb = ac.createConvolver(); verb.buffer = ir; const verbOut = ac.createGain(); verbOut.gain.value = 0.32; verb.connect(verbOut); verbOut.connect(comp); if (stem === "vo" || stem === "sfx") verbOut.gain.value = 0;
+    const voVerb = ac.createGain(); voVerb.gain.value = 0.05; voOut.connect(voVerb); voVerb.connect(verb);   // a touch of room on the voice
     const delay = ac.createDelay(2); delay.delayTime.value = 0.375; const fb = ac.createGain(); fb.gain.value = 0.33;
     const dlp = ac.createBiquadFilter(); dlp.type = "lowpass"; dlp.frequency.value = 2800;
     delay.connect(dlp); dlp.connect(fb); fb.connect(delay); const dOut = ac.createGain(); dOut.gain.value = 0.28; dlp.connect(dOut); dOut.connect(pump);
@@ -257,12 +268,141 @@
     riser(151, 155, 0.26); whoosh(154.4, 0.8, 0.2);
     impact(155.0, 0.85); shimmer(155.05, 0.05); bell(69, 155.0, 0.12, 3.5, sfx, 0.8);
     bell(76, 156.4, 0.1, 3); whoosh(157.5, 1.4, 0.08); shimmer(157.9, 0.035);
+
+    // ---------- voice-over, with the bed (and a little of the effects) dipping under it ----------
+    if (VO && VO.segs) {
+      const say = D((t, b, dur) => {
+        const s = ac.createBufferSource(); s.buffer = b; const g = gain(0);
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 0.015); g.gain.setValueAtTime(1, t + dur - 0.06); g.gain.linearRampToValueAtTime(0, t + dur);
+        s.connect(g); g.connect(voIn); s.start(t); rec(s, t + dur);
+      });
+      VO.segs.forEach((s) => say(s.start, s.b, s.dur));
+      const spans = [];                                              // lines less than 0.9 s apart share one dip
+      VO.segs.forEach((s) => { const a = s.start, b = s.start + s.dur, last = spans[spans.length - 1]; if (last && a - last[1] < 0.9) last[1] = b; else spans.push([a, b]); });
+      for (const [node, low] of [[duck, VO_DUCK], [sfxDuck, 0.7]]) {
+        node.gain.setValueAtTime(1, 0);
+        for (const [a, b] of spans) { const lo = node === duck && a >= 115 && a < 140 ? low * 0.7 : low;   // the drop is louder, so it dips further
+          node.gain.setValueAtTime(1, Math.max(0, a - 0.3)); node.gain.linearRampToValueAtTime(lo, a); node.gain.setValueAtTime(lo, b); node.gain.linearRampToValueAtTime(1, b + 0.5); }
+      }
+    }
     return EV.filter((e) => e.t < duration).sort((a, b) => a.t - b.t);   // stable: same-time events keep their order
+  }
+
+  // ---------- voice-over ----------
+  // One AI take of the whole monologue (vo/voice.mp3: Figma Weave, MiniMax Speech 2.8 HD, voice Calm_Woman, speed 1.1;
+  // text in vo/script.json). The model did not keep the tagged pauses, so where each line sits in the take comes from
+  // the offline Windows recognizer (vo_align.ps1 -> vo/align.tsv): its grammar is the script, so it only says which
+  // line (or pair of neighbouring lines, when the voice runs them together) it heard, and where. Spans are trimmed to
+  // the speech, and a pair is split where the recognizer's words pass from one line to the next.
+  // Each line is then placed at its caption time (or right after the line before), and the captions follow the voice.
+  let VO = null;
+  async function loadVoice(url = "vo/voice.mp3") {
+    const r = await fetch(url); if (!r.ok) return null;
+    const buf = await new OfflineAudioContext(1, SR, SR).decodeAudioData(await r.arrayBuffer());
+    const SUBS = window.SCENES.SUBS, N = SUBS.length, d = buf.getChannelData(0);
+    const F = SR / 100, nF = Math.floor(d.length / F), env = new Float32Array(nF);       // 10 ms loudness frames
+    for (let f = 0; f < nF; f++) { let s = 0; for (let i = f * F; i < (f + 1) * F; i++) s += d[i] * d[i]; env[f] = 10 * Math.log10(s / F + 1e-12); }
+    const thr = Math.max(-60, [...env].sort((a, b) => a - b)[Math.floor(nF * 0.9)] - 35);
+    const lines = (await (await fetch("vo/script.json")).json()).lines;
+    const tsv = (await (await fetch("vo/align.tsv")).text()).trim().split("\n").map((l) => l.split("\t"));
+    const rows = [];
+    for (const c of tsv) {
+      if (c[0] === "OK") rows.push({ lines: c[1].split("+").map(Number), p: +c[2], d: +c[3], conf: +c[4] });
+      if (c[0] === "SPLIT" && rows.length && rows[rows.length - 1].lines.join("+") === c[1]) { const x = rows[rows.length - 1]; x.seam = [x.p + +c[2], x.p + +c[3]]; x.words = c[4]; }
+    }
+    const order = rows.flatMap((x) => x.lines);
+    if (lines.length !== N || order.length !== N || order.some((v, i) => v !== i)) return (VO = { error: "alignment does not cover every line once, in order", order });
+    const segs = [], splits = [];
+    for (const x of rows) {
+      let s = Math.max(0, Math.floor(x.p * 100) - 10), e = Math.min(nF - 1, Math.ceil((x.p + x.d) * 100) + 5);
+      while (s < e && env[s] < thr) s++; while (e > s && env[e] < thr) e--;
+      const parts = [[s / 100 - 0.03, (e + 1) / 100 + 0.08]];
+      if (x.lines.length === 2) {                                   // split a pair where the recognizer's words change line
+        if (!x.seam) return (VO = { error: `no seam for lines ${x.lines.join("+")}` });
+        const [a, b] = x.seam, gap = b - a;
+        parts[0][1] = a + Math.min(0.08, gap / 2); parts.push([b - Math.min(0.03, gap / 2), parts[0][1] + 0]); parts[1][1] = (e + 1) / 100 + 0.08;
+        let quiet = 0; for (let f = Math.round(a * 100); f < Math.round(b * 100); f++) if (env[f] < thr) quiet++;
+        splits.push({ lines: x.lines.join("+"), at: +a.toFixed(2), gapMs: Math.round(gap * 1000), quietMs: quiet * 10, words: x.words });
+      }
+      parts.forEach(([a, b]) => { const off = Math.max(0, a), end = Math.min(buf.duration, b); segs.push({ off, dur: end - off, conf: x.conf }); });
+    }
+    // each line gets its own samples, so a line can be tightened without touching the others
+    const src = buf.getChannelData(0);
+    segs.forEach((s) => { s.data = src.slice(Math.round(s.off * SR), Math.round((s.off + s.dur) * SR)); s.speed = 1; });
+    // placement: the first line of a scene starts at its caption time; a line that continues a sentence follows
+    // 0.2 s after the one before; other lines start up to EARLY s before their caption, at least 0.35 s after the last.
+    // A scene whose voice would run past its end is tightened (WSOLA, pitch kept), at most 12 % faster.
+    const LIST = window.SCENES.LIST, EARLY = 1.2, target = SUBS.map((x) => x[0]);
+    const sceneOf = (i) => LIST.findLastIndex((s) => s.from <= target[i] + 1e-6);
+    const firsts = new Set(LIST.map((s) => target.findIndex((a) => a >= s.from)));
+    const place = () => {
+      let prev = -1;
+      segs.forEach((s, i) => {
+        const cont = i > 0 && /[—,:]$/.test(SUBS[i - 1][2]);
+        s.gapLimited = false;
+        if (i === 0 || firsts.has(i)) s.start = Math.max(target[i], prev + 0.35);
+        else if (cont) { s.start = prev + 0.2; s.gapLimited = true; }
+        else { s.start = Math.max(target[i] - EARLY, prev + 0.35); s.gapLimited = s.start > target[i] - EARLY + 1e-6; }
+        s.dur = s.data.length / SR; prev = s.start + s.dur - 0.08;
+      });
+    };
+    const tightened = [];
+    for (let round = 0; round < 4; round++) {
+      place();
+      let changed = false;
+      for (let k = 0; k < LIST.length; k++) {
+        const idx = segs.map((s, i) => i).filter((i) => sceneOf(i) === k); if (!idx.length) continue;
+        const limit = (k + 1 < LIST.length ? LIST[k + 1].from : 154.6) - 0.2, last = idx[idx.length - 1];
+        const over = segs[last].start + segs[last].dur - 0.08 - limit;
+        if (over <= 0.02) continue;
+        let c = idx.length - 1; while (c > 0 && segs[idx[c]].gapLimited) c--;      // the run of lines pushed back-to-back
+        const chain = idx.slice(c), speech = chain.reduce((t, i) => t + segs[i].dur, 0);
+        const f = Math.max(0.88 * Math.max(...chain.map((i) => segs[i].speed)), (speech - over - 0.03) / speech);
+        if (f >= 0.999) continue;
+        chain.forEach((i) => { segs[i].data = wsola(segs[i].data, 1 / f); segs[i].speed /= f; });
+        tightened.push({ scene: LIST[k].name, lines: `${chain[0]}-${chain[chain.length - 1]}`, overBy: +over.toFixed(2), faster: `${Math.round((1 / f - 1) * 100)}%` });
+        changed = true;
+      }
+      if (!changed) break;
+    }
+    const spill = LIST.map((sc, k) => { const idx = segs.map((s, i) => i).filter((i) => sceneOf(i) === k); if (!idx.length) return null;
+      const s = segs[idx[idx.length - 1]], limit = (k + 1 < LIST.length ? LIST[k + 1].from : 154.6); return +(s.start + s.dur - 0.08 - limit).toFixed(2); });
+    segs.forEach((s, i) => {
+      s.b = new AudioBuffer({ length: s.data.length, numberOfChannels: 1, sampleRate: SR }); s.b.copyToChannel(s.data, 0);
+      s.target = target[i]; SUBS[i][0] = +s.start.toFixed(2); SUBS[i][1] = +(s.start + s.dur - 0.08).toFixed(2);
+    });
+    cache = null;
+    return (VO = { buf, segs, report: { take: +buf.duration.toFixed(2), thrDb: Math.round(thr), spans: rows.length, minConf: Math.min(...rows.map((x) => x.conf)), splits, tightened, endVsSceneEnd: spill } });
+  }
+
+  // WSOLA time-scale change (rate > 1 = faster) that keeps the pitch: 32 ms Hann frames at 50 % overlap, each one
+  // taken within ±10 ms of its nominal place where it best continues the frame before.
+  function wsola(x, rate) {
+    const N = 1536, Hs = N / 2, Ha = Hs * rate, tol = 480, win = new Float32Array(N);
+    for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+    const nOut = Math.floor(x.length / rate), y = new Float32Array(nOut + N);
+    let prev = 0;
+    for (let k = 0; ; k++) {
+      const ap = Math.round(k * Ha), sp = k * Hs;
+      if (ap + N + tol >= x.length || sp + N > y.length) break;
+      let off = ap;
+      if (k > 0) {
+        const nat = prev + Hs; let best = -Infinity;
+        for (let dlt = -tol; dlt <= tol; dlt++) {
+          const c0 = ap + dlt; if (c0 < 0) continue;
+          let s = 0; for (let i = 0; i < Hs; i += 2) s += x[nat + i] * x[c0 + i];
+          if (s > best) { best = s; off = c0; }
+        }
+      }
+      for (let i = 0; i < N; i++) y[sp + i] += x[off + i] * win[i];
+      prev = off;
+    }
+    return y.subarray(0, nOut);
   }
 
   let cache = null;
   window.AUDIO = {
-    SR,
+    SR, loadVoice, get voice() { return VO; },
     async render(duration, stem = null) {
       if (!stem && cache && cache.duration >= duration) return cache;
       const ac = new OfflineAudioContext(2, Math.ceil(duration * SR), SR);

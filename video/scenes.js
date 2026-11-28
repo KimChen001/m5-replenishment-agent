@@ -613,7 +613,7 @@
     if (u > 13.4) { ctx.fillStyle = `rgba(0,0,0,${seg(u, 13.4, 14.9)})`; ctx.fillRect(0, 0, 1920, 1080); }
   }
 
-  // ---------- captions: the monologue, until a voice is recorded ----------
+  // ---------- captions of the voice-over (audio.js re-times them to the voice when vo/ is loaded) ----------
   const SUBS = [
     [0.6, 2.8, "Monday, 7:40."], [3.0, 6.2, "Ten stores, thirty products, five suppliers —"],
     [6.4, 10.4, "three hundred numbers that decide whether shelves are empty on Friday."], [10.8, 13.4, "I have until ten to place the orders."], [13.7, 16.0, "Last week I missed one."],
@@ -639,7 +639,7 @@
   function captions(ctx, t) {
     const scrim = 1 - seg(t, 154.6, 155.2);
     if (scrim > 0) { const g = ctx.createLinearGradient(0, 930, 0, 1080); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${0.6 * scrim})`); ctx.fillStyle = g; ctx.fillRect(0, 930, 1920, 150); }
-    const c = SUBS.find(([a, b]) => t >= a - 0.2 && t < b + 0.3); if (!c) return;
+    const c = SUBS.findLast(([a, b]) => t >= a - 0.2 && t < b + 0.3); if (!c) return;   // the newest line wins
     const k = Math.min(easeOut(seg(t, c[0] - 0.2, c[0] + 0.15)), 1 - easeOut(seg(t, c[1], c[1] + 0.3)));
     let size = 34; ctx.font = `500 ${size}px ${FONT}`; ctx.letterSpacing = "-0.2px"; while (ctx.measureText(c[2]).width > 1500 && size > 24) { size--; ctx.font = `500 ${size}px ${FONT}`; }
     ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.8)"; ctx.shadowBlur = 12; text(ctx, c[2], 960, 1024 + (1 - k) * 6, { size, weight: 500, align: "center", alpha: k, color: "rgba(255,255,255,0.95)", ls: -0.2 }); ctx.restore();
