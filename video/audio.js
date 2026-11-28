@@ -170,23 +170,24 @@
     const CH = [[57, 60, 64, 67, 71], [53, 57, 60, 64, 67], [55, 60, 64, 67, 74], [55, 59, 62, 64, 69]];   // Am9 Fmaj9 Cadd9 G6/9
     const ROOT = [45, 41, 48, 43];
     const ARP = [[69, 72, 76, 79, 83, 79, 76, 72], [65, 69, 72, 76, 79, 76, 72, 69], [67, 72, 76, 79, 86, 79, 76, 72], [67, 71, 74, 76, 81, 76, 74, 71]];
-    const RESET = [0, 65, 85, 115, 155];                            // the progression restarts on the big moments
+    const RESET = [0, 62, 84, 106, 138];                            // the progression restarts on the big moments
     const chordAt = (t) => { const r = RESET.filter((x) => x <= t + 1e-6).pop(); return Math.floor((t - r) / 4 + 1e-6) % 4; };
-    // sections: pad level/cutoff, arp level/cutoff, bass, kick, hats, clap
+    // sections: pad level/cutoff, arp level/cutoff, bass, kick, hats, clap (scene times: 0 12 26 50 62 84 106 128, title 138)
     const SEC = [
-      [0, 11.5, { vol: 1.7, pad: 0.55, cut: 900 }],
-      [11.5, 20, { vol: 1.5, pad: 0.6, cut: 1300, arp: 0.08, acut: 1300 }],
-      [20, 40, { vol: 0.5, pad: 0.5, cut: 1700, arp: 0.12, acut: 2000, bass: 0.3, kick: 0.85, hat: 0.08, clapFrom: 28, clap: 0.22 }],
-      [40, 65, { vol: 0.55, pad: 0.5, cut: 2000, arp: 0.14, acut: 2600, bass: 0.32, kick: 0.9, hat: 0.1, clap: 0.26, ohat: 0.05 }],
-      [65, 74.5, { vol: 0.7, pad: 0.45, cut: 650, sub: 0.12, kickHalf: 0.55 }],
-      [74.5, 85, { vol: 0.6, pad: 0.45, cut: 1000, arp: 0.1, acut: 1600, sub: 0.08, kickFrom: 76, kick: 0.7, hat: 0.06 }],
-      [85, 92, { vol: 0.9, pad: 0.5, cut: 1150, arp: 0.08, acut: 1400 }],
-      [92, 102, { vol: 0.55, pad: 0.45, cut: 1500, arp: 0.11, acut: 1900, bass: 0.26, kick: 0.7, hat: 0.07 }],
-      [102, 115, { vol: 0.6, pad: 0.45, cut: 950, arp: 0.09, acut: 1400, sub: 0.1, kick: 0.6, hat: 0.05 }],
-      [115, 140, { vol: 0.8, pad: 0.55, cut: 3000, arp: 0.15, acut: 3200, bass: 0.34, kick: 1, hat: 0.12, clap: 0.3, ohat: 0.06 }],
-      [140, 151, { vol: 0.62, pad: 0.5, cut: 2200, arp: 0.13, acut: 2600, bass: 0.3, kick: 0.85, hat: 0.09, clap: 0.22 }],
-      [151, 155, { vol: 0.7, pad: 0.5, cut: 2600, arp: 0.13, acut: 3000, bass: 0.3, kick: 0.9, hat: 0.1, roll: 0.22 }],
-      [155, 170, { vol: 1.7, pad: 0.6, cut: 1800, arp: 0.07, acut: 1500, airy: true }],
+      [0, 10, { vol: 1.7, pad: 0.55, cut: 900 }],
+      [10, 12, { vol: 1.5, pad: 0.6, cut: 1300, arp: 0.08, acut: 1300 }],
+      [12, 26, { vol: 0.5, pad: 0.5, cut: 1700, arp: 0.12, acut: 2000, bass: 0.3, kick: 0.85, hat: 0.08, clapFrom: 18, clap: 0.22 }],
+      [26, 50, { vol: 0.55, pad: 0.5, cut: 2000, arp: 0.14, acut: 2600, bass: 0.32, kick: 0.9, hat: 0.1, clap: 0.26, ohat: 0.05 }],
+      [50, 56, { vol: 0.7, pad: 0.45, cut: 650, sub: 0.12, kickHalf: 0.55 }],
+      [56, 62, { vol: 0.6, pad: 0.45, cut: 1000, arp: 0.1, acut: 1600, sub: 0.08, kickFrom: 56.5, kick: 0.7, hat: 0.06 }],
+      [62, 84, { vol: 0.55, pad: 0.5, cut: 1600, arp: 0.12, acut: 2000, bass: 0.28, kick: 0.8, hat: 0.08, clapFrom: 70, clap: 0.2 }],
+      [84, 90, { vol: 0.9, pad: 0.5, cut: 1150, arp: 0.08, acut: 1400 }],
+      [90, 98, { vol: 0.55, pad: 0.45, cut: 1500, arp: 0.11, acut: 1900, bass: 0.26, kick: 0.7, hat: 0.07 }],
+      [98, 106, { vol: 0.6, pad: 0.45, cut: 950, arp: 0.09, acut: 1400, sub: 0.1, kick: 0.6, hat: 0.05 }],
+      [106, 128, { vol: 0.8, pad: 0.55, cut: 3000, arp: 0.15, acut: 3200, bass: 0.34, kick: 1, hat: 0.12, clap: 0.3, ohat: 0.06 }],
+      [128, 134, { vol: 0.62, pad: 0.5, cut: 2200, arp: 0.13, acut: 2600, bass: 0.3, kick: 0.85, hat: 0.09, clap: 0.22 }],
+      [134, 138, { vol: 0.7, pad: 0.5, cut: 2600, arp: 0.13, acut: 3000, bass: 0.3, kick: 0.9, hat: 0.1, roll: 0.22 }],
+      [138, 150, { vol: 1.7, pad: 0.6, cut: 1800, arp: 0.07, acut: 1500, airy: true }],
     ];
     for (const [a, b, s] of SEC) {
       if (a < duration) { if (a === 0) level.gain.setValueAtTime(s.vol, 0); else level.gain.setTargetAtTime(s.vol, a - 0.05, 0.12); }
@@ -213,61 +214,71 @@
     }
     // overall level: gentle start, quiet fade at the end
     music.gain.setValueAtTime(0, 0); music.gain.linearRampToValueAtTime(0.85, 2.5);
-    if (duration > 166) { music.gain.setValueAtTime(0.85, 165); music.gain.linearRampToValueAtTime(0, duration - 0.3); }
+    if (duration > 146) { music.gain.setValueAtTime(0.85, 145); music.gain.linearRampToValueAtTime(0, duration - 0.3); }
 
     // ---------- scene cues (times match scenes.js) ----------
-    // 1 office
-    riser(9.4, 11.5, 0.12);
-    for (let i = 0; i < 30; i++) blip(11.7 + i * (2 / 30), [69, 72, 74, 76, 79, 81][i % 6] + 12 * Math.floor(i / 12), 0.045);
-    whoosh(14.6, 1.4, 0.22); impact(16.3, 0.35); shimmer(16.35, 0.05);
-    whoosh(19.4, 0.8, 0.22); riser(18.2, 20, 0.12);
-    // 2 chain
-    [72, 76, 79, 84].forEach((m, i) => pop(20.5 + i * 0.6, m, 0.2));
-    bell(57, 24.3, 0.25, 2.2); whoosh(24.1, 0.8, 0.14);
-    [26.2, 26.5, 26.8].forEach((t, i) => pop(t, [76, 79, 83][i], 0.16));
+    // 1 office (0-12)
+    riser(5.0, 6.8, 0.12);
+    for (let i = 0; i < 30; i++) blip(6.7 + i * (2 / 30), [69, 72, 74, 76, 79, 81][i % 6] + 12 * Math.floor(i / 12), 0.045);
+    whoosh(8.4, 1.4, 0.22); impact(10.5, 0.2); shimmer(10.55, 0.04);
+    whoosh(11.4, 0.8, 0.22); riser(10.4, 12, 0.12);
+    // 2 after the forecast (12-26)
+    [72, 76, 79, 84].forEach((m, i) => pop(12.3 + i * 0.5, m, 0.2));
+    bell(57, 15.0, 0.25, 2.2);
+    whoosh(19.2, 0.8, 0.14);
+    [21.0, 21.3, 21.6].forEach((t, i) => pop(t, [76, 79, 83][i], 0.16));
     [[5, 81], [10, 86], [2, 88]].forEach(([cap, m], i) => {
-      for (let j = 0; j < cap; j++) { const st = 27.5 + j * (8.4 / cap) + i * 0.2; whoosh(st, 0.5, 0.05); bell(m, st + 1.3, 0.09, 0.7); }
+      for (let j = 0; j < cap; j++) { const st = 21.6 + j * (2.6 / cap) + i * 0.15; whoosh(st, 0.5, 0.05); bell(m, st + 0.9, 0.09, 0.7); }
     });
-    whoosh(39.4, 0.8, 0.22);
-    // 3 app
-    whoosh(40.0, 1.2, 0.18);
-    click(42.0); whoosh(43.6, 1.0, 0.16, -1); kick(44.6, 0.35); pop(44.6, 67, 0.18);
-    chime(46.6, 0.16);
-    click(48.8); [52.0, 52.5, 53.0, 53.5, 54.0].forEach((t, i) => pop(t, [72, 74, 76, 79, 84][i], 0.15));
-    bell(84, 59.0, 0.14); bell(91, 59.1, 0.12);
-    whoosh(64.4, 0.8, 0.22);
-    // 4 lock
-    typing(66.7, 67.5, 14, 0.14); pop(68.0, 70, 0.14); click(69.9); deny(70.6, 0.3);
-    whoosh(74.0, 0.8, 0.18);
-    for (let i = 0; i < 5; i++) tick(75.1 + i * 0.25, 0.08);
-    typing(76.1, 77.7, 16, 0.12); pop(77.8, 79, 0.16);
-    glitch(78.7, 0.5, 0.11); deny(78.9, 0.36); impact(78.9, 0.3);
-    chime(81.9, 0.2); pop(82.5, 72, 0.12);
-    whoosh(84.4, 0.8, 0.22);
-    // 5 reply
-    typing(85.8, 89.2, 12, 0.15); whoosh(89.4, 2.2, 0.2);
-    whoosh(91.4, 0.8, 0.2); bell(88, 92.0, 0.16, 0.8); bell(93, 92.12, 0.13, 1.0);
-    pop(94.4, 76, 0.12); bell(76, 98.0, 0.16, 1.2); bell(72, 98.14, 0.14, 1.4);
-    whoosh(101.4, 0.8, 0.2);
-    pop(102.6, 76, 0.15); pop(102.9, 79, 0.15);
-    for (let i = 0; i <= 20; i++) tick(103.6 + 1.4 * (1 - Math.pow(1 - i / 20, 1 / 3)), 0.05);
-    bell(76, 105.4, 0.13, 1.0); bell(76, 105.6, 0.13, 1.0);
-    pop(106.5, 74, 0.14); bell(50, 107.6, 0.2, 1.8);
-    whoosh(108.8, 1.4, 0.16); chime(110.0, 0.16);
-    riser(112.6, 115, 0.2); whoosh(114.4, 0.8, 0.2);
-    // 6 score
-    impact(115.0, 0.7);
-    pop(115.8, 79, 0.16); pop(118.0, 79, 0.16); pop(126.5, 79, 0.16);
-    [[116.2, 118.0], [118.4, 120.0], [127.0, 130.0]].forEach(([a, b]) => {
+    whoosh(25.4, 0.8, 0.22);
+    // 3 how it's used (26-50)
+    whoosh(26.0, 1.2, 0.18);
+    click(27.5); whoosh(28.6, 1.0, 0.16, -1); kick(29.6, 0.35); pop(29.6, 67, 0.18);
+    chime(30.0, 0.16);
+    [31.2, 31.8, 32.4].forEach((t, i) => pop(t, [76, 79, 83][i], 0.14));
+    bell(84, 34.0, 0.14); bell(91, 34.1, 0.12);
+    click(35.9);
+    [38.0, 38.6, 39.2, 39.8, 40.4].forEach((t, i) => pop(t, [72, 74, 76, 79, 84][i], 0.15));
+    bell(84, 45.6, 0.14); bell(91, 45.7, 0.12);
+    whoosh(49.4, 0.8, 0.22);
+    // 4 number lock (50-62)
+    typing(51.4, 52.8, 12, 0.12); pop(52.9, 79, 0.16);
+    glitch(54.2, 0.5, 0.11); deny(54.3, 0.36); impact(54.3, 0.3);
+    whoosh(55.0, 0.8, 0.18);
+    typing(55.9, 57.2, 12, 0.13); click(58.0); deny(58.5, 0.3);
+    whoosh(61.4, 0.8, 0.22);
+    // 5 sign-off and send (62-84)
+    whoosh(62.0, 1.2, 0.18); pop(63.9, 74, 0.14);
+    click(65.9); whoosh(66.7, 1.4, 0.2); bell(88, 68.0, 0.14, 0.8); bell(93, 68.12, 0.12, 1.0);
+    pop(68.7, 76, 0.14); pop(70.9, 79, 0.12); pop(73.0, 72, 0.12); pop(73.2, 76, 0.12);
+    click(75.5); chime(75.8, 0.18);
+    whoosh(77.1, 1.0, 0.16); bell(81, 78.0, 0.13, 1.0);
+    for (let j = 0; j < 8; j++) { const st = 79.0 + j * 0.3; whoosh(st, 0.5, 0.05); bell(84 + (j % 3) * 2, st + 0.8, 0.08, 0.7); }
+    whoosh(83.4, 0.8, 0.22);
+    // 6 Wednesday (84-106)
+    typing(84.6, 87.4, 12, 0.15); whoosh(87.6, 2.0, 0.2);
+    bell(88, 89.2, 0.16, 0.8); bell(93, 89.32, 0.13, 1.0);
+    pop(90.6, 76, 0.12); bell(76, 93.2, 0.16, 1.2); bell(72, 93.34, 0.14, 1.4);
+    whoosh(95.8, 0.8, 0.2);
+    pop(96.5, 76, 0.15); pop(96.8, 79, 0.15);
+    for (let i = 0; i <= 20; i++) tick(97.0 + 1.2 * (1 - Math.pow(1 - i / 20, 1 / 3)), 0.05);
+    bell(76, 98.2, 0.13, 1.0); bell(76, 98.4, 0.13, 1.0);
+    pop(97.4, 74, 0.14); bell(50, 98.6, 0.2, 1.8);
+    whoosh(100.2, 1.2, 0.16); chime(101.2, 0.16);
+    riser(103.6, 106, 0.2); whoosh(105.4, 0.8, 0.2);
+    // 7 results (106-128)
+    impact(106.0, 0.7);
+    pop(106.3, 79, 0.16); pop(106.8, 79, 0.16); pop(115.6, 79, 0.16);
+    [[106.6, 108.0], [107.2, 109.0], [118.4, 121.4]].forEach(([a, b]) => {
       for (let i = 0; i <= 24; i++) tick(a + (b - a) * (1 - Math.pow(1 - i / 24, 1 / 3)), 0.045);
       bell(91, b, 0.12, 1.0);
     });
-    whoosh(139.4, 0.8, 0.22);
-    // 7 rollout and title
-    [[141.0, 76], [144.4, 79], [147.2, 84]].forEach(([t, m]) => { pop(t, m, 0.16); bell(m + 12, t + 0.02, 0.07, 1.2); });
-    riser(151, 155, 0.26); whoosh(154.4, 0.8, 0.2);
-    impact(155.0, 0.85); shimmer(155.05, 0.05); bell(69, 155.0, 0.12, 3.5, sfx, 0.8);
-    bell(76, 156.4, 0.1, 3); whoosh(157.5, 1.4, 0.08); shimmer(157.9, 0.035);
+    whoosh(127.4, 0.8, 0.22);
+    // 8 rollout (128-138) and the title (138-150)
+    [[128.5, 76], [131.0, 79], [133.4, 84]].forEach(([t, m]) => { pop(t, m, 0.16); bell(m + 12, t + 0.02, 0.07, 1.2); });
+    riser(134.5, 138, 0.26); whoosh(137.4, 0.8, 0.2);
+    impact(138.0, 0.85); shimmer(138.05, 0.05); bell(69, 138.0, 0.12, 3.5, sfx, 0.8);
+    bell(76, 139.4, 0.1, 3); whoosh(140.5, 1.4, 0.08); shimmer(140.9, 0.035);
 
     // ---------- voice-over, with the bed (and a little of the effects) dipping under it ----------
     if (VO && VO.segs) {
@@ -281,7 +292,7 @@
       VO.segs.forEach((s) => { const a = s.start, b = s.start + s.dur, last = spans[spans.length - 1]; if (last && a - last[1] < 0.9) last[1] = b; else spans.push([a, b]); });
       for (const [node, low] of [[duck, VO_DUCK], [sfxDuck, 0.7]]) {
         node.gain.setValueAtTime(1, 0);
-        for (const [a, b] of spans) { const lo = node === duck && a >= 115 && a < 140 ? low * 0.7 : low;   // the drop is louder, so it dips further
+        for (const [a, b] of spans) { const lo = node === duck && a >= 106 && a < 128 ? low * 0.7 : low;   // the drop is louder, so it dips further
           node.gain.setValueAtTime(1, Math.max(0, a - 0.3)); node.gain.linearRampToValueAtTime(lo, a); node.gain.setValueAtTime(lo, b); node.gain.linearRampToValueAtTime(1, b + 0.5); }
       }
     }
@@ -305,10 +316,21 @@
     const thr = Math.max(-60, [...env].sort((a, b) => a - b)[Math.floor(nF * 0.9)] - 35);
     const lines = (await (await fetch("vo/script.json")).json()).lines;
     const tsv = (await (await fetch("vo/align.tsv")).text()).trim().split("\n").map((l) => l.split("\t"));
-    const rows = [];
+    const rows = [], rej = [];
     for (const c of tsv) {
-      if (c[0] === "OK") rows.push({ lines: c[1].split("+").map(Number), p: +c[2], d: +c[3], conf: +c[4] });
-      if (c[0] === "SPLIT" && rows.length && rows[rows.length - 1].lines.join("+") === c[1]) { const x = rows[rows.length - 1]; x.seam = [x.p + +c[2], x.p + +c[3]]; x.words = c[4]; }
+      if (c[0] === "OK") rows.push({ lines: c[1].replace("~", "").split("+").map(Number), p: +c[2], d: +c[3], conf: +c[4], seams: [] });
+      if (c[0] === "REJ") rej.push({ p: +c[2], d: +c[3] });
+      if (c[0] === "SPLIT" && rows.length && rows[rows.length - 1].lines.join("+") === c[1].replace("~", "")) { const x = rows[rows.length - 1]; x.seams.push([x.p + +c[2], x.p + +c[3], c[4]]); }
+    }
+    // one line missing between two recognised neighbours, with only rejected speech in between: that speech is the line
+    const filled = [];
+    for (let k = 0; k + 1 < rows.length; k++) {
+      const a = rows[k], b = rows[k + 1], last = a.lines[a.lines.length - 1];
+      if (b.lines[0] !== last + 2) continue;
+      const between = rej.filter((r) => r.p >= a.p + a.d - 0.3 && r.p + r.d <= b.p + 0.3);
+      if (!between.length) continue;
+      const p = Math.min(...between.map((r) => r.p)), z = Math.max(...between.map((r) => r.p + r.d));
+      rows.splice(k + 1, 0, { lines: [last + 1], p, d: z - p, conf: 0, seams: [], filled: true }); filled.push(last + 1);
     }
     const order = rows.flatMap((x) => x.lines);
     if (lines.length !== N || order.length !== N || order.some((v, i) => v !== i)) return (VO = { error: "alignment does not cover every line once, in order", order });
@@ -316,14 +338,15 @@
     for (const x of rows) {
       let s = Math.max(0, Math.floor(x.p * 100) - 10), e = Math.min(nF - 1, Math.ceil((x.p + x.d) * 100) + 5);
       while (s < e && env[s] < thr) s++; while (e > s && env[e] < thr) e--;
-      const parts = [[s / 100 - 0.03, (e + 1) / 100 + 0.08]];
-      if (x.lines.length === 2) {                                   // split a pair where the recognizer's words change line
-        if (!x.seam) return (VO = { error: `no seam for lines ${x.lines.join("+")}` });
-        const [a, b] = x.seam, gap = b - a;
-        parts[0][1] = a + Math.min(0.08, gap / 2); parts.push([b - Math.min(0.03, gap / 2), parts[0][1] + 0]); parts[1][1] = (e + 1) / 100 + 0.08;
+      const parts = [];                                            // a run of lines is cut where the recognizer's words pass to the next line
+      if (x.seams.length !== x.lines.length - 1) return (VO = { error: `lines ${x.lines.join("+")}: ${x.seams.length} seams` });
+      let from = s / 100 - 0.03;
+      for (const [a, b, words] of x.seams) {
+        const gap = b - a; parts.push([from, a + Math.min(0.08, gap / 2)]); from = b - Math.min(0.03, gap / 2);
         let quiet = 0; for (let f = Math.round(a * 100); f < Math.round(b * 100); f++) if (env[f] < thr) quiet++;
-        splits.push({ lines: x.lines.join("+"), at: +a.toFixed(2), gapMs: Math.round(gap * 1000), quietMs: quiet * 10, words: x.words });
+        splits.push({ lines: x.lines.join("+"), at: +a.toFixed(2), gapMs: Math.round(gap * 1000), quietMs: quiet * 10, words });
       }
+      parts.push([from, (e + 1) / 100 + 0.08]);
       parts.forEach(([a, b]) => { const off = Math.max(0, a), end = Math.min(buf.duration, b); segs.push({ off, dur: end - off, conf: x.conf }); });
     }
     // each line gets its own samples, so a line can be tightened without touching the others
@@ -338,7 +361,7 @@
     const place = () => {
       let prev = -1;
       segs.forEach((s, i) => {
-        const cont = i > 0 && /[—,:]$/.test(SUBS[i - 1][2]);
+        const cont = i > 0 && !/[.!?;]$/.test(SUBS[i - 1][2]);
         s.gapLimited = false;
         if (i === 0 || firsts.has(i)) s.start = Math.max(target[i], prev + 0.35);
         else if (cont) { s.start = prev + 0.2; s.gapLimited = true; }
@@ -352,7 +375,7 @@
       let changed = false;
       for (let k = 0; k < LIST.length; k++) {
         const idx = segs.map((s, i) => i).filter((i) => sceneOf(i) === k); if (!idx.length) continue;
-        const limit = (k + 1 < LIST.length ? LIST[k + 1].from : 154.6) - 0.2, last = idx[idx.length - 1];
+        const limit = (k + 1 < LIST.length ? LIST[k + 1].from : window.SCENES.voiceEnd) - 0.2, last = idx[idx.length - 1];
         const over = segs[last].start + segs[last].dur - 0.08 - limit;
         if (over <= 0.02) continue;
         let c = idx.length - 1; while (c > 0 && segs[idx[c]].gapLimited) c--;      // the run of lines pushed back-to-back
@@ -366,13 +389,13 @@
       if (!changed) break;
     }
     const spill = LIST.map((sc, k) => { const idx = segs.map((s, i) => i).filter((i) => sceneOf(i) === k); if (!idx.length) return null;
-      const s = segs[idx[idx.length - 1]], limit = (k + 1 < LIST.length ? LIST[k + 1].from : 154.6); return +(s.start + s.dur - 0.08 - limit).toFixed(2); });
+      const s = segs[idx[idx.length - 1]], limit = (k + 1 < LIST.length ? LIST[k + 1].from : window.SCENES.voiceEnd); return +(s.start + s.dur - 0.08 - limit).toFixed(2); });
     segs.forEach((s, i) => {
       s.b = new AudioBuffer({ length: s.data.length, numberOfChannels: 1, sampleRate: SR }); s.b.copyToChannel(s.data, 0);
       s.target = target[i]; SUBS[i][0] = +s.start.toFixed(2); SUBS[i][1] = +(s.start + s.dur - 0.08).toFixed(2);
     });
     cache = null;
-    return (VO = { buf, segs, report: { take: +buf.duration.toFixed(2), thrDb: Math.round(thr), spans: rows.length, minConf: Math.min(...rows.map((x) => x.conf)), splits, tightened, endVsSceneEnd: spill } });
+    return (VO = { buf, segs, report: { take: +buf.duration.toFixed(2), thrDb: Math.round(thr), spans: rows.length, minConf: Math.min(...rows.filter((x) => !x.filled).map((x) => x.conf)), filled, splits, tightened, endVsSceneEnd: spill } });
   }
 
   // WSOLA time-scale change (rate > 1 = faster) that keeps the pitch: 32 ms Hann frames at 50 % overlap, each one

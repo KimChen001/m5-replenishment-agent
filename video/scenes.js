@@ -284,15 +284,15 @@
     text(ctx, "13", x + w / 2, y + h * 0.47, { size: 124, weight: 700, align: "center", grad: GRAD, alpha: a, ls: -4, glow: rgba(C.em, 0.5) });
     text(ctx, "decisions for a person", x + w / 2, y + h * 0.47 + 48, { size: 28, weight: 600, align: "center", alpha: a, ls: -0.5 });
   }
-  function sceneOffice(ctx, t) {
-    const push = ease(seg(t, 6, 11.5)), zoom = lerp(1, 2.05, push), cy = lerp(540, 470, push);
+  function sceneOffice(ctx, t) {                                  // 0-12 s
+    const push = ease(seg(t, 2.5, 6.5)), zoom = lerp(1, 2.05, push), cy = lerp(540, 470, push);
     ctx.save(); ctx.translate(960, 540); ctx.scale(zoom, zoom); ctx.translate(-960, -cy);
     officeNight(ctx, t);
-    monitorFrame(ctx, 560, 245, 800, 450, () => gridScreen(ctx, 560, 245, 800, 450, Math.max(0, t - 11.5), ease(seg(t, 14, 18))));
+    monitorFrame(ctx, 560, 245, 800, 450, () => gridScreen(ctx, 560, 245, 800, 450, Math.max(0, t - 6.5), ease(seg(t, 8.6, 11.4))));
     rr(ctx, 760, 830, 400, 36, 8); ctx.fillStyle = "#0b1114"; ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,0.06)"; ctx.lineWidth = 1.5; ctx.stroke();
     personBack(ctx, 900, 1012, 1.1, t);
     ctx.restore();
-    chapter(ctx, t, "01", "MONDAY · 07:40", 0.4, 5.6);
+    chapter(ctx, t, "01", "MONDAY · 07:40", 0.4, 4.4);
   }
 
   // ---------- scene 2 (20-40 s): forecast is solved; the hard part is after it; one envelope per email ----------
@@ -311,11 +311,11 @@
     if (count > 0) { ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = 16; dot(ctx, 158, -60, 24, color); ctx.restore(); text(ctx, String(count), 158, -51, { size: 23, weight: 700, color: "#04110b", align: "center" }); }
     ctx.restore();
   }
-  function sceneChain(ctx, t) {
-    stage(ctx, t + 20);
-    chapter(ctx, t, "02", "AFTER THE FORECAST");
+  function sceneChain(ctx, t) {                                   // 12-26 s
+    stage(ctx, t + 12);
+    chapter(ctx, t, "02", "AFTER THE FORECAST", 0.3, 4.0);
     const nodes = [
-      { x: 300, kick: "01", label: "Forecast", sub: "XGBoost · Project 1", done: true },
+      { x: 300, kick: "01", label: "Forecast", sub: "our own ML model", done: true },
       { x: 760, kick: "02", label: "Stock projection", sub: "day by day, per store" },
       { x: 1220, kick: "03", label: "Orders & transfers", sub: "EOQ · minimums · cheaper move" },
       { x: 1660, kick: "04", label: "Emails", sub: "written, checked, approved" },
@@ -323,11 +323,11 @@
     const Y = 380;
     nodes.forEach((n, i) => {
       if (i > 0) {
-        const a = seg(t, 0.9 + i * 0.6, 1.4 + i * 0.6), x0 = nodes[i - 1].x + 180, x1 = n.x - 180;
+        const a = seg(t, 0.8 + i * 0.5, 1.3 + i * 0.5), x0 = nodes[i - 1].x + 180, x1 = n.x - 180;
         ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, Y); ctx.lineTo(lerp(x0, x1, a), Y); ctx.stroke();
         if (a >= 1) { ctx.save(); ctx.globalCompositeOperation = "lighter"; for (let p = 0; p < 2; p++) { const q = (t * 0.7 + p / 2 + i * 0.13) % 1, px = lerp(x0, x1, q); const g = ctx.createLinearGradient(px - 60, 0, px, 0); g.addColorStop(0, rgba(C.em, 0)); g.addColorStop(1, rgba(C.em, 0.9)); ctx.strokeStyle = g; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(Math.max(x0, px - 60), Y); ctx.lineTo(px, Y); ctx.stroke(); dot(ctx, px, Y, 4, rgba(C.em, 0.9)); } ctx.restore(); }
       }
-      const k = back(seg(t, 0.3 + i * 0.6, 1.1 + i * 0.6)); if (k <= 0) return;
+      const k = back(seg(t, 0.3 + i * 0.5, 1.1 + i * 0.5)); if (k <= 0) return;
       ctx.save(); ctx.translate(n.x, Y); ctx.scale(k, k);
       glass(ctx, -180, -92, 360, 184, 24, n.done ? { glow: rgba(C.em, 0.45), edge: rgba(C.em, 0.8), edge2: rgba(C.em, 0.35) } : {});
       mono(ctx, n.kick, -150, -46, { size: 15, color: n.done ? C.em : C.faint, weight: 600 });
@@ -336,123 +336,202 @@
       if (n.done) { ctx.save(); ctx.shadowColor = C.em; ctx.shadowBlur = 16; dot(ctx, 146, -58, 20, C.em); ctx.restore(); check(ctx, 146, -58, 0.75); }
       ctx.restore();
     });
-    const hard = ease(seg(t, 4.2, 5.2));
+    pill(ctx, "SOLVED", 300, Y - 128, C.em, { alpha: ease(seg(t, 3.0, 3.6)), align: "center" });
+    const hard = ease(seg(t, 7.9, 8.7));
     if (hard > 0) {
       ctx.save(); ctx.globalAlpha *= hard; ctx.setLineDash([12, 10]); ctx.strokeStyle = C.amber; ctx.shadowColor = C.amber; ctx.shadowBlur = 14; ctx.lineWidth = 2.5; rr(ctx, 555, Y - 128, 1310, 256, 32); ctx.stroke(); ctx.restore();
       pill(ctx, "THE HARD PART", 1210, Y - 128, C.amber, { alpha: hard, align: "center" });
-      pill(ctx, "SOLVED", 300, Y - 128, C.em, { alpha: hard, align: "center" });
     }
     const R = [{ x: 560, kind: "supplier", label: "Suppliers", sub: "PURCHASE ORDERS · 5", cap: 5, col: C.amber },
       { x: 960, kind: "store", label: "Stores", sub: "DELIVERY NOTICES · 10", cap: 10, col: C.em },
       { x: 1360, kind: "manager", label: "Line manager", sub: "APPROVALS · SUMMARY · 2", cap: 2, col: C.violet }];
     R.forEach((r, i) => {
-      const k = easeOut(seg(t, 6 + i * 0.3, 6.8 + i * 0.3));
+      const k = easeOut(seg(t, 9.0 + i * 0.3, 9.8 + i * 0.3));
       let arrived = 0;
-      for (let j = 0; j < r.cap; j++) { const st = 7.5 + j * (8.4 / r.cap) + i * 0.2; if (t > st + 1.3) arrived++; fly(ctx, [1660, Y + 92], [r.x + 130, 750], seg(t, st, st + 1.3), { s: 0.6, lift: 70, color: r.col }); }
+      for (let j = 0; j < r.cap; j++) { const st = 9.6 + j * (2.6 / r.cap) + i * 0.15; if (t > st + 0.9) arrived++; fly(ctx, [1660, Y + 92], [r.x + 130, 750], seg(t, st, st + 0.9), { s: 0.6, lift: 70, color: r.col }); }
       recipient(ctx, r.x, 820, r.kind, r.label, r.sub, k, arrived, r.col);
     });
   }
 
   // ---------- scene 3 (40-65 s): the agent at work in the real app ----------
-  function sceneApp(ctx, t) {
-    stage(ctx, t + 40, { k: 0.8 });
-    chapter(ctx, t, "03", "THE AGENT AT WORK", 1.4, 6.0);
+  function sceneApp(ctx, t) {                                     // 26-50 s: how it is used, on the real app
+    stage(ctx, t + 26, { k: 0.8 });
+    chapter(ctx, t, "03", "HOW IT'S USED", 1.4, 5.2);
     const keys = [
-      { t: 0, img: "home", z: 1, fx: 1920, fy: 1080 }, { t: 2.6, img: "home", z: 1, fx: 1920, fy: 1080 },
-      { t: 3.0, img: "upload_open", z: 1, fx: 1920, fy: 1080 }, { t: 4.6, img: "upload_open", z: 1, fx: 1920, fy: 1080 },
-      { t: 5.0, img: "upload_matched", z: 1, fx: 1920, fy: 1080 }, { t: 6.4, img: "upload_matched", z: 1.6, fx: 1900, fy: 760 },
-      { t: 7.4, img: "upload_matched", z: 1.6, fx: 1900, fy: 760 }, { t: 8.4, img: "upload_matched", z: 1, fx: 1920, fy: 1080 },
-      { t: 9.6, img: "upload_matched", z: 1, fx: 1920, fy: 1080 }, { t: 10.0, img: "runs", z: 1, fx: 1920, fy: 1080 },
-      { t: 11.5, img: "runs", z: 1.55, fx: 2150, fy: 640 }, { t: 15.5, img: "runs", z: 1.55, fx: 2150, fy: 640 },
-      { t: 16.0, img: "home", z: 1, fx: 1920, fy: 1080 }, { t: 18.5, img: "home", z: 2.0, fx: 2200, fy: 460 }, { t: 25, img: "home", z: 2.0, fx: 2200, fy: 460 },
+      { t: 0, img: "home", z: 1, fx: 1920, fy: 1080 }, { t: 1.8, img: "home", z: 1, fx: 1920, fy: 1080 },
+      { t: 2.2, img: "upload_open", z: 1, fx: 1920, fy: 1080 }, { t: 3.6, img: "upload_open", z: 1, fx: 1920, fy: 1080 },
+      { t: 4.0, img: "upload_layout", z: 1, fx: 1920, fy: 1080 }, { t: 4.8, img: "upload_layout", z: 1.9, fx: 1930, fy: 560 },
+      { t: 7.4, img: "upload_layout", z: 1.9, fx: 1930, fy: 560 }, { t: 8.0, img: "upload_layout", z: 1, fx: 1920, fy: 1080 },
+      { t: 10.2, img: "upload_layout", z: 1, fx: 1920, fy: 1080 }, { t: 10.6, img: "runs", z: 1, fx: 1920, fy: 1080 },
+      { t: 11.6, img: "runs", z: 1.55, fx: 2150, fy: 640 }, { t: 17.6, img: "runs", z: 1.55, fx: 2150, fy: 640 },
+      { t: 18.0, img: "inbox", z: 1, fx: 1920, fy: 1080 }, { t: 19.2, img: "inbox", z: 1.5, fx: 1300, fy: 760 }, { t: 24, img: "inbox", z: 1.5, fx: 1300, fy: 760 },
     ];
-    const url = t < 10 ? "localhost:3000/" : t < 16 ? "localhost:3000/runs" : "localhost:3000/";
-    const ry = lerp(0.55, 0, easeOut(seg(t, 0, 1.6))), sc = lerp(0.86, 1, easeOut(seg(t, 0, 1.6)));
+    const url = t < 10.6 ? "localhost:3000/" : t < 18.0 ? "localhost:3000/runs" : "localhost:3000/inbox";
+    const ry = lerp(0.55, 0, easeOut(seg(t, 0, 1.4))), sc = lerp(0.86, 1, easeOut(seg(t, 0, 1.4)));
     let map = null;
     tilted(ctx, ry, sc, clamp(t / 0.5), (c) => {
       map = appWindow(c, t, url, keys, (m) => {
-        if (t > 3.6 && t < 5.1) {                               // the workbook dropping into the dialog
-          const k = ease(seg(t, 3.6, 4.6)); const [x, y] = m(1920, 1000), yy = lerp(y - 330, y - 60, k);
-          c.save(); c.globalAlpha = 1 - seg(t, 4.7, 5.1); c.shadowColor = rgba(C.em, 0.6); c.shadowBlur = 30; rr(c, x - 56, yy, 112, 140, 12); c.fillStyle = "#0b1a14"; c.fill(); c.shadowBlur = 0; c.strokeStyle = C.em; c.lineWidth = 2.5; c.stroke();
-          text(c, "XLSX", x, yy + 82, { size: 24, weight: 700, color: C.em, align: "center", font: MONO }); c.restore();
+        if (t > 2.6 && t < 4.1) {                               // the company's own workbook dropping into the dialog
+          const k = ease(seg(t, 2.6, 3.6)); const [x, y] = m(1920, 1000), yy = lerp(y - 330, y - 60, k);
+          c.save(); c.globalAlpha = 1 - seg(t, 3.7, 4.1); c.shadowColor = rgba(C.em, 0.6); c.shadowBlur = 30; rr(c, x - 56, yy, 112, 140, 12); c.fillStyle = "#0b1a14"; c.fill(); c.shadowBlur = 0; c.strokeStyle = C.em; c.lineWidth = 2.5; c.stroke();
+          text(c, "XLSX", x, yy + 82, { size: 24, weight: 700, color: C.em, align: "center", font: MONO });
+          mono(c, "WEEK13_STOCK_COUNT.XLSX", x, yy + 172, { size: 13, align: "center", color: C.soft }); c.restore();
         }
-        if (t > 6.5 && t < 8.6) {
-          const a = fadeIO(t, 6.5, 8.6, 0.3), [x, y, w, h] = boxOn(m, 2120, 352, 2730, 432); brackets(c, x, y, w, h, C.em, a);
-          pill(c, "35 / 35 FIELDS MATCHED", x + w, y + h + 46, C.em, { alpha: a, align: "right" });
+        if (t > 5.1 && t < 7.6) {                               // your sheet -> its table, your column -> its field
+          [[1215, 455, 1712, 525, 5.2], [1220, 542, 1430, 600, 5.8], [1928, 542, 2250, 600, 6.4]].forEach(([x1, y1, x2, y2, at]) => {
+            const [x, y, w, h] = boxOn(m, x1, y1, x2, y2); brackets(c, x, y, w, h, C.cyan, fadeIO(t, at, 7.6, 0.25), 14); });
         }
-        if (t > 11.9 && t < 15.8) {                             // the five sub-agents light up in turn
-          [1232, 1680, 2180, 2664, 3104].forEach((px, i) => { const a = fadeIO(t, 12.0 + i * 0.5, 15.8, 0.25); const [x, y, w, h] = boxOn(m, px - 160, 272, px + 160, 588); brackets(c, x, y, w, h, i === 4 ? C.cyan : C.em, a, 20); });
+        if (t > 8.0 && t < 10.2) { const a = fadeIO(t, 8.0, 10.2, 0.3), [x, y, w, h] = boxOn(m, 2360, 360, 2655, 420); brackets(c, x, y, w, h, C.em, a); }
+        if (t > 11.8 && t < 17.6) {                             // the five sub-agents light up in turn
+          [1232, 1680, 2180, 2664, 3104].forEach((px, i) => { const a = fadeIO(t, 12.0 + i * 0.6, 17.6, 0.25); const [x, y, w, h] = boxOn(m, px - 160, 272, px + 160, 588); brackets(c, x, y, w, h, i === 4 ? C.cyan : C.em, a, 20); });
         }
-        if (t > 19) { const [x, y, w, h] = boxOn(m, 1432, 256, 2964, 726); brackets(c, x, y, w, h, C.em, easeOut(seg(t, 19, 19.6))); }
+        if (t > 19.6) { let [x, y, w, h] = boxOn(m, 500, 130, 724, 206); brackets(c, x, y, w, h, C.em, easeOut(seg(t, 19.6, 20.2)), 14);   // "Needs you 13" and the list
+          [x, y, w, h] = boxOn(m, 468, 290, 1300, 1460); brackets(c, x, y, w, h, C.em, easeOut(seg(t, 20.0, 20.6))); }
       });
     });
     if (!map || ry > 0.01) return;
-    pill(ctx, "INTAKE → STOCK → PLANNER → WRITER → RULES", 960, 960, C.em, { alpha: fadeIO(t, 12.2, 15.8, 0.3), align: "center" });
-    pill(ctx, "THIS WEEK'S PLAN · 13 NEED YOU", 960, 960, C.em, { alpha: easeOut(seg(t, 19.3, 19.9)) * (1 - seg(t, 24.6, 25)), align: "center" });
+    pill(ctx, "YOUR SHEET → ITS TABLE · YOUR COLUMN → ITS FIELD", 960, 960, C.cyan, { alpha: fadeIO(t, 5.3, 7.6, 0.3), align: "center" });
+    pill(ctx, "35 / 35 MATCHED · LAYOUT REMEMBERED FOR NEXT WEEK", 960, 960, C.em, { alpha: fadeIO(t, 8.1, 10.2, 0.3), align: "center" });
+    pill(ctx, "INTAKE → STOCK → PLANNER → WRITER → RULES", 960, 960, C.em, { alpha: fadeIO(t, 12.2, 17.6, 0.3), align: "center" });
+    pill(ctx, "13 DECISIONS NEED YOU · NOT 300", 960, 960, C.em, { alpha: easeOut(seg(t, 19.8, 20.4)) * (1 - seg(t, 23.6, 24)), align: "center" });
     // virtual cursor (screenshot coordinates, so it stays on the button while the camera moves)
-    const P = [[1920, 1500, 0], [2756, 108, 1.8], [2756, 108, 7.4], [1308, 1868, 8.5]];
-    if (t < 9.6) { const [x, y] = pathAt(P, t, map); cursor(ctx, x, y, clickAt(t, [2.0, 8.8])); }
+    const P = [[1920, 1500, 0], [2756, 108, 1.3], [2756, 108, 8.6], [1308, 1868, 9.6]];
+    if (t < 10.4) { const [x, y] = pathAt(P, t, map); cursor(ctx, x, y, clickAt(t, [1.5, 9.9])); }
   }
 
-  // ---------- scene 4 (65-85 s): the number lock ----------
+  // ---------- scene 4 (50-62 s): the number lock: the rule drawn, then a real edit refused ----------
   function sceneLock(ctx, t) {
-    if (t < 9.5) {
-      stage(ctx, t + 65, { k: 0.8 });
-      const keys = [{ t: 0, img: "po_A", z: 1, fx: 1920, fy: 1080 }, { t: 1.6, img: "po_A", z: 1.7, fx: 2560, fy: 950 },
-        { t: 2.6, img: "edit_cases", z: 1.7, fx: 2560, fy: 950 }, { t: 4.8, img: "edit_cases", z: 1.7, fx: 2560, fy: 950 },
-        { t: 5.3, img: "edit_refused", z: 1.7, fx: 2560, fy: 760 }, { t: 9.5, img: "edit_refused", z: 1.7, fx: 2560, fy: 760 }];
-      const map = appWindow(ctx, t, "localhost:3000/inbox", keys, (m) => {
-        if (t > 3 && t < 4.9) { const a = fadeIO(t, 3, 4.9, 0.3), [x, y, w, h] = boxOn(m, 2950, 900, 3160, 972); brackets(ctx, x, y, w, h, C.amber, a, 16); pill(ctx, "EDITED: UNITS → CASES", x + w, y + h + 44, C.amber, { alpha: a, align: "right" }); }
-        if (t > 5.6) { const [x, y, w, h] = boxOn(m, 1905, 548, 2930, 606); brackets(ctx, x, y, w, h, C.red, easeOut(seg(t, 5.6, 6.1)), 18); }
+    if (t < 5.4) {
+      const u = t, a = easeOut(seg(u, 0, 0.5));
+      stage(ctx, t + 50, { c3: "#7c3aed" });
+      [[150, "CODE", "computes every number", C.em], [1050, "LANGUAGE MODEL", "writes the words", C.violet]].forEach(([x, h, s, col]) => {
+        glass(ctx, x, 190, 720, 560, 28, { alpha: a, edge: rgba(col, 0.7), edge2: rgba(col, 0.25) });
+        mono(ctx, h, x + 48, 258, { size: 16, color: col, weight: 600, alpha: a });
+        text(ctx, s, x + 48, 312, { size: 38, weight: 700, alpha: a, ls: -0.8 });
       });
-      pill(ctx, "NUMBER CHECK · EDIT REFUSED", 960, 960, C.red, { alpha: easeOut(seg(t, 5.8, 6.3)) * (1 - seg(t, 9.1, 9.5)), align: "center" });
-      if (t > 3.8 && t < 5.6) { const P = [[3000, 1300, 3.8], [2116, 496, 4.7]]; const [x, y] = pathAt(P, t, map); cursor(ctx, x, y, clickAt(t, [4.9])); }
-      chapter(ctx, t, "04", "THE NUMBER LOCK", 0.3, 4.4);
+      const rows = [["FOODS_1_085", "CA_1", "288"], ["FOODS_1_162", "CA_1", "126"], ["FOODS_1_067", "CA_2", "216"], ["…", "", ""], ["TOTAL", "", "3,804 units"]];
+      rows.forEach((r, i) => {
+        const k = easeOut(seg(u, 0.3 + i * 0.15, 0.7 + i * 0.15)), yy = 420 + i * 62, bold = i === 4;
+        if (bold) { ctx.save(); ctx.globalAlpha *= k; ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(198, yy - 40); ctx.lineTo(822, yy - 40); ctx.stroke(); ctx.restore(); }
+        text(ctx, r[0], 198, yy, { size: 24, font: MONO, alpha: k, color: bold ? C.ink : C.soft, weight: bold ? 600 : 500 });
+        text(ctx, r[1], 520, yy, { size: 24, font: MONO, alpha: k, color: C.faint });
+        text(ctx, r[2], 822, yy, { size: 24, font: MONO, alpha: k, align: "right", color: bold ? C.em : C.ink, weight: bold ? 600 : 500 });
+      });
+      const line = "Please find purchase order PO-…-SUP-A for", typed = line.slice(0, Math.floor(seg(u, 1.4, 2.8) * line.length));
+      text(ctx, typed, 1098, 430, { size: 28, color: C.soft });
+      if (u > 1.4 && u < 2.9 && Math.floor(u * 3) % 2 === 0) { ctx.save(); ctx.font = `500 28px ${FONT}`; ctx.letterSpacing = "0px"; ctx.fillStyle = C.violet; ctx.fillRect(1098 + ctx.measureText(typed).width + 3, 404, 3, 32); ctx.restore(); }
+      const bad = u > 4.2, word = bad ? "3,804 cases." : "3,804 units.";
+      if (u > 2.9) {
+        const al = easeOut(seg(u, 2.9, 3.2)), col = bad ? C.red : C.em;
+        if (bad && u < 4.9) {                                     // glitch while the change is caught
+          const j = Math.floor(t * 60), dx = (rnd(j) * 2 - 1) * 7, dy = (rnd(j + 9) * 2 - 1) * 3;
+          ctx.save(); ctx.globalCompositeOperation = "lighter";
+          text(ctx, word, 1098 + dx, 488 + dy, { size: 34, weight: 700, color: "rgba(255,40,80,0.8)" }); text(ctx, word, 1098 - dx, 488 - dy, { size: 34, weight: 700, color: "rgba(40,220,255,0.7)" }); ctx.restore();
+        }
+        text(ctx, word, 1098, 488, { size: 34, weight: 700, color: col, alpha: al, glow: rgba(col, 0.6) });
+      }
+      if (u > 3.3) {                                              // the lock in the middle
+        const k = back(seg(u, 3.3, 3.8)), col = bad ? C.red : C.em;
+        ctx.save(); ctx.translate(960, 470); ctx.scale(k, k);
+        ctx.shadowColor = col; ctx.shadowBlur = 50; dot(ctx, 0, 0, 72, "#081014"); ctx.shadowBlur = 0;
+        ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 72, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(0, -14, 20, Math.PI, 0); ctx.stroke(); rr(ctx, -27, -10, 54, 42, 8); ctx.fillStyle = col; ctx.fill();
+        ctx.restore();
+      }
+      if (u > 3.6) mono(ctx, bad ? "NUMBER CHECK FAILED → BACK TO THE TEMPLATE" : "EVERY NUMBER MATCHES THE PLAN", 1410, 640, { size: 16, weight: 600, color: bad ? C.red : C.em, align: "center", alpha: easeOut(seg(u, 3.6, 4.0)) });
+      chapter(ctx, t, "04", "THE NUMBER LOCK", 0.3, 4.2);
       return;
     }
-    // the rule, drawn: code computes numbers, the model writes words, a changed number bounces off the lock
-    const u = t - 9.5, a = easeOut(seg(u, 0, 0.6));
-    stage(ctx, t + 65, { c3: "#7c3aed" });
-    [[150, "CODE", "computes every number", C.em], [1050, "LANGUAGE MODEL", "writes the words", C.violet]].forEach(([x, h, s, col]) => {
-      glass(ctx, x, 190, 720, 560, 28, { alpha: a, edge: rgba(col, 0.7), edge2: rgba(col, 0.25) });
-      mono(ctx, h, x + 48, 258, { size: 16, color: col, weight: 600, alpha: a });
-      text(ctx, s, x + 48, 312, { size: 38, weight: 700, alpha: a, ls: -0.8 });
+    // ... and in the real app: the operator's own edit to "cases" is refused
+    const u = t - 5.4;
+    stage(ctx, t + 50, { k: 0.8 });
+    const keys = [{ t: 0, img: "po_A", z: 1.7, fx: 2560, fy: 950 }, { t: 0.5, img: "edit_cases", z: 1.7, fx: 2560, fy: 950 }, { t: 2.7, img: "edit_cases", z: 1.7, fx: 2560, fy: 950 },
+      { t: 3.1, img: "edit_refused", z: 1.7, fx: 2560, fy: 760 }, { t: 6.6, img: "edit_refused", z: 1.7, fx: 2560, fy: 760 }];
+    const map = appWindow(ctx, u, "localhost:3000/inbox", keys, (m) => {
+      if (u > 0.8 && u < 2.8) { const a = fadeIO(u, 0.8, 2.8, 0.3), [x, y, w, h] = boxOn(m, 2950, 900, 3160, 972); brackets(ctx, x, y, w, h, C.amber, a, 16); pill(ctx, "MY EDIT: UNITS → CASES", x + w, y + h + 44, C.amber, { alpha: a, align: "right" }); }
+      if (u > 3.3) { const [x, y, w, h] = boxOn(m, 1905, 548, 2930, 606); brackets(ctx, x, y, w, h, C.red, easeOut(seg(u, 3.3, 3.8)), 18); }
     });
-    const rows = [["FOODS_1_085", "CA_1", "288"], ["FOODS_1_162", "CA_1", "126"], ["FOODS_1_067", "CA_2", "216"], ["…", "", ""], ["TOTAL", "", "3,804 units"]];
-    rows.forEach((r, i) => {
-      const k = easeOut(seg(u, 0.6 + i * 0.25, 1.1 + i * 0.25)), yy = 420 + i * 62, bold = i === 4;
-      if (bold) { ctx.save(); ctx.globalAlpha *= k; ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(198, yy - 40); ctx.lineTo(822, yy - 40); ctx.stroke(); ctx.restore(); }
-      text(ctx, r[0], 198, yy, { size: 24, font: MONO, alpha: k, color: bold ? C.ink : C.soft, weight: bold ? 600 : 500 });
-      text(ctx, r[1], 520, yy, { size: 24, font: MONO, alpha: k, color: C.faint });
-      text(ctx, r[2], 822, yy, { size: 24, font: MONO, alpha: k, align: "right", color: bold ? C.em : C.ink, weight: bold ? 600 : 500 });
-    });
-    const line = "Please find purchase order PO-…-SUP-A for", typed = line.slice(0, Math.floor(seg(u, 1.6, 3.2) * line.length));
-    text(ctx, typed, 1098, 430, { size: 28, color: C.soft });
-    if (u > 1.6 && u < 3.3 && Math.floor(u * 3) % 2 === 0) { ctx.save(); ctx.font = `500 28px ${FONT}`; ctx.letterSpacing = "0px"; ctx.fillStyle = C.violet; ctx.fillRect(1098 + ctx.measureText(typed).width + 3, 404, 3, 32); ctx.restore(); }
-    const bad = u > 4.2 && u < 7.4, word = bad ? "3,804 cases." : "3,804 units.";
-    if (u > 3.3) {
-      const al = easeOut(seg(u, 3.3, 3.7)), col = bad ? C.red : C.em;
-      if (bad && u < 5.0) {                                       // glitch while the change is caught
-        const j = Math.floor(t * 60), dx = (rnd(j) * 2 - 1) * 7, dy = (rnd(j + 9) * 2 - 1) * 3;
-        ctx.save(); ctx.globalCompositeOperation = "lighter";
-        text(ctx, word, 1098 + dx, 488 + dy, { size: 34, weight: 700, color: "rgba(255,40,80,0.8)" }); text(ctx, word, 1098 - dx, 488 - dy, { size: 34, weight: 700, color: "rgba(40,220,255,0.7)" }); ctx.restore();
-      }
-      text(ctx, word, 1098, 488, { size: 34, weight: 700, color: col, alpha: al, glow: rgba(col, 0.6) });
-    }
-    if (u > 4.4) {                                              // the lock in the middle
-      const k = back(seg(u, 4.4, 5)), col = bad ? C.red : C.em;
-      ctx.save(); ctx.translate(960, 470); ctx.scale(k, k);
-      ctx.shadowColor = col; ctx.shadowBlur = 50; dot(ctx, 0, 0, 72, "#081014"); ctx.shadowBlur = 0;
-      ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, 72, 0, Math.PI * 2); ctx.stroke();
-      ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(0, -14, 20, Math.PI, 0); ctx.stroke(); rr(ctx, -27, -10, 54, 42, 8); ctx.fillStyle = col; ctx.fill();
-      ctx.restore();
-    }
-    if (u > 5) mono(ctx, bad ? "NUMBER CHECK FAILED → BACK TO THE TEMPLATE" : "EVERY NUMBER MATCHES THE PLAN", 1410, 640, { size: 16, weight: 600, color: bad ? C.red : C.em, align: "center", alpha: easeOut(seg(u, 5, 5.4)) });
-    if (u > 7.4) { ctx.save(); ctx.shadowColor = C.em; ctx.shadowBlur = 16; dot(ctx, 1336, 476, 20, C.em); ctx.restore(); check(ctx, 1336, 476, 0.75); }
-    text(ctx, "Orders over $1,000 still need the line manager.", 960, 862, { size: 34, weight: 600, align: "center", alpha: easeOut(seg(u, 8, 8.6)), ls: -0.5 });
+    pill(ctx, "NUMBER CHECK · EDIT REFUSED", 960, 960, C.red, { alpha: easeOut(seg(u, 3.4, 3.9)) * (1 - seg(u, 6.2, 6.6)), align: "center" });
+    if (u > 1.6 && u < 3.3) { const P = [[3000, 1300, 1.6], [2116, 496, 2.4]]; const [x, y] = pathAt(P, u, map); cursor(ctx, x, y, clickAt(u, [2.6])); }
+    if (u < 0.4) { ctx.fillStyle = `rgba(4,7,10,${1 - seg(u, 0, 0.4)})`; ctx.fillRect(0, 0, 1920, 1080); }
   }
 
-  // ---------- scene 5 (85-115 s): Wednesday, the supplier writes back ----------
+  // ---------- scene 5 (62-84 s): sign-off and send: Olivia -> Max (line manager) -> Supplier A and the stores ----------
+  function sceneApproval(ctx, t) {
+    stage(ctx, t + 62, { k: 0.8 });
+    chapter(ctx, t, "05", "SIGN-OFF & SEND", 0.3, 4.0);
+    // A (0-5.4): Olivia's view: over $1,000, so the operator approves first, then the line manager
+    if (t < 5.4) {
+      const ry = t < 4.6 ? lerp(0.55, 0, easeOut(seg(t, 0, 1.2))) : lerp(0, -0.7, ease(seg(t, 4.6, 5.4)));
+      const sc = t < 4.6 ? lerp(0.86, 1, easeOut(seg(t, 0, 1.2))) : lerp(1, 0.88, ease(seg(t, 4.6, 5.4)));
+      const keys = [{ t: 0, img: "op_po_A", z: 1, fx: 1920, fy: 1080 }, { t: 0.9, img: "op_po_A", z: 1, fx: 1920, fy: 1080 }, { t: 1.7, img: "op_po_A", z: 1.6, fx: 2560, fy: 560 }, { t: 6, img: "op_po_A", z: 1.6, fx: 2560, fy: 560 }];
+      let map = null;
+      tilted(ctx, ry, sc, t < 4.6 ? clamp(t / 0.5) : 1 - seg(t, 4.9, 5.4), (c) => {
+        map = appWindow(c, t, "localhost:3000/inbox", keys, (m) => {
+          if (t > 1.9 && t < 4.6) { const [x, y, w, h] = boxOn(m, 1880, 316, 3263, 566); brackets(c, x, y, w, h, C.amber, fadeIO(t, 1.9, 4.6, 0.3)); }
+        });
+      });
+      pill(ctx, "OLIVIA · OPERATOR", 960, 46, C.em, { alpha: fadeIO(t, 0.6, 5.2, 0.3), align: "center" });
+      if (map && Math.abs(ry) < 0.01) {
+        pill(ctx, "OVER $1,000 → OPERATOR, THEN LINE MANAGER", 960, 960, C.amber, { alpha: fadeIO(t, 2.0, 4.6, 0.3), align: "center" });
+        if (t > 2.4) { const P = [[2700, 1200, 2.4], [2116, 496, 3.6]]; const [x, y] = pathAt(P, t, map); cursor(ctx, x, y, clickAt(t, [3.9])); }
+      }
+    }
+    // the hand-off: the order travels to Max
+    fly(ctx, [700, 520], [1220, 520], seg(t, 4.8, 6.0), { s: 1.0, lift: 120, color: C.violet });
+    // C (5.6-14.4): Max's view: why it waits, the numbers and the exact email, then approve or return with a comment
+    if (t > 5.6 && t < 14.4) {
+      const v = t - 5.6, ry = v < 7.8 ? lerp(0.7, 0, easeOut(seg(v, 0, 1.0))) : 0, sc = lerp(0.88, 1, easeOut(seg(v, 0, 1.0)));
+      const keys = [{ t: 0, img: "mgr_po_A", z: 1, fx: 1920, fy: 1080 }, { t: 0.4, img: "mgr_po_A", z: 1, fx: 1920, fy: 1080 }, { t: 1.0, img: "mgr_po_A", z: 1.6, fx: 2560, fy: 560 },
+        { t: 2.6, img: "mgr_po_A", z: 1.6, fx: 2560, fy: 560 }, { t: 3.2, img: "mgr_po_A", z: 1.6, fx: 2560, fy: 1150 }, { t: 4.6, img: "mgr_po_A", z: 1.6, fx: 2560, fy: 1150 },
+        { t: 5.2, img: "mgr_po_A", z: 1.6, fx: 2560, fy: 560 }, { t: 9.0, img: "mgr_po_A", z: 1.6, fx: 2560, fy: 560 }];
+      let map = null;
+      tilted(ctx, ry, sc, clamp(v / 0.4) * (1 - seg(v, 8.4, 8.8)), (c) => {
+        map = appWindow(c, v, "localhost:3000/inbox", keys, (m) => {
+          if (v > 1.1 && v < 2.8) { const [x, y, w, h] = boxOn(m, 1880, 316, 3263, 566); brackets(c, x, y, w, h, C.cyan, fadeIO(v, 1.1, 2.8, 0.3)); }
+          if (v > 3.3 && v < 4.8) { const [x, y, w, h] = boxOn(m, 1918, 633, 3218, 715); brackets(c, x, y, w, h, C.cyan, fadeIO(v, 3.3, 4.8, 0.3), 16); }
+          if (v > 5.4) {
+            const a = fadeIO(v, 5.4, 8.8, 0.3); let [x, y, w, h] = boxOn(m, 1919, 459, 2210, 533); brackets(c, x, y, w, h, C.em, a, 14);
+            [x, y, w, h] = boxOn(m, 2228, 459, 2582, 533); brackets(c, x, y, w, h, C.amber, a, 14);
+          }
+        });
+      });
+      pill(ctx, "MAX · LINE MANAGER", 960, 46, C.violet, { alpha: fadeIO(v, 0.3, 8.8, 0.3), align: "center" });
+      if (map && Math.abs(ry) < 0.01) {
+        pill(ctx, "SIGNED OFF BY OLIVIA · NEEDS THE LINE MANAGER", 960, 960, C.cyan, { alpha: fadeIO(v, 1.2, 2.8, 0.3), align: "center" });
+        pill(ctx, "THE NUMBERS · THE EXACT EMAIL SUPPLIER A WILL GET", 960, 960, C.cyan, { alpha: fadeIO(v, 3.4, 4.8, 0.3), align: "center" });
+        pill(ctx, "APPROVE AND SEND · OR RETURN WITH A COMMENT", 960, 960, C.em, { alpha: fadeIO(v, 5.5, 8.6, 0.3), align: "center" });
+        if (v > 6.0 && v < 8.6) { const P = [[2700, 1000, 6.0], [2064, 496, 7.6]]; const [x, y] = pathAt(P, v, map); cursor(ctx, x, y, clickAt(v, [7.9])); }
+      }
+    }
+    // D (14.4-22): sent: the purchase order to Supplier A, a delivery notice to each of the eight stores, all filed on the order
+    if (t > 14.0) {
+      const w = t - 14.0, e = ease(seg(w, 0, 0.9)), s = lerp(1, 0.74, e), tx = lerp(260, 70, e);
+      const T = ([x, y]) => [tx + (x - 260) * s, 540 + (y - 540) * s];
+      const keys = [{ t: 0, img: "order_A_thread", z: 1, fx: 1920, fy: 1080 }, { t: 0.4, img: "order_A_thread", z: 1, fx: 1920, fy: 1080 }, { t: 1.2, img: "order_A_thread", z: 1.35, fx: 2580, fy: 820 }, { t: 9, img: "order_A_thread", z: 1.35, fx: 2580, fy: 820 }];
+      let map = null;
+      ctx.save(); ctx.globalAlpha *= clamp(w / 0.4); ctx.translate(tx, 540); ctx.scale(s, s); ctx.translate(-260, -540);
+      map = appWindow(ctx, w, "localhost:3000/inbox", keys, (m) => {
+        if (w > 1.2 && w < 2.9) { const [x, y, ww, h] = boxOn(m, 1937, 688, 3285, 906); brackets(ctx, x, y, ww, h, C.amber, fadeIO(w, 1.4, 3.6, 0.3), 18); }
+        if (w > 2.8) { const [x, y, ww, h] = boxOn(m, 1937, 940, 3285, 2160); brackets(ctx, x, y, ww, h, C.em, easeOut(seg(w, 2.8, 3.3)), 18); }
+      });
+      ctx.restore();
+      const po = map ? T(map(2600, 790)) : [700, 400], notes = map ? T(map(2600, 1300)) : [700, 700];
+      const R = [{ y: 300, kind: "supplier", label: "Supplier A", sub: "ORDER DESK · PO", at: 0.9, col: C.amber, n: 1, st: (j) => 1.2, from: po },
+        { y: 560, kind: "store", label: "Stores", sub: "DELIVERY NOTICES", at: 2.6, col: C.em, n: 8, st: (j) => 3.0 + j * 0.3, from: notes },
+        { y: 820, kind: "manager", label: "Max", sub: "APPROVED · ON FILE", at: 0.9, col: C.violet, n: 0 }];
+      R.forEach((r) => {
+        let arrived = 0;
+        for (let j = 0; j < r.n; j++) { const st = r.st(j); if (w > st + 0.8) arrived++; fly(ctx, r.from, [1520, r.y - 40], seg(w, st, st + 0.8), { s: 0.6, lift: 60, color: r.col }); }
+        recipient(ctx, 1655, r.y, r.kind, r.label, r.sub, easeOut(seg(w, r.at, r.at + 0.6)), arrived, r.col);
+      });
+      const em = easeOut(seg(w, 2.0, 2.6));                       // what the supplier receives: the real subject line
+      if (em > 0) { mono(ctx, "PURCHASE ORDER PO-20160331-SUP-A", 1495, 404, { size: 13, color: C.amber, alpha: em, weight: 600 }); text(ctx, "3804 units, delivery by 2016-04-05", 1495, 436, { size: 19, color: C.soft, alpha: em }); }
+      pill(ctx, "EVERY EMAIL AND FILE KEPT ON THE ORDER", 960, 960, C.em, { alpha: easeOut(seg(w, 5.6, 6.2)) * (1 - seg(w, 7.6, 8.0)), align: "center" });
+    }
+  }
+
+  // ---------- scene 6 (84-106 s): Wednesday, the supplier writes back ----------
   function warehouseNight(ctx, t) {
     ctx.fillStyle = "#06090c"; ctx.fillRect(0, 0, 1920, 1080);
     for (let r = 0; r < 4; r++) {                               // racks
@@ -468,61 +547,61 @@
     monitorFrame(ctx, 170, 230, 780, 430, () => {
       ctx.fillStyle = "#0a1115"; ctx.fillRect(170, 230, 780, 430); ctx.fillStyle = "rgba(255,255,255,0.05)"; ctx.fillRect(170, 230, 780, 58);
       mono(ctx, "RE: PURCHASE ORDER PO-20160331-SUP-B", 196, 266, { size: 15, ls: 1.6, color: C.soft });
-      const l1 = "Hello, we can only ship 220 units of", l2 = "FOODS_2_204 this week; everything else", l3 = "ships as ordered.", k = seg(t, 0.8, 4.2) * (l1.length + l2.length + l3.length);
+      const l1 = "Hello, we can only ship 220 units of", l2 = "FOODS_2_204 this week; everything else", l3 = "ships as ordered.", k = seg(t, 0.6, 3.4) * (l1.length + l2.length + l3.length);
       text(ctx, l1.slice(0, k), 200, 348, { size: 30 }); text(ctx, l2.slice(0, Math.max(0, k - l1.length)), 200, 396, { size: 30 }); text(ctx, l3.slice(0, Math.max(0, k - l1.length - l2.length)), 200, 444, { size: 30 });
-      if (t > 4.2) pill(ctx, "SENT", 920, 620, C.em, { alpha: easeOut(seg(t, 4.2, 4.6)), align: "right" });
+      if (t > 3.4) pill(ctx, "SENT", 920, 620, C.em, { alpha: easeOut(seg(t, 3.4, 3.8)), align: "right" });
     });
-    pill(ctx, "SUPPLIER B · ORDER DESK", 156, 180, C.amber, { alpha: fadeIO(t, 0.6, 6.6, 0.5) });
+    pill(ctx, "SUPPLIER B · ORDER DESK", 156, 180, C.amber, { alpha: fadeIO(t, 0.6, 5.2, 0.5) });
     rr(ctx, 360, 820, 380, 34, 8); ctx.fillStyle = "#0b1114"; ctx.fill();
     personBack(ctx, 600, 1040, 1.05, t, { top: "#2b2016", cap: "#8a5a12", rim: "#7dd3fc" });
   }
   function sceneReply(ctx, t) {
-    if (t < 7) {
+    if (t < 5.4) {
       warehouseNight(ctx, t);
-      fly(ctx, [880, 380], [2000, 240], seg(t, 4.4, 6.6), { s: 1.3, lift: 220, color: C.amber });
-      chapter(ctx, t, "05", "WEDNESDAY · 11:05", 0.3, 6.6);
+      fly(ctx, [880, 380], [2000, 240], seg(t, 3.6, 5.2), { s: 1.3, lift: 220, color: C.amber });
+      chapter(ctx, t, "06", "WEDNESDAY · 11:05", 0.3, 5.0);
       return;
     }
-    if (t < 17) {
-      const u = t - 7;
-      stage(ctx, t + 85, { k: 0.8 });
-      const keys = [{ t: 0, img: "reply", z: 1, fx: 1920, fy: 1080 }, { t: 2.2, img: "reply", z: 1.65, fx: 2550, fy: 560 }, { t: 5.2, img: "reply", z: 1.65, fx: 2550, fy: 1380 }, { t: 12, img: "reply", z: 1.65, fx: 2550, fy: 1380 }];
+    if (t < 12.2) {
+      const u = t - 5.4;
+      stage(ctx, t + 84, { k: 0.8 });
+      const keys = [{ t: 0, img: "reply", z: 1, fx: 1920, fy: 1080 }, { t: 1.0, img: "reply", z: 1.65, fx: 2550, fy: 560 }, { t: 3.2, img: "reply", z: 1.65, fx: 2550, fy: 1380 }, { t: 8, img: "reply", z: 1.65, fx: 2550, fy: 1380 }];
       appWindow(ctx, u, "localhost:3000/inbox", keys, (m) => {
-        if (u > 2.4 && u < 5.0) { const [x, y, w, h] = boxOn(m, 1878, 410, 3264, 664); brackets(ctx, x, y, w, h, C.cyan, fadeIO(u, 2.4, 5.0, 0.3)); }
-        if (u > 6) { const [x, y, w, h] = boxOn(m, 1880, 1334, 3264, 1610); brackets(ctx, x, y, w, h, C.amber, easeOut(seg(u, 6, 6.5))); }
+        if (u > 1.2 && u < 3.4) { const [x, y, w, h] = boxOn(m, 1878, 410, 3264, 664); brackets(ctx, x, y, w, h, C.cyan, fadeIO(u, 1.2, 3.4, 0.3)); }
+        if (u > 3.8) { const [x, y, w, h] = boxOn(m, 1880, 1334, 3264, 1610); brackets(ctx, x, y, w, h, C.amber, easeOut(seg(u, 3.8, 4.3))); }
       });
-      pill(ctx, "READ BY THE LLM · CHECKED BY CODE", 960, 960, C.cyan, { alpha: fadeIO(u, 2.6, 5.0, 0.3), align: "center" });
-      pill(ctx, "2 STORE NOTICES · HELD FOR A PERSON", 960, 960, C.amber, { alpha: easeOut(seg(u, 6.2, 6.7)) * (1 - seg(u, 9.6, 10)), align: "center" });
+      pill(ctx, "READ BY THE LLM · CHECKED BY CODE", 960, 960, C.cyan, { alpha: fadeIO(u, 1.3, 3.4, 0.3), align: "center" });
+      pill(ctx, "2 STORE NOTICES · HELD FOR A PERSON", 960, 960, C.amber, { alpha: easeOut(seg(u, 4.0, 4.5)) * (1 - seg(u, 6.4, 6.8)), align: "center" });
       if (u < 0.6) { ctx.fillStyle = `rgba(4,7,10,${1 - seg(u, 0, 0.6)})`; ctx.fillRect(0, 0, 1920, 1080); }
       return;
     }
     // the split, drawn: 552 ordered for WI_1 and WI_3, the supplier can ship 220
-    const u = t - 17;
-    stage(ctx, t + 85, { c1: "#92400e" });
+    const u = t - 12.2;
+    stage(ctx, t + 84, { c1: "#92400e" });
     mono(ctx, "SUPPLIER B · PARTIAL SHIPMENT", 960, 120, { size: 16, color: C.amber, weight: 600, align: "center", alpha: easeOut(seg(u, 0, 0.5)) });
     text(ctx, "FOODS_2_204: ordered 552 · can ship 220", 960, 178, { size: 44, weight: 700, align: "center", alpha: easeOut(seg(u, 0.1, 0.7)), ls: -1 });
     const stores = [{ x: 560, name: "WI_1", got: 220, note: "runs out first: gets the 220" }, { x: 1360, name: "WI_3", got: 0, note: "nothing coming now" }];
     stores.forEach((s, i) => {
-      const k = easeOut(seg(u, 0.6 + i * 0.3, 1.2 + i * 0.3));
+      const k = easeOut(seg(u, 0.3 + i * 0.3, 0.9 + i * 0.3));
       glass(ctx, s.x - 260, 250, 520, 300, 26, { alpha: k, edge: s.got ? rgba(C.em, 0.6) : rgba(C.red, 0.6) });
       mono(ctx, s.name, s.x, 318, { size: 20, align: "center", alpha: k, color: C.ink, weight: 600 });
-      text(ctx, `${Math.round(s.got * easeOut(seg(u, 1.6, 3)))}`, s.x, 430, { size: 96, weight: 700, align: "center", alpha: k, grad: s.got ? GRAD : [C.red, "#f97316"], ls: -3 });
+      text(ctx, `${Math.round(s.got * easeOut(seg(u, 0.8, 2.0)))}`, s.x, 430, { size: 96, weight: 700, align: "center", alpha: k, grad: s.got ? GRAD : [C.red, "#f97316"], ls: -3 });
       mono(ctx, "UNITS", s.x, 470, { size: 14, align: "center", alpha: k, color: C.faint });
       text(ctx, s.note, s.x, 515, { size: 22, color: C.soft, align: "center", alpha: k });
-      if (u > 3.4) { const a = back(seg(u, 3.4 + i * 0.2, 3.9 + i * 0.2)); ctx.save(); ctx.translate(s.x + 196, 286); ctx.scale(a, a); pill(ctx, "HELD", 0, 0, C.amber, { align: "center", solid: true }); ctx.restore(); }
+      if (u > 2.0) { const a = back(seg(u, 2.0 + i * 0.2, 2.5 + i * 0.2)); ctx.save(); ctx.translate(s.x + 196, 286); ctx.scale(a, a); pill(ctx, "HELD", 0, 0, C.amber, { align: "center", solid: true }); ctx.restore(); }
     });
-    if (u > 4.5) {                                              // WI_2 could cover WI_3, but moving costs more than buying
-      const k = easeOut(seg(u, 4.5, 5.2));
+    if (u > 1.2) {                                              // WI_2 could cover WI_3, but moving costs more than buying
+      const k = easeOut(seg(u, 1.2, 1.9));
       glass(ctx, 1260, 640, 360, 140, 22, { alpha: k });
       mono(ctx, "WI_2", 1440, 694, { size: 20, align: "center", alpha: k, color: C.ink, weight: 600 });
       text(ctx, "has spare stock", 1440, 740, { size: 22, color: C.soft, align: "center", alpha: k });
       ctx.save(); ctx.globalAlpha *= k; ctx.setLineDash([8, 9]); ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(1400, 640); ctx.lineTo(1380, 552); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
-      if (u > 5.6) { const kk = back(seg(u, 5.6, 6.0)); ctx.save(); ctx.translate(1391, 596); ctx.scale(kk, kk); ctx.shadowColor = C.red; ctx.shadowBlur = 14; dot(ctx, 0, 0, 16, "#1a0a0e"); ctx.shadowBlur = 0; ctx.strokeStyle = C.red; ctx.lineWidth = 3.5; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(-6, -6); ctx.lineTo(6, 6); ctx.moveTo(6, -6); ctx.lineTo(-6, 6); ctx.stroke(); ctx.restore(); }
-      mono(ctx, "MOVING IT COSTS MORE THAN BUYING → NO TRANSFER", 1440, 830, { size: 15, weight: 600, color: C.red, align: "center", alpha: easeOut(seg(u, 5.6, 6.2)) });
+      if (u > 2.4) { const kk = back(seg(u, 2.4, 2.8)); ctx.save(); ctx.translate(1391, 596); ctx.scale(kk, kk); ctx.shadowColor = C.red; ctx.shadowBlur = 14; dot(ctx, 0, 0, 16, "#1a0a0e"); ctx.shadowBlur = 0; ctx.strokeStyle = C.red; ctx.lineWidth = 3.5; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(-6, -6); ctx.lineTo(6, 6); ctx.moveTo(6, -6); ctx.lineTo(-6, 6); ctx.stroke(); ctx.restore(); }
+      mono(ctx, "MOVING IT COSTS MORE THAN BUYING → NO TRANSFER", 1440, 830, { size: 15, weight: 600, color: C.red, align: "center", alpha: easeOut(seg(u, 2.4, 3.0)) });
     }
-    if (u > 6.8) {                                              // the note to the manager
-      fly(ctx, [960, 560], [600, 760], seg(u, 6.8, 8.2), { s: 0.9, lift: 80, color: C.violet });
-      const a = easeOut(seg(u, 8, 8.5));
+    if (u > 4.0) {                                              // the note to the manager
+      fly(ctx, [960, 560], [600, 760], seg(u, 4.0, 5.2), { s: 0.9, lift: 80, color: C.violet });
+      const a = easeOut(seg(u, 5.0, 5.5));
       glass(ctx, 120, 646, 980, 224, 22, { alpha: a, glow: rgba(C.violet, 0.35), edge: rgba(C.violet, 0.8) });
       mono(ctx, "TO THE LINE MANAGER", 160, 700, { size: 15, color: C.violet, weight: 600, alpha: a });
       text(ctx, "“WI_3 remains uncovered by 66 units of FOODS_2_204.", 160, 758, { size: 27, alpha: a });
@@ -530,7 +609,7 @@
     }
   }
 
-  // ---------- scene 6 (115-140 s): the scorecard ----------
+  // ---------- scene 7 (106-128 s): the scorecard ----------
   function bars(ctx, w, rows, k) {                                // comparison bars: [label, value, fraction, colour]
     rows.forEach(([lab, val, f, col], i) => {
       const yy = i * 54;
@@ -541,15 +620,15 @@
     });
   }
   function sceneScore(ctx, t) {
-    stage(ctx, t + 115);
-    chapter(ctx, t, "06", "RESULTS", 0.3, 4.0);
+    stage(ctx, t + 106);
+    chapter(ctx, t, "07", "RESULTS", 0.3, 4.0);
     text(ctx, "Tested the hard way", 960, 172, { size: 66, weight: 700, align: "center", alpha: easeOut(seg(t, 0.2, 0.8)), ls: -2 });
     const cards = [
-      { at: 0.8, c: [1.2, 3], big: (e) => `${Math.round(lerp(300, 13, e))}`, unit: "decisions", sub: "instead of 300 rows to read",
+      { at: 0.3, c: [0.6, 2.0], big: (e) => `${Math.round(lerp(300, 13, e))}`, unit: "decisions", sub: "instead of 300 rows to read",
         rows: [["THE AGENT LEAVES YOU", "13", 13 / 300, C.em], ["READ BY HAND", "300", 1, "#94a3b8"]], tail: "MONDAY'S PLAN · 30 ITEMS × 10 STORES" },
-      { at: 3.0, c: [3.4, 5], big: (e) => `${Math.round(lerp(0, 27, e))}/27`, unit: "replies read right", sub: "by the language model",
+      { at: 0.8, c: [1.2, 3.0], big: (e) => `${Math.round(lerp(0, 27, e))}/27`, unit: "replies read right", sub: "by the language model",
         rows: [["LANGUAGE MODEL", "27/27", 1, C.em], ["KEYWORD FALLBACK", "85%", 0.85, C.amber]], tail: "FALLBACK NEVER SENDS ON ITS OWN" },
-      { at: 11.5, c: [12, 15], big: (e) => `$${Math.round(lerp(6060, 414, e)).toLocaleString("en-US")}`, unit: "sales lost", sub: "with the agent's plan",
+      { at: 9.6, c: [12.4, 15.4], big: (e) => `$${Math.round(lerp(6060, 414, e)).toLocaleString("en-US")}`, unit: "sales lost", sub: "with the agent's plan",
         rows: [["AGENT'S PLAN", "$414", 414 / 6060, C.em], ["DOING NOTHING", "$6,060", 1, C.red]], tail: "REPLAY ON REAL SALES · APR 1–28, 2016" },
     ];
     cards.forEach((c, i) => {
@@ -564,16 +643,16 @@
       mono(ctx, c.tail, x + m, 800, { size: 13, ls: 1.4, color: C.faint, align: "center" });
       ctx.restore();
     });
-    text(ctx, "Stock and costs in the sample are invented; the plan is only as good as the count it's given.", 960, 912, { size: 23, color: C.soft, align: "center", alpha: easeOut(seg(t, 19.5, 20.5)) });
+    text(ctx, "Stock and costs in the sample are invented; the plan is only as good as the count it's given.", 960, 912, { size: 23, color: C.soft, align: "center", alpha: easeOut(seg(t, 17.6, 18.4)) });
   }
 
-  // ---------- scene 7 (140-170 s): rollout, then the title ----------
+  // ---------- scene 8 (128-150 s): rollout, then the title at 138 s ----------
   function sceneRollout(ctx, t) {
-    if (t < 15) {
-      stage(ctx, t + 140);
-      chapter(ctx, t, "07", "ROLLOUT", 0.3, 4.0);
+    if (t < 10) {
+      stage(ctx, t + 128);
+      chapter(ctx, t, "08", "ROLLOUT", 0.3, 4.0);
       text(ctx, "Start small, earn trust", 960, 190, { size: 66, weight: 700, align: "center", alpha: easeOut(seg(t, 0.2, 0.8)), ls: -2 });
-      const at = [1.0, 4.4, 7.2], X = [380, 960, 1540], Y = 480;
+      const at = [0.5, 3.0, 5.4], X = [380, 960, 1540], Y = 480;
       const steps = [["01", "One store per state", "CA_1 · TX_1 · WI_1"], ["02", "Store notices go out alone", "orders still approved by people"], ["03", "Raise the limits", "as the numbers hold up"]];
       ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X[0], Y); ctx.lineTo(X[2], Y); ctx.stroke();
       const p = t < at[2] - 0.6 ? 0.5 * easeOut(seg(t, at[1] - 0.6, at[1])) : 0.5 + 0.5 * easeOut(seg(t, at[2] - 0.6, at[2]));
@@ -590,8 +669,8 @@
       });
       return;
     }
-    const u = t - 15;
-    stage(ctx, t + 140, { grid: false, k: lerp(0.4, 1, easeOut(seg(u, 0, 2))) });
+    const u = t - 10;
+    stage(ctx, t + 128, { grid: false, k: lerp(0.4, 1, easeOut(seg(u, 0, 2))) });
     const l1 = easeOut(seg(u, 0.3, 1.3)), l2 = easeOut(seg(u, 1.4, 2.4));
     text(ctx, "The routine runs itself.", 960, 470 + (1 - l1) * 24, { size: 108, weight: 700, align: "center", alpha: l1, ls: -4 });
     text(ctx, "You decide the exceptions.", 960, 604 + (1 - l2) * 24, { size: 108, weight: 700, align: "center", alpha: l2, ls: -4, grad: GRAD, glow: rgba(C.em, 0.35) });
@@ -610,34 +689,34 @@
     text(ctx, "Replenish", 858, 755, { size: 36, weight: 700, alpha: lk, ls: -1 });
     mono(ctx, "15.071 PROJECT 2 · KAYLA · MARCO · ZHIXIN", 960, 820, { size: 15, align: "center", alpha: easeOut(seg(u, 3.4, 4.2)), color: C.soft });
     mono(ctx, "SCENE FOOTAGE IS ANIMATED · APP SCREENS ARE REAL, ON SAMPLE DATA", 960, 1010, { size: 13, align: "center", alpha: easeOut(seg(u, 3.8, 4.6)) * 0.8, color: C.faint });
-    if (u > 13.4) { ctx.fillStyle = `rgba(0,0,0,${seg(u, 13.4, 14.9)})`; ctx.fillRect(0, 0, 1920, 1080); }
+    if (u > 10.4) { ctx.fillStyle = `rgba(0,0,0,${seg(u, 10.4, 11.9)})`; ctx.fillRect(0, 0, 1920, 1080); }
   }
 
   // ---------- captions of the voice-over (audio.js re-times them to the voice when vo/ is loaded) ----------
   const SUBS = [
-    [0.6, 2.8, "Monday, 7:40."], [3.0, 6.2, "Ten stores, thirty products, five suppliers —"],
-    [6.4, 10.4, "three hundred numbers that decide whether shelves are empty on Friday."], [10.8, 13.4, "I have until ten to place the orders."], [13.7, 16.0, "Last week I missed one."],
-    [20.6, 23.6, "The forecast isn't the hard part anymore —"], [23.8, 27.4, "our XGBoost model already predicts each store's next 28 days."],
-    [27.8, 30.2, "The hard part is everything after it:"], [30.4, 33.4, "turning forecasts into orders and transfers,"],
-    [33.6, 38.6, "and getting every email right — to suppliers, stores and my manager."],
-    [40.6, 43.2, "So I hand the workbook to the agent."], [43.6, 47.8, "It backtests every forecast against simple baselines and keeps the best."],
-    [48.2, 51.8, "It projects stock day by day, to the day an order would land,"], [52.0, 55.2, "moves stock between stores when that's cheaper than buying,"],
-    [55.4, 57.8, "and sizes orders with EOQ and minimums."], [58.2, 60.8, "Routine store notices go out under my rules."], [61.0, 64.6, "Thirteen decisions come to me — not three hundred."],
-    [65.5, 68.0, "Every number is computed by code."], [68.3, 72.4, "Even my own edits are checked — change a unit, and it's refused."],
-    [74.8, 77.6, "The language model only writes the words."], [77.9, 81.6, "If it touches a quantity, a unit or a date, the draft goes back to the template."],
-    [82.3, 84.8, "Orders over a thousand dollars still need my manager."],
-    [85.5, 87.2, "Wednesday."], [87.5, 90.6, "Supplier B can only ship part of an order —"], [90.8, 93.4, "and doesn't say which stores lose out."],
-    [93.8, 97.4, "The agent reads the reply and drafts the store updates —"], [97.7, 101.0, "and holds them, because it would be guessing."],
-    [102.4, 105.6, "It checks whether another store can cover the gap."], [105.9, 109.0, "Here, moving stock would cost more than buying,"],
-    [109.3, 112.4, "so it tells my manager exactly what is still uncovered."], [112.7, 114.8, "It stops exactly where I'd want a human."],
-    [115.6, 117.6, "We tested it the hard way."], [118.0, 122.4, "On 27 labelled supplier replies, the language model read every one correctly."],
-    [122.7, 126.6, "Our keyword fallback gets 85%, so nothing it reads goes out on its own."], [127.0, 129.6, "Replaying April 2016 on real sales:"],
-    [129.9, 134.2, "doing nothing loses $6,060 of sales; the agent's plan loses $414."],
-    [134.6, 139.4, "The stock and costs are invented — the plan is only as good as the count it's given."],
-    [140.6, 144.2, "To roll it out, we'd start with one store per state,"], [144.4, 147.0, "let the agent send only store notices,"], [147.2, 150.8, "and raise its limits as the numbers earn trust."],
+    [0.5, 2.0, "Monday, 7:40."], [2.2, 4.7, "Ten stores, thirty products, five suppliers —"],
+    [4.9, 9.0, "three hundred numbers that decide whether shelves are empty on Friday."], [9.2, 11.0, "Last week I missed one."],
+    [12.2, 14.4, "Forecasting isn't the hard part anymore —"], [14.6, 16.6, "our own machine-learning model already forecasts"],
+    [16.8, 19.4, "every product in every store, four weeks ahead."], [19.8, 21.4, "The hard part is what comes after:"],
+    [21.6, 25.4, "orders, transfers, and the emails to suppliers, stores and my manager."],
+    [26.5, 30.2, "So I upload this week's workbook — in the layout we already use."], [30.4, 34.4, "The agent matches every column to what it needs, shows me each match,"],
+    [34.6, 37.0, "and remembers the layout for next week."], [37.4, 39.0, "Then its agents get to work:"],
+    [39.2, 42.2, "they pick the best forecast, project stock day by day,"], [42.4, 46.0, "move stock between stores when that's cheaper, and size each order."],
+    [46.4, 49.4, "Thirteen decisions come to me — not three hundred."],
+    [50.4, 54.8, "Every number comes from code; the language model only writes the words."], [55.2, 61.4, "Any draft — even my own edit — that changes a quantity or a unit gets stopped."],
+    [62.4, 65.0, "Orders over a thousand dollars need my manager."], [65.2, 68.6, "I approve this one, and it goes straight to Max, my line manager —"],
+    [68.8, 73.0, "with the reason it's waiting, the numbers, and the exact email."], [73.4, 76.6, "Max approves it, or sends it back with a comment."],
+    [77.0, 79.6, "Only then does the purchase order go to Supplier A,"], [79.8, 83.4, "and each of the eight stores gets its delivery notice."],
+    [84.5, 85.6, "Wednesday."], [86.0, 88.4, "Supplier B can only ship part of an order —"], [88.6, 91.0, "and doesn't say which stores lose out."],
+    [91.4, 94.0, "The agent reads the reply, drafts the store updates,"], [94.2, 97.6, "and holds them, because it would be guessing."],
+    [98.0, 101.0, "Moving stock from another store would cost more than buying,"], [101.2, 105.4, "so it tells my manager exactly what's still uncovered."],
+    [106.5, 111.0, "On 27 labelled supplier replies, the language model read every one correctly."], [111.2, 115.4, "Our keyword fallback gets 85%, so it never sends on its own."],
+    [115.6, 118.0, "Replaying April 2016 on real sales:"], [118.2, 123.2, "doing nothing loses $6,060 of sales; the agent's plan loses $414."],
+    [123.4, 127.4, "The stock and costs are invented — the plan is only as good as the count."],
+    [128.5, 131.2, "To roll it out: one store per state,"], [131.4, 133.8, "let the agent send only store notices,"], [134.0, 137.2, "and widen its limits as the numbers earn trust."],
   ];
   function captions(ctx, t) {
-    const scrim = 1 - seg(t, 154.6, 155.2);
+    const scrim = 1 - seg(t, 137.6, 138.2);
     if (scrim > 0) { const g = ctx.createLinearGradient(0, 930, 0, 1080); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${0.6 * scrim})`); ctx.fillStyle = g; ctx.fillRect(0, 930, 1920, 150); }
     const c = SUBS.findLast(([a, b]) => t >= a - 0.2 && t < b + 0.3); if (!c) return;   // the newest line wins
     const k = Math.min(easeOut(seg(t, c[0] - 0.2, c[0] + 0.15)), 1 - easeOut(seg(t, c[1], c[1] + 0.3)));
@@ -645,27 +724,28 @@
     ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.8)"; ctx.shadowBlur = 12; text(ctx, c[2], 960, 1024 + (1 - k) * 6, { size, weight: 500, align: "center", alpha: k, color: "rgba(255,255,255,0.95)", ls: -0.2 }); ctx.restore();
   }
   function hud(ctx, t) {                                          // the small wordmark, top right
-    const k = Math.min(easeOut(seg(t, 1.0, 2.0)), 1 - seg(t, 154.4, 155));
+    const k = Math.min(easeOut(seg(t, 1.0, 2.0)), 1 - seg(t, 137.4, 138));
     if (k <= 0) return;
     ctx.save(); ctx.globalAlpha *= k * 0.9; logoMark(ctx, 1700, 52, 0.55); ctx.restore();
     text(ctx, "Replenish", 1720, 59, { size: 19, weight: 600, alpha: k * 0.9, ls: -0.3 });
   }
 
   const LIST = [
-    { name: "office", from: 0, to: 20, draw: sceneOffice },
-    { name: "chain", from: 20, to: 40, draw: sceneChain },
-    { name: "app", from: 40, to: 65, draw: sceneApp },
-    { name: "lock", from: 65, to: 85, draw: sceneLock },
-    { name: "reply", from: 85, to: 115, draw: sceneReply },
-    { name: "score", from: 115, to: 140, draw: sceneScore },
-    { name: "rollout", from: 140, to: 170, draw: sceneRollout },
+    { name: "office", from: 0, to: 12, draw: sceneOffice },
+    { name: "chain", from: 12, to: 26, draw: sceneChain },
+    { name: "app", from: 26, to: 50, draw: sceneApp },
+    { name: "lock", from: 50, to: 62, draw: sceneLock },
+    { name: "approval", from: 62, to: 84, draw: sceneApproval },
+    { name: "reply", from: 84, to: 106, draw: sceneReply },
+    { name: "score", from: 106, to: 128, draw: sceneScore },
+    { name: "rollout", from: 128, to: 150, draw: sceneRollout },
   ];
   const XF = 0.4;                                                 // crossfade between scenes
   let NOISE = null;
   window.SCENES = {
-    C, LIST, SUBS, duration: 170, subs: true,
+    C, LIST, SUBS, duration: 150, voiceEnd: 137.6, subs: true,   // voiceEnd: the title starts at 138 s
     async load() {
-      const names = ["home", "upload_open", "upload_matched", "runs", "po_A", "edit_cases", "edit_refused", "reply", "order_thread", "forecast", "inbox"];
+      const names = ["home", "upload_open", "upload_layout", "runs", "po_A", "edit_cases", "edit_refused", "op_po_A", "mgr_po_A", "order_A_thread", "reply", "inbox"];
       await Promise.all(names.map((n) => new Promise((ok) => { const im = new Image(); im.onload = () => { IMG[n] = im; ok(); }; im.onerror = () => ok(); im.src = `shots/${n}.png`; })));
       const nc = document.createElement("canvas"); nc.width = nc.height = 512; const nx = nc.getContext("2d"), id = nx.createImageData(512, 512);
       let s = 12345; for (let i = 0; i < id.data.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; const v = 128 + ((s >> 8) % 41) - 20; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; }
