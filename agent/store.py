@@ -182,6 +182,16 @@ def newest_snapshot() -> str | None:
         return r[0] if r and r[0] else None
 
 
+def unstick_sending(minutes: int = 10) -> int:
+    """At start-up: an item left in 'sending' (the process stopped mid-send) goes to Problems for a person to check."""
+    cut = (pd.Timestamp(now()) - pd.Timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    with conn() as c:
+        cur = c.execute("update messages set status='send_failed', comment='stopped while sending: check whether it "
+                        "went out before sending again', updated_at=? where status='sending' and updated_at < ?",
+                        (now(), cut))
+        return cur.rowcount
+
+
 def claim(mid: int, from_statuses, to_status: str = "sending") -> bool:
     """Move a message on only if it is still in one of from_statuses: two people acting at once can't both win."""
     st = [from_statuses] if isinstance(from_statuses, str) else list(from_statuses)

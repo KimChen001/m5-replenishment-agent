@@ -8,7 +8,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { ProposalCard, RichText, ToolSteps, ToolTableView } from "@/components/chat";
 import { doneNote, UploadModal, type RunResult } from "@/components/upload";
 import { AgentAvatar, Button, Card, IconTile, Spinner } from "@/components/ui";
-import { agoText, fetcher, money, post, type Card as CardT, type ChatReply, type Me } from "@/lib/api";
+import { agoText, fetcher, money, post, type Card as CardT, type ChatReply, type Me, approveMany } from "@/lib/api";
 
 type Need = CardT & { reply_id?: number | null; type?: string; supplier?: string; po?: string; intent_label?: string;
   summary?: string; ask?: string };
@@ -40,11 +40,6 @@ function greeting() {
 }
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-async function approveAll(ids: number[]) {
-  const out: string[] = [];
-  for (const id of ids) out.push((await post<{ label: string }>(`/messages/${id}/approve`, {})).label);
-  return out;
-}
 
 function ReplyRow({ c }: { c: Need }) {
   const href = `/inbox#reply-${c.id}`;
@@ -75,10 +70,10 @@ function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
     if (many && !sure) { setSure(true); return; }
     setBusy(true);
     try {
-      const labels = await approveAll(items.map((x) => x.id));
-      setMsg(many ? `${labels.length} approved: ${labels[0]}` : labels[0]);
-      setFailed(false);
-      setTimeout(onDone, 1200);
+      const r = await approveMany(items.map((x) => ({ id: x.id, status: x.status })));
+      setMsg(r.text);
+      setFailed(r.failed.length > 0);
+      setTimeout(onDone, r.failed.length ? 2500 : 1200);
     } catch (e) {
       setMsg((e as Error).message);
       setFailed(true);

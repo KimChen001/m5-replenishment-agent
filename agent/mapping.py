@@ -57,10 +57,29 @@ def to_number(col: pd.Series) -> pd.Series:
     return pd.to_numeric(t, errors="coerce")
 
 
+_DMY = re.compile(r"^\s*(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\s*$")
+
+
+def date_order(col: pd.Series) -> str | None:
+    """How a column writes dates like 04/01/2016, decided once for the whole column: 'dmy' when some first part is
+    over 12, 'mdy' when some second part is, 'ambiguous' when every value could be either, None when there are none."""
+    parts = [m.groups() for m in (_DMY.match(str(v)) for v in col.dropna() if isinstance(v, str)) if m]
+    if not parts:
+        return None
+    if any(int(a) > 12 for a, _, _ in parts):
+        return "dmy"
+    if any(int(b) > 12 for _, b, _ in parts):
+        return "mdy"
+    return "ambiguous"
+
+
 def to_date(col: pd.Series) -> pd.Series:
-    """Dates as exports write them: real dates, 2016-03-31, 31/03/2016, 2016年3月31日, 20160331, Excel serials."""
+    """Dates as exports write them: real dates, 2016-03-31, 31/03/2016, 03/31/2016, 2016年3月31日, 20160331, Excel
+    serials. Day-first or month-first is decided for the whole column (date_order); an ambiguous column reads
+    day-first, and map_workbook blocks it."""
     if pd.api.types.is_datetime64_any_dtype(col):
         return col
+    order = date_order(col)
     s_ = col.dropna()
     if s_.map(lambda v: hasattr(v, "year")).all() or s_.astype(str).str.match(r"^\d{4}-\d{2}-\d{2}").all():
         return pd.to_datetime(col, errors="coerce")         # real dates or ISO text: the fast path
@@ -80,10 +99,10 @@ def to_date(col: pd.Series) -> pd.Series:
                 out[i] = pd.Timestamp("1899-12-30") + pd.Timedelta(days=n)
             continue
         t = re.sub(r"[年月]", "-", t).replace("日", "").replace("/", "-").replace(".", "-")
-        m = re.fullmatch(r"(\d{1,2})-(\d{1,2})-(\d{4})", t)        # 31-03-2016: day first unless that can't be
+        m = re.fullmatch(r"(\d{1,2})-(\d{1,2})-(\d{4})", t)        # 31-03-2016 or 03-31-2016: the column decides
         if m:
             d, mo, y = (int(x) for x in m.groups())
-            if mo > 12 and d <= 12:
+            if order == "mdy":
                 d, mo = mo, d
             out[i] = pd.to_datetime(f"{y}-{mo:02d}-{d:02d}", errors="coerce")
             continue
@@ -348,6 +367,10 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                     else:
                         tm.warnings.append(f"'{m.column}' has {(col < 0).sum()} negative values (rows {rows})")
             elif f.dtype == "date":
+                if date_order(col) == "ambiguous":     # 4/1/2016: April 1 or January 4? Never guess
+                    eg = next(str(v).strip() for v in col.dropna() if isinstance(v, str) and _DMY.match(str(v)))
+                    tm.errors.append(f"'{m.column}': dates like {eg} are ambiguous (day or month first?): write them "
+                                     "as YYYY-MM-DD")
                 raw_col, col = col, to_date(col)
                 bad = _bad_rows(raw_col, col)
                 if bad:
@@ -457,15 +480,27 @@ def _cross_check(result: dict[str, TableMap]) -> None:
             looks_rate = bool((hv > 0).all() and (hv <= 1).all() and hv.nunique() <= 3
                               and ((hv * 100).round(6) % 1 == 0).all()            # 0.25, 0.2: whole percents
                               and ucv.nunique() >= 2 * hv.nunique() and ucv.median() >= 2 * hv.max())
-            if named_rate or looks_rate:
+            if named_rate:                         # the header or the cells say it: a yearly rate of the unit cost
                 rate = h.where(h <= 1, h / 100)                                  # 25 under a % header is 25%
                 items["holding_cost"] = (rate * uc).round(4)
                 i0 = rate.first_valid_index()
                 eg = (f" (e.g. {rate[i0]:.0%} of ${uc[i0]:,.2f} = ${rate[i0] * uc[i0]:,.2f} per unit a year)"
                       if i0 is not None and pd.notna(uc[i0]) else "")
                 result["items"].warnings.append(
-                    f"'{m.column}' read as a yearly rate of the unit cost{eg}. If these are dollars per unit a year, "
-                    "give each item its own dollar value.")
+                    f"'{m.column}' read as a yearly rate of the unit cost{eg}, because the column says so.")
+            elif looks_rate:                       # only looks like one: keep dollars, a person confirms
+                m.confidence = min(m.confidence, 0.6)
+                m.note = (m.note + "; " if m.note else "") + "values look like a rate; kept as dollars"
+                result["items"].warnings.append(
+                    f"'{m.column}' values look like a rate (e.g. {hv.iloc[0]:g}), but they are kept as dollars per unit "
+                    "a year. If they are rates of the unit cost, name the column 'Holding cost %' and upload again.")
+            hc = pd.to_numeric(items.holding_cost, errors="coerce").astype(float)
+            over = hc.notna() & uc.notna() & (hc > uc)
+            if over.any():                         # e.g. 25 meant as 25% under a dollars header
+                rows = ", ".join(str(i + 2) for i in hc.index[over][:4])
+                result["items"].warnings.append(
+                    f"'{m.column}' is above the unit cost for {int(over.sum())} item(s) (row {rows}): holding cost is "
+                    "dollars per unit a year, usually a fraction of the cost. Check these values.")
 
 
 def summary(maps: dict[str, TableMap]) -> pd.DataFrame:

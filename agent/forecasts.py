@@ -30,6 +30,7 @@ class Forecasts:
     plan_rows: pd.DataFrame     # its rows after the stock count: item_id, store_id, date, forecast_units
     scores: pd.DataFrame        # per model: kind, rows, weeks, mae, wape, r2, used
     weekly: pd.DataFrame        # per item, store and model: average weekly demand over the plan's horizon
+    filled: dict | None = None  # model -> item-stores it fills where the chosen model has no forecast
 
 
 def snapshot_of(tables: dict) -> pd.Timestamp:
@@ -167,10 +168,40 @@ def prepare(fc_raw: pd.DataFrame, snap, horizon: int = 28, setting="auto", keys:
         listed = listed.assign(kind=np.where(listed.model.isin(BASELINES), "baseline", "uploaded"),
                                used=listed.model == used, covers=[int(cover.get(m, 0)) for m in listed.model],
                                of=full)
-    plan_rows = future[future.model == used][[*KEY[:2], "date", "forecast_units"]].reset_index(drop=True)
+    plan_rows, filled = _fill(future, used, scores, models)
+    if filled:                                  # no item-store left unplanned because the chosen model skipped it
+        parts = [f"{n} item-store{'s' if n > 1 else ''} use{'' if n > 1 else 's'} {m}" for m, n in filled.items()]
+        why += f"; {' and '.join(parts)} (no forecast from {used})"
     weekly = (future.groupby(["item_id", "store_id", "model"]).forecast_units.mean() * 7).round(2) \
         .rename("weekly").reset_index()
-    return Forecasts(used, why, plan_rows, listed.reset_index(drop=True), weekly)
+    return Forecasts(used, why, plan_rows, listed.reset_index(drop=True), weekly, filled)
+
+
+def _fill(future: pd.DataFrame, used: str, scores: pd.DataFrame, models: list[str]) -> tuple[pd.DataFrame, dict]:
+    """The chosen model's rows, plus, for each item-store it has no forecast for, the rows of the next-ranked model
+    that has one (lowest backtest error first, then unscored uploads, then the 28-day average, then the naive)."""
+    cols = [*KEY[:2], "date", "forecast_units"]
+    plan = future[future.model == used][cols]
+    keys = lambda d: list(zip(d.item_id.astype(str), d.store_id.astype(str)))   # noqa: E731
+    have, want = set(keys(plan)), set(keys(future))
+    if not want - have:
+        return plan.reset_index(drop=True), {}
+    ranked = list(scores.dropna(subset=["wape"]).sort_values("wape").model) if len(scores) else []
+    order = [m for m in dict.fromkeys(ranked + [m for m in models if m not in BASELINES] + [MA, NAIVE])
+             if m != used and m in models]
+    out, filled = [plan], {}
+    for m in order:
+        gap = want - have
+        if not gap:
+            break
+        rows = future[future.model == m]
+        rows = rows[pd.Series(keys(rows), index=rows.index, dtype=object).isin(gap)] if len(rows) else rows
+        if len(rows):
+            got = set(keys(rows))
+            filled[m] = len(got)
+            have |= got
+            out.append(rows[cols])
+    return pd.concat(out, ignore_index=True), filled
 
 
 def annotate(df: pd.DataFrame, fx: Forecasts) -> pd.DataFrame:

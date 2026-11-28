@@ -8,7 +8,7 @@ import { FilesCard, type FileCard } from "@/components/files";
 import { AddSupplierMessage, Direction, INTENT_TONE, ReplyView, ThreadView, type InCard } from "@/components/inbox-views";
 import { Button, Card, IconTile, Pill, STATUS_TONE, Spinner } from "@/components/ui";
 import { Why } from "@/components/why";
-import { ago, agoText, fetcher, post, type Card as CardT, type Explain, type Me } from "@/lib/api";
+import { ago, agoText, fetcher, post, type Card as CardT, type Explain, type Me, approveMany } from "@/lib/api";
 
 type Mailbox = { mode: string; address: string | null; every_s: number; checked_at: string | null; error: string | null; read: number };
 type Gate = { why: string; who: string; next: string };
@@ -26,7 +26,7 @@ const TABS = [["needs", "Needs you"], ["waiting", "Waiting"], ["done", "Done"], 
 const ASK: Record<Ask, [string, "green" | "blue" | "gray"]> = { approve: ["Approve", "green"], answer: ["Answer", "blue"], fyi: ["FYI", "gray"] };
 const KIND_PLURAL: Record<string, string> = { transfer: "transfers", store_arrival: "store notices", store_update: "store notices", doc_request: "document requests" };
 
-function MessageView({ id, similar, onChanged, openOrder }: { id: number; similar: number[]; onChanged: () => void; openOrder: (po: number) => void }) {
+function MessageView({ id, similar, onChanged, openOrder }: { id: number; similar: { id: number; status: string }[]; onChanged: () => void; openOrder: (po: number) => void }) {
   const { data: me } = useSWR<Me>("/me", fetcher);
   const { data: d, mutate } = useSWR<Detail>(`/messages/${id}`, fetcher);
   const [edit, setEdit] = useState(false);
@@ -51,7 +51,7 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
     setBusy(true);
     setMsg(null);
     try {
-      const r = await post<{ label?: string; status: string }>(`/messages/${id}/${path}`, body);
+      const r = await post<{ label?: string; status: string }>(`/messages/${id}/${path}`, { ...body, expect: d?.status });
       setMsg({ ok: true, text: r.label ?? (r.status === "rejected" ? "Rejected" : "Returned to the operator") });
       setAsk(null);
       mutate();
@@ -66,7 +66,7 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
     setBusy(true);
     setMsg(null);
     try {
-      const r = await post<{ ok: boolean; note: string }>(`/messages/${id}/redraft`, { instruction: comment });
+      const r = await post<{ ok: boolean; note: string }>(`/messages/${id}/redraft`, { instruction: comment, expect: d?.status });
       setMsg({ ok: r.ok, text: r.note });
       if (r.ok) { setComment(""); setAsk(null); setEdit(false); mutate(); }
     } catch (e) {
@@ -79,8 +79,8 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
     if (!sure) { setSure(true); return; }
     setBusy(true);
     try {
-      for (const x of [id, ...similar]) await post(`/messages/${x}/approve`, {});
-      setMsg({ ok: true, text: `Approved all ${similar.length + 1}.` });
+      const r = await approveMany([{ id, status: d!.status }, ...similar]);
+      setMsg({ ok: r.failed.length === 0, text: r.text });
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     } finally {
@@ -228,7 +228,7 @@ export default function InboxPage() {
   const cur = list.data?.items.find((i) => i.type === "message" && current?.kind === "message" && i.id === current.id);
   const similar = tab === "needs" && cur && cur.type === "message" && KIND_PLURAL[cur.kind]
     ? list.data!.items.filter((i) => i.type === "message" && i.kind === cur.kind && i.id !== cur.id && i.run_id === cur.run_id)
-      .map((i) => i.id) : [];
+      .map((i) => ({ id: i.id, status: i.status })) : [];
 
   function go(next: Sel, keepBack = false) {
     setBack(keepBack ? current : null);

@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Paperclip, Quote } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
-import { agoText, api, fetcher, post } from "@/lib/api";
+import { agoText, api, approveMany, fetcher, post } from "@/lib/api";
 import { FilesCard, type FileCard } from "./files";
 import { Button, Card, Modal, Pill, STATUS_TONE, Spinner } from "./ui";
 
@@ -14,7 +14,7 @@ export type InCard = {
   status: "needs" | "handled" | "unmatched"; status_label: string; follow_ups: number; open: number;
 };
 type FollowUp = { id: number; kind: string; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string;
-  can_approve?: boolean };
+  can_approve?: boolean; held?: boolean };
 type ReplyDetail = InCard & {
   subject: string; body: string; method: string; changes: { item_id: string; units: number }[]; follow: FollowUp[];
   files: FileCard[]; po_value: string | null; po_supplier_status: string | null;
@@ -48,18 +48,24 @@ function Step({ tone, children }: { tone: "green" | "blue" | "amber" | "gray"; c
 /** The supplier asked something: the person writes one line, it goes into the drafted reply, and it is sent. */
 function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onDone: () => void }) {
   const { data: m, mutate } = useSWR<Msg>(`/messages/${id}`, fetcher);
-  const [text, setText] = useState("");
+  const [text, setText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   if (!m) return null;
   if (!m.actions.includes("approve")) return null;
+  // the part a person writes: the [ANSWER] placeholder, or (once returned) the paragraph after the greeting and thanks
+  const paras = m.opening.split("\n\n");
+  const placeholder = /\[ANSWER[^\]]*\]/.test(m.opening);
+  const at = placeholder ? -1 : Math.max(paras.length - 1, 0);
+  const value = text ?? (placeholder ? "" : paras[at] ?? "");
   async function send() {
     if (!m) return;
     setBusy(true);
     setMsg(null);
     try {
-      const opening = m.opening.replace(/\[ANSWER[^\]]*\]/, text.trim());
-      const r = await post<{ label?: string }>(`/messages/${id}/approve`, { subject: m.subject, opening, closing: m.closing });
+      const opening = placeholder ? m.opening.replace(/\[ANSWER[^\]]*\]/, value.trim())
+        : paras.map((p, i) => (i === at ? value.trim() : p)).join("\n\n");
+      const r = await post<{ label?: string }>(`/messages/${id}/approve`, { subject: m.subject, opening, closing: m.closing, expect: m.status });
       setMsg({ ok: true, text: r.label ?? "Sent" });
       mutate();
       onDone();
@@ -73,7 +79,7 @@ function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onD
     setBusy(true);
     setMsg(null);
     try {
-      await post(`/messages/${id}/reject`, { comment: "No reply needed" });
+      await post(`/messages/${id}/reject`, { comment: "No reply needed", expect: m?.status });
       setMsg({ ok: true, text: "No reply sent" });
       mutate();
       onDone();
@@ -91,11 +97,11 @@ function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onD
         <div className="mt-3 text-[13.5px] text-brand-700 flex items-center gap-1.5"><Check className="size-4" />{msg.text}</div>
       ) : (
         <>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="e.g. Yes, ship the 48 now and the rest on 5 April."
+          <textarea value={value} onChange={(e) => setText(e.target.value)} rows={3} placeholder="e.g. Yes, ship the 48 now and the rest on 5 April."
             className="mt-2 w-full rounded-xl border border-line px-4 py-3 text-[14px] outline-none focus:border-brand-500" />
           {msg && <div className="text-[13px] text-risk-700 mt-1">{msg.text}</div>}
           <div className="flex items-center gap-2 mt-2">
-            <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={send}>Send</Button>
+            <Button variant="primary" loading={busy} disabled={!value.trim()} onClick={send}>Send</Button>
             <Button disabled={busy} onClick={noReply}>No reply needed</Button>
           </div>
         </>
@@ -116,16 +122,15 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
   const sent = d.follow.filter((f) => f.status === "sent").length;
   const others = d.follow.filter((f) => f !== answer);
   const ready = others.filter((f) => f.can_approve && f.kind !== "supplier_answer");
+  const anyHeld = others.some((f) => f.held);
   async function approveAll() {
     if (!sure) { setSure(true); return; }
     setBusy(true);
     setNote("");
-    let ok = 0;
     try {
-      for (const f of ready) { await post(`/messages/${f.id}/approve`, {}); ok += 1; }
-      setNote(`${ok} approved`);
+      setNote((await approveMany(ready.map((f) => ({ id: f.id, status: f.status })))).text);
     } catch (e) {
-      setNote(`${ok} approved; then: ${(e as Error).message}`);
+      setNote((e as Error).message);
     } finally {
       setBusy(false);
       setSure(false);
@@ -170,7 +175,7 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
         <div className="flex items-center gap-2 mb-2">
           <div className="text-[12px] text-mute flex-1">What I did</div>
           {note && <span className="text-[12.5px] text-mute">{note}</span>}
-          {ready.length > 1 && (
+          {ready.length > 1 && !anyHeld && (
             <Button variant={sure ? "dark" : "primary"} loading={busy} onClick={approveAll}>
               {sure ? `Confirm: approve ${ready.length}` : `Approve all ${ready.length}`}
             </Button>
@@ -178,10 +183,13 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
         </div>
         {!others.length && <div className="text-mute">Updated the order&apos;s status; nothing else was needed.</div>}
         {others.map((f) => (
-          <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left flex items-center gap-2 py-1 hover:text-brand-700">
-            {f.status === "sent" ? <Check className="size-4 text-brand-600 shrink-0" /> : <span className="size-4 rounded-full border-2 border-warn-700/50 shrink-0" />}
-            <span className="flex-1 min-w-0 truncate">{f.title} <span className="text-mute">· {f.counterpart}</span></span>
-            <Pill tone={STATUS_TONE[f.status] ?? "gray"}>{f.status_label}</Pill>
+          <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left py-1 hover:text-brand-700">
+            <span className="flex items-center gap-2">
+              {f.status === "sent" ? <Check className="size-4 text-brand-600 shrink-0" /> : <span className="size-4 rounded-full border-2 border-warn-700/50 shrink-0" />}
+              <span className="flex-1 min-w-0 truncate">{f.title} <span className="text-mute">· {f.counterpart}</span></span>
+              <Pill tone={STATUS_TONE[f.status] ?? "gray"}>{f.status_label}</Pill>
+            </span>
+            {f.held && f.why && <span className="block pl-6 text-[12.5px] text-warn-700 leading-5">{f.why}</span>}
           </button>
         ))}
       </Card>

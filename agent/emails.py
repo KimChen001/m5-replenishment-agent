@@ -322,7 +322,7 @@ def seq(text: str) -> list[str]:
     return [n if "-" in n else (n.replace(",", "").rstrip(".").lstrip("0") or "0") for n in NUM.findall(text or "")]
 
 
-ID_TOKEN = re.compile(r"\b[A-Za-z]+[-_][\w-]*\d\b")        # CA_2, FOODS_2_029, PO-2016-03-31-SUP-A-2
+ID_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]+[-_][A-Za-z0-9_-]*\d(?![A-Za-z0-9_])")   # also next to 中文        # CA_2, FOODS_2_029, PO-2016-03-31-SUP-A-2
 QTY_WORDS = re.compile(
     r"\b(?:one (?:more|extra|additional)|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"

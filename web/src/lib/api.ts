@@ -41,6 +41,31 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
 export const fetcher = <T,>(path: string) => api<T>(path);
 export const post = <T,>(path: string, body?: unknown) =>
   api<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+const DONE: Record<string, string> = { sent: "sent", pending_manager: "to the line manager", approved_waiting: "wait for their order" };
+
+/** Approve several items with the status each was seen in. Items someone else just handled are skipped, not errors.
+ *  Returns one line ("3 sent, 4 to the line manager, 1 already handled") and the errors that stopped an item. */
+export async function approveMany(items: { id: number; status: string }[]): Promise<{ text: string; failed: string[] }> {
+  const n: Record<string, number> = {};
+  let handled = 0;
+  const failed: string[] = [];
+  for (const it of items) {
+    try {
+      const r = await post<{ status: string; label?: string }>(`/messages/${it.id}/approve`, { expect: it.status });
+      const k = DONE[r.status] ?? (r.label ?? r.status).toLowerCase();
+      n[k] = (n[k] ?? 0) + 1;
+    } catch (e) {
+      const m = (e as Error).message;
+      if (m.startsWith("This just changed")) handled += 1;
+      else failed.push(m);
+    }
+  }
+  const parts = Object.entries(n).map(([k, v]) => `${v} ${k}`);
+  if (handled) parts.push(`${handled} already handled`);
+  if (failed.length) parts.push(`${failed.length} not sent: ${failed[0]}`);
+  return { text: parts.join(", ") || "Nothing to approve", failed };
+}
+
 export const put = <T,>(path: string, body?: unknown) =>
   api<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}) });
 

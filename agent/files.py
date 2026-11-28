@@ -86,7 +86,15 @@ def read_text(name: str, mime: str, data: bytes) -> tuple[str | None, str]:
             text = "\n\n".join(f"Sheet {k}:\n{d.head(80).to_string(index=False)}" for k, d in sheets.items())
             return text[:TEXT_LIMIT], f"read: {rows} row(s) in {len(sheets)} sheet(s)"
         if n.endswith(".csv"):
-            d = pd.read_csv(io.BytesIO(data))
+            d = None
+            for enc in ("utf-8-sig", "gb18030", "big5"):       # Chinese ERP exports are often GBK or Big5
+                try:
+                    d = pd.read_csv(io.BytesIO(data), encoding=enc)
+                    break
+                except (UnicodeDecodeError, ValueError):
+                    continue
+            if d is None:
+                return None, "couldn't read this CSV's text encoding"
             return d.head(80).to_string(index=False)[:TEXT_LIMIT], f"read: {len(d)} row(s)"
         if n.endswith(".pdf") or mime == "application/pdf":
             from pypdf import PdfReader
@@ -96,7 +104,12 @@ def read_text(name: str, mime: str, data: bytes) -> tuple[str | None, str]:
                 return None, "scanned PDF: kept for a person to look at (no OCR)"
             return text[:TEXT_LIMIT], f"read: {len(pdf.pages)} page(s) of text"
         if n.endswith((".txt", ".eml")) or (mime or "").startswith("text/"):
-            return data.decode("utf-8", "replace")[:TEXT_LIMIT], "read"
+            for enc in ("utf-8", "gb18030", "big5"):
+                try:
+                    return data.decode(enc)[:TEXT_LIMIT], "read"
+                except UnicodeDecodeError:
+                    continue
+            return data.decode("utf-8", "replace")[:TEXT_LIMIT], "read (some characters unreadable)"
         if (mime or "").startswith("image/") or n.endswith((".png", ".jpg", ".jpeg", ".heic", ".gif")):
             return None, "image: kept for a person to look at (no OCR)"
     except Exception as e:

@@ -1,19 +1,19 @@
 # Evaluation report
 
-Generated 2026-11-27 17:25 with LLM `claude-sonnet-5-5`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
+Generated 2026-11-27 22:23 with LLM `claude-sonnet-5-5`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
 
 ## 1. Field matching
 
 20 workbooks built from the demo data with sheets and columns renamed from realistic variants (English synonyms, abbreviations, Chinese headers, lead time in weeks), shuffled column order, extra columns, and in every seventh workbook a required column removed. The answer key says which column each field should map to.
 
 - rules only: 4 s
-- rules + LLM: 30 s
+- rules + LLM: 29 s
 
 Share of field decisions (each workbook has 29 fields plus one unit check):
 
 | Mode | right, automatic | right, needs confirm | absent, flagged | missed, sent to reviewer | wrong, caught by review | WRONG, silent |
 |---|---:|---:|---:|---:|---:|---:|
-| rules + LLM | 90.6% | 3.5% | 0.3% | 5.6% | 0.0% | 0.0% |
+| rules + LLM | 90.7% | 3.2% | 0.3% | 5.7% | 0.0% | 0.0% |
 | rules only | 84.1% | 0.0% | 0.3% | 15.6% | 0.0% | 0.0% |
 
 Right without any human step = 'right, automatic'. Everything except 'WRONG, silent' is either right or put in front of the reviewer before the agent runs.

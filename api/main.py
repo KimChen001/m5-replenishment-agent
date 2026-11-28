@@ -84,6 +84,7 @@ async def lifespan(_app):
             if not mailer.dry_run():
                 await asyncio.to_thread(poll_mailbox)
             await asyncio.sleep(max(every, 5))
+    store.unstick_sending()                                       # nothing stays stuck in 'sending' after a restart
     probe = asyncio.create_task(asyncio.to_thread(llm.probe))     # so the sidebar knows at once if the model is off
     task = asyncio.create_task(loop()) if every > 0 else None       # 0 = no polling (tests)
     yield
@@ -386,6 +387,7 @@ def run_trace(rid: str, user=Depends(current_user)):
                                                    "by": r.created_by, "at": r.created_at}})
 
 
+PLAN_INPUT_ERRORS = ("This stock count is from", "The forecast sheet runs from", "The forecast holds several models")
 DEMOS = {"sample": "dummy_data_filled.xlsx", "clean": "demo_clean.xlsx", "messy": "demo_messy.xlsx"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -609,7 +611,9 @@ def reply_detail(rid: int, user=Depends(current_user)):
     s = store.settings()
     follow = [{**brief.describe(r_, s), "status_label": STATUS.get(r_["status"], r_["status"]),
                "counterpart": counterpart(r_), "by_agent": r_.get("submitted_by") == "agent",
-               "can_approve": _can_approve(r_, user)}
+               "can_approve": _can_approve(r_, user),
+               "held": r_["status"] in ("draft", "returned")      # held back by the agent: a person reads it first
+                       and str(r_.get("comment") or "").startswith(("Held:", "Read by keyword rules"))}
               for r_ in m[m.id.isin(ids)].to_dict("records")]
     po_files = files.for_order(card["po_message_id"]) if card["po_message_id"] else files.for_reply(rid)
     po_row = m[m.id == card["po_message_id"]].iloc[0].to_dict() if card["po_message_id"] else None
@@ -726,11 +730,24 @@ class Decision(BaseModel):
     opening: str | None = None
     closing: str | None = None
     comment: str | None = None
+    expect: str | None = None          # the status the person saw; a different one means someone acted meanwhile
+
+
+def _seen(mid: int, expect: str | None) -> dict:
+    """The message as it is now: 404 if it doesn't exist, 409 if it changed since the person looked at it."""
+    try:
+        r = store.message(mid)
+    except TypeError:                  # no such row
+        raise HTTPException(404, "That item doesn't exist.")
+    if expect and r["status"] != expect:
+        raise HTTPException(409, f"This just changed: it is now {workflow.STATUS_WORD.get(r['status'], r['status'])}. "
+                                 "Look at it again before deciding.")
+    return r
 
 
 @app.post("/api/messages/{mid}/approve")
 def approve(mid: int, body: Decision, user=Depends(current_user)):
-    r = store.message(mid)
+    r = _seen(mid, body.expect)
     if r["status"] not in ("draft", "returned", "pending_manager"):
         raise HTTPException(400, f"This item is already {workflow.STATUS_WORD.get(r['status'], r['status'])}.")
     try:
@@ -750,10 +767,12 @@ def approve(mid: int, body: Decision, user=Depends(current_user)):
 
 class Redraft(BaseModel):
     instruction: str
+    expect: str | None = None
 
 
 @app.post("/api/messages/{mid}/redraft")
 def redraft(mid: int, body: Redraft, user=Depends(current_user)):
+    _seen(mid, body.expect)
     if not body.instruction.strip():
         raise HTTPException(400, "Say what to change.")
     try:
@@ -764,6 +783,7 @@ def redraft(mid: int, body: Redraft, user=Depends(current_user)):
 
 @app.post("/api/messages/{mid}/reject")
 def reject(mid: int, body: Decision, user=Depends(current_user)):
+    _seen(mid, body.expect)
     try:
         workflow.operator_reject(user, mid, body.comment or "")
     except NotAllowed as e:
@@ -773,6 +793,7 @@ def reject(mid: int, body: Decision, user=Depends(current_user)):
 
 @app.post("/api/messages/{mid}/return")
 def send_back(mid: int, body: Decision, user=Depends(current_user)):
+    _seen(mid, body.expect)
     if not (body.comment or "").strip():
         raise HTTPException(400, "Say what to change.")
     try:
@@ -852,6 +873,11 @@ def run(body: RunReq, user=Depends(current_user)):
                                  use_llm=llm.available(), mapping_stats=stats, intake={"ms": t_map["ms"]})
     except NotAllowed:
         raise
+    except ValueError as e:
+        if str(e).startswith(PLAN_INPUT_ERRORS):  # the agent's own check, already in plain words: show it whole
+            raise HTTPException(400, f"{e} Nothing was saved.")
+        raise HTTPException(400, f"The plan could not be made from this file ({type(e).__name__}: {str(e)[:140]}). "
+                                 "Check the sheets against the template; nothing was saved.")
     except Exception as e:
         raise HTTPException(400, f"The plan could not be made from this file ({type(e).__name__}: {str(e)[:140]}). "
                                  "Check the sheets against the template; nothing was saved.")

@@ -9,7 +9,7 @@ import pandas as pd
 
 from agent import forecasts, store
 
-ORDER = {"CRITICAL": 0, "REORDER": 1, "OVERSTOCK": 2, "OK": 3, "NO DATA": 4}
+ORDER = {"CRITICAL": 0, "REORDER": 1, "NO DATA": 2, "OVERSTOCK": 3, "OK": 4}   # an unplanned row is never hidden at the end
 STATES = {"CA": "California", "TX": "Texas", "WI": "Wisconsin"}
 
 

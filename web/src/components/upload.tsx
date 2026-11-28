@@ -134,7 +134,6 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
           </div>
         </div>
       )}
-      {!map && err && <div className="text-[13px] text-risk-700 mt-3">{err}</div>}
     </Modal>
   );
 }
