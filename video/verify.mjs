@@ -1,0 +1,21 @@
+import { launch } from "./cdp.mjs";
+import { serve } from "./serve.mjs";
+import { writeFileSync } from "node:fs";
+const file = process.argv[2] || "out/pipeline_test.mp4", at = Number(process.argv[3] || 1.5);
+const srv = await serve(process.cwd(), 8768);
+const c = await launch({ port: 9336 });
+await c.send("Page.enable");
+await c.send("Page.navigate", { url: "http://127.0.0.1:8768/blank.html" });
+await new Promise((r) => setTimeout(r, 500));
+const r = await c.evaluate(`(async () => {
+  const v = document.createElement("video"); v.muted = true; v.src = "/${file}";
+  await new Promise((ok, bad) => { v.onloadeddata = ok; v.onerror = () => bad(new Error("decode error " + (v.error && v.error.code))); });
+  v.currentTime = ${at}; await new Promise((ok) => v.onseeked = ok); await new Promise((ok) => setTimeout(ok, 600));
+  const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
+  const cv = document.createElement("canvas"); cv.width = 960; cv.height = 540;
+  cv.getContext("2d").drawImage(v, 0, 0, 960, 540);
+  return { w: v.videoWidth, h: v.videoHeight, dur: v.duration, png: cv.toDataURL("image/png") };
+})()`);
+writeFileSync("out/verify.png", Buffer.from(r.png.split(",")[1], "base64"));
+console.log({ w: r.w, h: r.h, dur: r.dur });
+c.close(); srv.close();

@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Replenish video composition</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=block" rel="stylesheet">
+<style>html,body{margin:0;background:#0b1410}canvas{display:block;width:100vw}</style>
+</head><body>
+<canvas id="c" width="3840" height="2160"></canvas>
+<script src="mp4mux.js"></script>
+<script src="scenes.js"></script>
+<script>
+// Engine: every frame is drawn from time t alone (deterministic), so a render is the same every time.
+const W = 3840, H = 2160, FPS = 60;
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d", { alpha: false });
+
+function drawFrame(t) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  window.SCENES.render(ctx, t, W, H);
+}
+
+window.COMP_READY = (async () => {
+  await document.fonts.load("600 40px 'Space Grotesk'");
+  await document.fonts.load("500 40px Inter");
+  await document.fonts.ready;
+  if (window.SCENES.load) await window.SCENES.load();
+})();
+
+window.renderStill = async (t, scale = 0.5) => {
+  drawFrame(t);
+  if (scale === 1) return canvas.toDataURL("image/png");
+  const s = document.createElement("canvas"); s.width = W * scale; s.height = H * scale;
+  s.getContext("2d").drawImage(canvas, 0, 0, s.width, s.height);
+  return s.toDataURL("image/png");
+};
+
+window.renderVideo = async (from, to, name) => {
+  const mux = new Mp4Muxer({ width: W, height: H, fps: FPS });
+  let err = null;
+  const encoder = new VideoEncoder({ output: (chunk, meta) => mux.add(chunk, meta), error: (e) => { err = e; } });
+  encoder.configure({ codec: "avc1.640034", width: W, height: H, framerate: FPS, bitrate: 80e6,
+                      bitrateMode: "variable", latencyMode: "quality", hardwareAcceleration: "prefer-hardware",
+                      avc: { format: "avc" } });
+  const n = Math.round((to - from) * FPS);
+  for (let i = 0; i < n; i++) {
+    if (err) throw err;
+    drawFrame(from + i / FPS);
+    const bmp = await createImageBitmap(canvas);      // a snapshot of what was just drawn (the canvas itself may lag)
+    const frame = new VideoFrame(bmp, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
+    encoder.encode(frame, { keyFrame: i % (FPS * 2) === 0 });
+    frame.close(); bmp.close();
+    while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 2));
+    if (i % 600 === 0) console.log(`frame ${i}/${n}`);
+  }
+  await encoder.flush();
+  if (err) throw err;
+  const blob = mux.finish();
+  const r = await fetch(`/save?name=${encodeURIComponent(name)}`, { method: "POST", body: blob });
+  return `${name}: ${n} frames, ${(blob.size / 1e6).toFixed(1)} MB, save ${r.status}`;
+};
+</script>
+</body></html>

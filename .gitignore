@@ -9,3 +9,8 @@ data/.app_secret
 web/scripts/__pycache__/
 data/.mail.json
 data/files/
+
+# video renders
+video/out/
+video/shots/
+video/blank.html

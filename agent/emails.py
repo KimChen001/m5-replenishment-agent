@@ -358,7 +358,10 @@ def units_changed(old_text: str, new_text: str) -> list[str]:
     was = {}
     for n, w in unit_pairs(old_text):
         was.setdefault(n, set()).add(w)
-    return [f"{n} {w}" for n, w in unit_pairs(new_text) if n in was and w not in was[n]]
+    shown = {}                                  # the words as the person wrote them ("3804 cases", not "3804 case")
+    for n, w in _PAIR.findall(new_text or ""):
+        shown.setdefault((n.replace(",", ""), (w or "").lower().rstrip("s")), f"{n} {w}")
+    return [shown.get((n, w), f"{n} {w}") for n, w in unit_pairs(new_text) if n in was and w not in was[n]]
 
 
 def edited_numbers_ok(old: dict, new: dict, table_text: str = "", extra: set | None = None,

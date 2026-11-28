@@ -1001,9 +1001,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     if was_confirm and cls["new_date"] and cls["new_date"] > str(facts["delivery_by"])[:10]:
         cls["intent"] = "delay"                   # later than the order's last date: a delay, whatever the words
     named = set(re.findall(r"(?<![A-Za-z0-9_])[A-Z]{2}_\d+(?![0-9_])", reading["body"])) & set(stores_)
-    applies = cls.get("applies_to") or "all"
-    if isinstance(applies, list):
-        named |= {str(x) for x in applies} & set(stores_)
+    applies = cls.get("applies_to") or "all"       # stores count as named only when the reply itself names them
     items_named = set(re.findall(r"(?<![A-Za-z0-9_])[A-Z]+_\d+_\d+(?![0-9_])", reading["body"])) & set(lines.item_id)
     partial = (bool(named) and len(named) < len(stores_)) or applies == "partial" or (
         cls["intent"] in ("delay", "confirmed") and bool(items_named) and len(items_named) < lines.item_id.nunique())
