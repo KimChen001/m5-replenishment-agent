@@ -192,8 +192,11 @@ def describe(r: dict, s: dict | None = None) -> dict:
                  value=money(f.get("excess_value", 0)), rank=float(f.get("excess_value", 0)) / 10,
                  why=f"Stock above {float(f.get('weeks') or 26):g} weeks of supply ties up this much at cost.")
     elif k == "supplier_answer" and f.get("notice_reply"):
-        c.update(icon="chat", title=f"{f.get('store')} replied to the delivery notice", rank=1e9,
-                 why=f"{f.get('summary', '')} Nothing in the order changed: decide, then answer or choose No reply needed.")
+        c.update(icon="chat", title=f"{f.get('store')} replied to the {f.get('notice') or 'delivery notice'}", rank=1e9,
+                 why=f"{f.get('summary', '')}"
+                     + (" An approval by email doesn't send anything: the manager approves in the app."
+                        if f.get("role") == "manager" else "")
+                     + " Nothing in the order changed: decide, then answer or choose No reply needed.")
     elif k == "supplier_answer" and f.get("check_only"):
         c.update(icon="chat", title=f"Check {f.get('supplier')}'s reply", rank=1e9,
                  why=f"They wrote: “{' '.join(str(f.get('question', '')).split())[:160]}” I couldn't read it reliably. "

@@ -6,3 +6,5 @@ openai==3.24.0
 fastapi==0.120.4
 uvicorn==0.38.0
 python-multipart==0.0.20
+pyarrow==25.0.1
+pypdf==6.19.0

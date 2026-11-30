@@ -1366,14 +1366,24 @@ def _summarise_answer(body: str, notice: dict, who: str) -> str | None:
     return text[:300]
 
 
+NOTICE_NOUN = {"store_update": "delivery notice", "store_arrival": "delivery notice", "supplier_issue": "note on {po}",
+               "escalation": "daily summary", "transfer": "transfer request", "overstock_plan": "overstock plan"}
+
+
 def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, pos_sent, atts: list, read: list,
                       use_llm: bool = True) -> dict:
     """Someone we notified (usually a store) answers the notice. It is not the supplier speaking, so nothing in the
     order changes by itself: the agent says in one line what they wrote and drafts an answer for a person to finish."""
     f = _facts(n)
+    role = str(n.get("recipient_role") or "store_team")
     who = str(f.get("store") or n.get("to_name") or n.get("to_addr") or "The recipient")
-    po = pos_sent[pos_sent.ref == n.get("depends_on")] if n.get("depends_on") and len(pos_sent) else pos_sent.iloc[0:0]
+    dep = n.get("depends_on")                     # "PO-…-SUP-A/issue" is about that order
+    dep = dep if isinstance(dep, str) and dep else str(n.get("ref") or "").split("/")[0]
+    po = pos_sent[pos_sent.ref == dep] if dep and len(pos_sent) else pos_sent.iloc[0:0]
     link = po.sort_values("sent_at").iloc[-1].to_dict() if len(po) else n
+    noun = NOTICE_NOUN.get(str(n.get("kind")), "email").format(po=link.get("ref") or "the order")
+    by_mail = (" An approval by email doesn't send anything: the manager approves in the app."
+               if role == "manager" else "")
     body = " ".join((reading.get("body") or "").split())
     summary = _summarise_answer(body, n, who) if use_llm else None
     method = "llm" if summary else "rules"
@@ -1382,13 +1392,14 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
         kind="supplier_answer", ref=f"{n['ref']}/answer", recipient_role=n.get("recipient_role") or "store_team",
         to_addr=n["to_addr"], to_name=n["to_name"], subject=f"Re: {n['subject']}", table_html="", table_text="",
         facts={"po_id": link.get("ref"), "store": who, "notice_reply": True, "check_only": True, "summary": summary,
-               "question": body[:300]},
-        opening=(f"Dear {n['to_name']},\n\nThank you for your reply about the delivery notice.\n\n"
+               "question": body[:300], "notice": noun, "role": role},
+        opening=(f"Dear {n['to_name']},\n\nThank you for your reply about the {noun}.\n\n"
                  "[ANSWER: read what they wrote and write the reply here, or choose No reply needed]"),
         closing="Kind regards,\nReplenishment team"), False)
     _thread(aid, n)
-    store.update_message(aid, comment=f"From {who}, answering our notice (not the supplier): nothing in the order "
-                                      "changed. Decide whether the order or a transfer should change, then answer.")
+    store.update_message(aid, comment=f"From {who}, answering our {noun} (not the supplier): nothing in the order "
+                                      "changed." + (by_mail or " Decide whether the order or a transfer should change, "
+                                                    "then answer."))
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                           body=reply.get("body"), email_message_id=reply.get("email_message_id"),
                           matched_message=int(link["id"]), intent="store_reply", summary=summary, method=method,

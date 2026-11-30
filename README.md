@@ -80,9 +80,12 @@ Store delivery notices wait until their purchase order has been sent. Every acti
 
 ```bash
 python -m pip install -r requirements.txt
-uvicorn api.main:app --port 8000          # API over agent/
+cp .env.example .env                      # set DEMO_OPERATOR_PASSWORD, DEMO_MANAGER_PASSWORD, DEMO_ADMIN_PASSWORD (+ LLM_API_KEY)
+uvicorn api.main:app --port 8000          # API over agent/; makes the operator, manager and admin accounts on first start
 cd web && npm install && npm run dev      # http://localhost:3000, forwards /api to the API
 ```
+
+Sign in as `operator`, `manager` or `admin` with the passwords from `.env` (or create accounts with `python seed_users.py`), then click **Try it with the sample data** on Home. Until a mailbox is connected (Settings → Email), emails are written to `outbox/` instead of being sent.
 
 Three pages for daily use: **Home** (upload the week's Excel; what the agent did on its own; what needs you, one click each; ask the agent), **Inbox** (one list: needs you / waiting / done; supplier replies show what they wrote, the order's original files and what the agent did), **Settings** (what the agent may do alone, who approves what, email, original files, planning, team). Under *Advanced*: **How it ran** (sub-agents, rules and human checkpoints), **Insights**, **Data** (SKUs with M5 history and forecast, stores, suppliers). The Streamlit app (`app.py`) is kept as a fallback.
 

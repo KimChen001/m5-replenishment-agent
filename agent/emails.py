@@ -232,7 +232,8 @@ def escalation_text(name: str, f: dict) -> tuple[str, str]:
                 f"{_pl(f['transfer_mails'], 'store-to-store transfer request')}.")
     opening += (f" After the operator's review, {f['need_approval']} will need your approval: "
                 f"{_pl(f['orders_over'], 'order')} over the limit, {_pl(f['transfer_mails'], 'transfer request')}"
-                + (" and the overstock plan" if f.get("overstock_plan") else "") + "."
+                + (" and the overstock plan" if f.get("overstock_plan") else "") + ". You approve them in the "
+                "replenishment app under Needs you; a reply to this email doesn't approve anything."
                 if f.get("need_approval") else " None of it needs your approval.")
     return subject, opening
 

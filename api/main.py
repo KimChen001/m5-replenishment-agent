@@ -447,6 +447,16 @@ ROLE_TO = {"supplier": "Supplier", "store_team": "Store", "manager": "Line manag
 INTENT = {"confirmed": "Confirmed", "delay": "Delivery delayed", "quantity_change": "Ships less",
           "cannot_supply": "Cannot supply", "question": "Asked a question", "other": "Replied", "unmatched": "Not matched",
           "store_reply": "Store replied"}
+REPLIED = {"store_team": "Store replied", "manager": "Manager replied", "merchandising": "Merchandising replied"}
+
+
+def intent_label(x: dict, msgs: pd.DataFrame) -> str:
+    """What the reply was, in a word or two; a reply to one of our notices says who answered."""
+    if x.get("intent") == "store_reply":
+        ids = json.loads(x.get("actions") or "[]")
+        fu = msgs[msgs.id.isin(ids)] if len(msgs) else msgs
+        return REPLIED.get(str(fu.iloc[0].recipient_role) if len(fu) else "", "Replied")
+    return INTENT.get(x.get("intent"), x.get("intent"))
 
 
 def counterpart(r: dict) -> str:
@@ -478,7 +488,7 @@ def _reply_card(x: dict, msgs: pd.DataFrame) -> dict:
             "supplier": (counterpart(fu.iloc[0].to_dict()) if x.get("intent") == "store_reply" and len(fu)
                          else f.get("supplier") or x.get("from_addr")),
             "po": po_row["ref"] if po_row else None, "po_message_id": int(po_row["id"]) if po_row else None,
-            "intent": x.get("intent"), "intent_label": INTENT.get(x.get("intent"), x.get("intent")),
+            "intent": x.get("intent"), "intent_label": intent_label(x, msgs),
             "summary": x.get("summary"), "new_date": x.get("new_date"), "status": status, "status_label": label,
             "follow_ups": int(len(fu)), "open": int(len(open_))}
 
@@ -754,9 +764,11 @@ def thread(po_id: int, user=Depends(current_user)):
     placed = set()
     rs = r[r.matched_message == po_id].sort_values("id") if len(r) else r
     for x in (rs.to_dict("records") if len(rs) else []):
-        ev.append({"at": x["received_at"], "direction": "in", "label": "Supplier reply", "reply_id": int(x["id"]),
+        theirs = x.get("intent") == "store_reply"          # a store or the manager answering our notice
+        ev.append({"at": x["received_at"], "direction": "in", "label": "Reply to our notice" if theirs else "Supplier reply",
+                   "reply_id": int(x["id"]),
                    "title": x.get("summary") or "Supplier replied", "body": x.get("body"),
-                   "intent_label": INTENT.get(x.get("intent"), x.get("intent")),
+                   "intent_label": intent_label(x, m),
                    "to": f"From {x.get('from_addr')}", "status": "received", "status_label": "Received"})
         ids = json.loads(x.get("actions") or "[]")
         for y in m[m.id.isin(ids)].sort_values("id").to_dict("records"):
