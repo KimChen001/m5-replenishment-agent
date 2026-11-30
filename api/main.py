@@ -504,6 +504,8 @@ def intent_label(x: dict, msgs: pd.DataFrame) -> str:
     if x.get("intent") == "store_reply":
         ids = json.loads(x.get("actions") or "[]")
         fu = msgs[msgs.id.isin(ids)] if len(msgs) else msgs
+        if x.get("method") == "acknowledgement":
+            return "Acknowledged"
         return REPLIED.get(str(fu.iloc[0].recipient_role) if len(fu) else "", "Replied")
     return INTENT.get(x.get("intent"), x.get("intent"))
 

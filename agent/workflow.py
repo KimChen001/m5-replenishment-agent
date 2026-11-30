@@ -1420,6 +1420,16 @@ NOTICE_NOUN = {"store_update": "delivery notice", "store_arrival": "delivery not
                "escalation": "daily summary", "transfer": "transfer request", "overstock_plan": "overstock plan"}
 
 
+ACK = re.compile(r"^\W*(ok(ay)?|noted|thanks?|thank you|got it|received|will do|all good|perfect|great|confirmed|"
+                 r"收到|好的|谢谢|明白|了解|没问题)", re.I)
+NOT_ACK = re.compile(r"\?|？|can'?t|cannot|\bnot\b|\bno\b|unable|problem|issue|but\b|however|不|无法|没法|问题|但", re.I)
+
+
+def _acknowledges(body: str) -> bool:
+    """A short "Noted, thanks" / "收到，谢谢" with no question, no "can't" and no "but": nothing to answer."""
+    return bool(body) and len(body) <= 80 and bool(ACK.search(body)) and not NOT_ACK.search(body)
+
+
 def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, pos_sent, atts: list, read: list,
                       use_llm: bool = True) -> dict:
     """Someone we notified (usually a store) answers the notice. It is not the supplier speaking, so nothing in the
@@ -1444,6 +1454,16 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
     by_mail = (" An approval by email doesn't send anything: the manager approves in the app."
                if role == "manager" else "")
     body = " ".join((reading.get("body") or "").split())
+    if role == "store_team" and _acknowledges(body):   # "Noted, thanks": filed, nothing for anyone to answer
+        rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
+                              body=reply.get("body"), email_message_id=reply.get("email_message_id"),
+                              matched_message=int(link["id"]), intent="store_reply",
+                              summary=f"{who} acknowledged our {noun}: “{body[:120]}”",
+                              method="acknowledgement", actions="[]", changes="[]")
+        _keep_reply(reply, source, rid, int(link["id"]), atts, read, sender="store")
+        store.log(user, "store acknowledged a notice", message_id=int(n["id"]), run_id=int(n["run_id"]),
+                  detail=f"reply {rid} from {who}")
+        return {"reply_id": rid, "po": link.get("ref"), "intent": "store_reply", "summary": body[:120], "actions": []}
     summary = _summarise_answer(body, n, who) if use_llm else None
     method = "llm" if summary else "rules"
     summary = summary or f"{who} answered our notice: \u201c{body[:160]}\u201d"
