@@ -115,15 +115,15 @@ Sign in and click **Try it with the sample data** on Home (or **Run the sample**
 
 ## Evaluation
 
-`python eval/run_eval.py` writes [`eval/report.md`](eval/report.md). Latest run (DeepSeek `deepseek-chat`):
+`python eval/run_eval.py` writes [`eval/report.md`](eval/report.md). Latest run (30 Nov 2026, LLM `claude-sonnet-5-5`):
 
 | Test | Result |
 |---|---|
-| Field matching, 20 renamed workbooks (about 580 field decisions per mode) | Rules + LLM right without any human step 90%, rules only 83%; silent wrong matches 0% in both; the 2 workbooks missing a required column blocked in both modes |
-| Planning logic, 28 hand-checked scenarios (weeks of supply, EOQ / MOQ / gap, transfer vs buy, store lead times, on-order timing, forecast choice) | 28 of 28 |
-| Email wording, 48 drafts | LLM wording passed the number check 100% |
-| Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; blocked at upload after it |
-| Supplier replies, 27 labelled (incl. Chinese, replies with a shortfall, a new date and a question at once, and an injected instruction) | LLM everything right 100%; keyword rules 63% |
+| Field matching, 20 renamed workbooks (about 580 field decisions per mode) | Rules + LLM right without any human step 91%, rules only 84%; silent wrong matches 0% in both; the 2 workbooks missing a required column blocked in both modes |
+| Planning logic, 30 hand-checked scenarios (weeks of supply, EOQ / MOQ / gap, transfer vs buy, store lead times, on-order timing, forecast choice) | 30 of 30 |
+| Email wording, 45 drafts (24 routine store notices keep the template) | The 21 the LLM worded passed the number check 100% |
+| Instructions hidden in supplier names | Reached the draft in 3 of 6 before the fix; 0 of 6 now (blocked at upload) |
+| Supplier replies, 28 labelled (incl. Chinese, a delay without a date, replies with a shortfall, a new date and a question at once, and an injected instruction) | LLM everything right 100%; keyword rules (language model off) 86% |
 | Replay on what really sold, April 1-28, 2016 ([`eval/replay.md`](eval/replay.md)) | 30 items x 10 stores: doing nothing loses 2,662 units ($6,060); the plan with XGBoost M3 (the app's choice) loses 134 units ($414), ordering $11,901 plus $1,377 of transport; the cheaper baseline (28-day average) loses 161 units ($434) and orders $13,213; XGBoost M1 loses 389 units ($874) |
 
 The report also lists the problems the evaluation and end-to-end testing found and what changed, such as the LLM answering a supplier's question on the company's behalf (answers now need a person) and a mixed reply getting only one follow-up.
@@ -138,6 +138,7 @@ The report also lists the problems the evaluation and end-to-end testing found a
 - Edits and requested rewrites may only reuse numbers already in the draft or its table (a date is one number), so a quantity or date can't be swapped.
 - If the language model is unavailable (no credit, bad key), the app says so, supplier replies are read by keyword rules, and nothing they trigger is sent automatically.
 - A reply from an address other than the supplier's is kept for a person and changes nothing.
+- Mail and sign-in: a delivery date the supplier didn't write is never sent to the stores (a draft asks them for it); a reply written before its order went out (old mail after a reset) is skipped; an automatic reply is noted on the order but isn't an answer; after 5 wrong passwords each try waits 30 s; a workbook that unpacks to more than 400 MB is refused.
 - A test copy of the database (`APP_DB`) keeps its own outbox and original files, never the repo's.
 
 ## Limitations
