@@ -160,9 +160,14 @@ GONE = re.compile(r"discontinued|out of stock|no longer|cannot supply|can't supp
                   re.I)
 
 
-def _new_date(text: str, after: str | None) -> str | None:
+def _new_date(text: str, after: str | None, ours: set = frozenset()) -> str | None:
     """The date the supplier is moving to: the one after "to / until / instead of / 改为", else the last one;
-    never a date from a file name or one before the order was placed."""
+    never a date from a file name or one before the order was placed, nor one of our own order's dates that only
+    appears in an attached file (a supplier sending our order sheet back to confirm it)."""
+    main, sep, att = text.partition("[Attached file")
+    echo = {d for d in DATE_RE.findall(att) if d in ours and d not in main}
+    if echo:
+        text = main + sep + DATE_RE.sub(lambda x: "" if x.group(1) in echo else x.group(1), att)
     body = "\n".join(x for x in text.splitlines() if not x.startswith("[Attached file"))
     dates = [d for d in DATE_RE.findall(body) if not after or d > str(after)[:10]]
     ok = lambda d: not after or d > str(after)[:10]
@@ -183,7 +188,7 @@ def _new_date(text: str, after: str | None) -> str | None:
     return (rest or dates or [None])[-1]
 
 
-def rules(text: str, items: list[str] | None = None, after: str | None = None) -> dict:
+def rules(text: str, items: list[str] | None = None, after: str | None = None, ours: set = frozenset()) -> dict:
     t = text.lower()
     found = [(i, n) for rx in SHIP_ONLY for n, i in rx.findall(text)] + SHIP_ITEM_FIRST.findall(text)
     found += [(i, n) for n, i in SHIP_N_OF.findall(text)] + ITEM_TIMES.findall(text) + ZH_ONLY.findall(text)
@@ -195,7 +200,7 @@ def rules(text: str, items: list[str] | None = None, after: str | None = None) -
         if i.upper() not in seen and (not items or i.upper() in items):
             seen.add(i.upper())
             changes.append({"item_id": i.upper(), "units": int(n.replace(",", ""))})
-    nd = _new_date(text, after)
+    nd = _new_date(text, after, ours)
     if re.search(r"(?:cannot|can't|can not|unable to)\s+(?:deliver|ship|send)\s+(?:it\s+|them\s+)?(?:until|before|till|on|by)\b", t):
         intent = "delay"
     elif re.search(r"not confirmed|unconfirmed", t):
@@ -260,6 +265,12 @@ def stated(date: str, text: str) -> bool:
     return any(re.search(p, t) for p in pats)
 
 
+def _our_dates(f: dict) -> set:
+    """The delivery dates our own order already carries (its lines and its latest date)."""
+    lines = {str(x[3])[:10] for x in f.get("line_sig") or [] if len(x) > 3}
+    return (lines | {str(f.get("delivery_by") or "")[:10]}) - {""}
+
+
 def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = True) -> tuple[dict, str]:
     if use_llm and llm.available():
         try:
@@ -267,9 +278,10 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
                                                   "reply": body}, ensure_ascii=False, default=str))
             method = "llm"
         except Exception:
-            r, method = rules(body, po_items, po_facts.get("order_date")), "keyword rules (language model unavailable)"
+            r = rules(body, po_items, po_facts.get("order_date"), _our_dates(po_facts))
+            method = "keyword rules (language model unavailable)"
     else:
-        r, method = rules(body, po_items, po_facts.get("order_date")), "keyword rules"
+        r, method = rules(body, po_items, po_facts.get("order_date"), _our_dates(po_facts)), "keyword rules"
     intent = r.get("intent") if r.get("intent") in INTENTS else "other"
     nd = r.get("new_date")
     nd = str(pd.Timestamp(nd).date()) if nd and pd.notna(pd.to_datetime(nd, errors="coerce")) else None

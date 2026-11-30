@@ -558,6 +558,8 @@ def _renumber(m: dict, copy: dict, again: bool = False) -> str:
         opening = f"{greet}\n\nThis replaces the overstock list we sent earlier.\n\n{rest}"
     store.update_message(int(m["id"]), ref=new, subject=subject, opening=opening,
                          attachment_name=(m.get("attachment_name") or "").replace(old, new),
+                         **({"attachment": emails.retitle(m.get("attachment"), old, new)}
+                            if kind == "supplier_po" and m.get("attachment") is not None else {}),
                          facts=json.dumps(f, default=str), comment=note)
     if kind != "supplier_po":
         return note

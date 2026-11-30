@@ -70,10 +70,34 @@ def table(df: pd.DataFrame) -> tuple[str, str]:
     return html, df.to_string(index=False)
 
 
-def xlsx(df: pd.DataFrame) -> bytes:
+def xlsx(df: pd.DataFrame, sheet: str = "Sheet1", summary: dict | None = None) -> bytes:
+    """The lines on a sheet named after the order (kept a plain table, so a supplier can import it), and what the
+    email says around them on a second sheet."""
     buf = io.BytesIO()
-    safe = df.apply(lambda c: c.map(lambda v: "'" + v if isinstance(v, str) and v[:1] in "=+-@" else v))
-    safe.to_excel(buf, index=False)          # a cell starting with = + - @ stays text, never a live formula
+    safe = lambda d: d.apply(lambda c: c.map(lambda v: "'" + v if isinstance(v, str) and v[:1] in "=+-@" else v))  # noqa: E731
+    with pd.ExcelWriter(buf) as w:           # a cell starting with = + - @ stays text, never a live formula
+        safe(df).to_excel(w, index=False, sheet_name=str(sheet)[:31])
+        if summary:
+            safe(pd.DataFrame({"": list(summary), "Value": [str(v) for v in summary.values()]})).to_excel(
+                w, index=False, sheet_name="Summary")
+    return buf.getvalue()
+
+
+def retitle(data, old: str, new: str):
+    """The same order spreadsheet under the order's new number (a re-issued order)."""
+    if not isinstance(data, (bytes, bytearray, memoryview)) or not len(data):
+        return data
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(bytes(data)))
+    for ws in wb.worksheets:
+        if ws.title == old[:31]:
+            ws.title = new[:31]
+        for row in ws.iter_rows():
+            for c in row:
+                if c.value == old:
+                    c.value = new
+    buf = io.BytesIO()
+    wb.save(buf)
     return buf.getvalue()
 
 
@@ -112,7 +136,11 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             kind="supplier_po", ref=po.po_id, recipient_role="supplier", to_addr=po.supplier_email,
             to_name=facts["contact"], facts=facts, table_html=h1 + "<br>" + h2, table_text=t1 + "\n\n" + t2,
             attachment_name=f"{po.po_id}.xlsx", attachment=xlsx(t.assign(**{"Unit cost": g.unit_cost.values,
-                                                                              "Line value": g.order_value.values})),
+                                                                              "Line value": g.order_value.values}),
+                                                                 sheet=po.po_id, summary={
+                "Purchase order": po.po_id, "Supplier": po.supplier_name, "Units": int(po.units),
+                "Latest delivery": po.delivery_date, "Merchandise": money(po.merchandise),
+                "Order fee": money(po.order_fee), "Freight": money(po.freight), "Total": money(po.total)}),
             needs_manager=bool(po.needs_manager_approval),
             subject=f"Purchase order {po.po_id}: {int(po.units)} units, delivery by {po.delivery_date}",
             opening=(f"Dear {facts['contact']},\n\nPlease find below purchase order {po.po_id} for {int(po.units)} "
