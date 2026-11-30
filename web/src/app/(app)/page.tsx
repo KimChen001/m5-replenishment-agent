@@ -172,7 +172,7 @@ export default function HomePage() {
                 <div className="text-[13px] text-mute mt-1 flex items-center gap-2 flex-wrap">
                   <span className={clsx("size-1.5 rounded-full", data.auto_enabled ? "bg-brand-500" : "bg-warn-700")} />
                   {data.auto_enabled ? "Agent on" : <Link href="/settings" className="text-warn-700 font-medium">Automatic sending is off: everything waits for you</Link>}
-                  <span>· last run {agoText(data.run.at)} · stock count of {data.run.snapshot}</span>
+                  <span><span className="max-sm:hidden">· </span>last run {agoText(data.run.at)} · stock count of {data.run.snapshot}</span>
                 </div>
               )}
             </div>

@@ -694,7 +694,7 @@ items,supplier_id,Supplier,Supplier,"right, automatic",synonym,0.97,0,rules + LL
 items,unit_price,Sell Price,Sell Price,"right, automatic",synonym,0.97,0,rules + LLM,False,None
 items,unit_cost,Unit Cost,Unit Cost,"right, automatic",exact,1.0,0,rules + LLM,False,None
 items,case_pack,Case Size,Case Size,"right, automatic",synonym,0.97,0,rules + LLM,False,None
-items,moq,Min Qty,Min Qty,"right, automatic",llm,0.93,0,rules + LLM,False,None
+items,moq,Min Qty,Min Qty,"right, automatic",llm,0.9,0,rules + LLM,False,None
 items,lead_time_days,LT,LT,"right, automatic",synonym,0.97,0,rules + LLM,False,None
 items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.6,0,rules + LLM,False,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,0,rules + LLM,False,None
@@ -720,7 +720,7 @@ inventory,snapshot_date,Report Date,Report Date,"right, needs confirm",llm,0.75,
 inventory,lead_time_days,Store Lead Time,Store Lead Time,"right, automatic",contains,0.88,1,rules + LLM,False,None
 forecast,item_id,Item,Item,"right, automatic",synonym,0.97,1,rules + LLM,False,None
 forecast,store_id,门店,门店,"right, automatic",synonym,0.97,1,rules + LLM,False,None
-forecast,date,Period,Period,"right, automatic",llm,0.85,1,rules + LLM,False,None
+forecast,date,Period,Period,"right, automatic",llm,0.8,1,rules + LLM,False,None
 forecast,forecast_units,Predicted Units,Predicted Units,"right, automatic",synonym,0.97,1,rules + LLM,False,None
 forecast,error_sd,Error SD,Error SD,"right, automatic",exact,1.0,1,rules + LLM,False,None
 items,item_id,Item,Item,"right, automatic",synonym,0.97,1,rules + LLM,False,None
@@ -758,7 +758,7 @@ forecast,date,日期,日期,"right, automatic",synonym,0.97,2,rules + LLM,False,
 forecast,forecast_units,Predicted Units,Predicted Units,"right, automatic",synonym,0.97,2,rules + LLM,False,None
 forecast,error_sd,预测误差,预测误差,"right, automatic",synonym,0.97,2,rules + LLM,False,None
 items,item_id,商品编号,商品编号,"right, automatic",synonym,0.97,2,rules + LLM,False,None
-items,supplier_id,Source,Source,"right, needs confirm",llm,0.72,2,rules + LLM,False,None
+items,supplier_id,Source,Source,"right, automatic",llm,0.8,2,rules + LLM,False,None
 items,unit_price,Sell Price,Sell Price,"right, automatic",synonym,0.97,2,rules + LLM,False,None
 items,unit_cost,Purchase Price,Purchase Price,"right, automatic",synonym,0.97,2,rules + LLM,False,None
 items,case_pack,Case Size,Case Size,"right, automatic",synonym,0.97,2,rules + LLM,False,None
@@ -783,9 +783,9 @@ inventory,item_id,Article,Article,"right, automatic",synonym,0.97,3,rules + LLM,
 inventory,store_id,Location,Location,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 inventory,on_hand,Stock,Stock,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 inventory,on_order,Open PO Qty,Open PO Qty,"right, automatic",synonym,0.97,3,rules + LLM,False,None
-inventory,on_order_eta,Arrival,Arrival,"right, automatic",llm,0.85,3,rules + LLM,False,None
+inventory,on_order_eta,Arrival,Arrival,"right, automatic",llm,0.8,3,rules + LLM,False,None
 inventory,snapshot_date,Inventory Date,Inventory Date,"right, automatic",synonym,0.97,3,rules + LLM,False,None
-inventory,lead_time_days,Replenishment Days,Replenishment Days,"right, automatic",llm,0.8,3,rules + LLM,False,None
+inventory,lead_time_days,Replenishment Days,Replenishment Days,"right, needs confirm",llm,0.75,3,rules + LLM,False,None
 forecast,item_id,Article,Article,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 forecast,store_id,Store,Store,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 forecast,date,Date,Date,"right, automatic",exact,1.0,3,rules + LLM,False,None
@@ -793,7 +793,7 @@ forecast,forecast_units,Demand,Demand,"right, automatic",synonym,0.97,3,rules + 
 forecast,error_sd,Forecast Std,Forecast Std,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 items,item_id,商品编号,商品编号,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 items,supplier_id,Source,Source,"right, automatic",llm,0.85,3,rules + LLM,False,None
-items,unit_price,RSP,RSP,"right, automatic",llm,0.93,3,rules + LLM,False,None
+items,unit_price,RSP,RSP,"right, automatic",llm,0.9,3,rules + LLM,False,None
 items,unit_cost,Landed Cost,Landed Cost,"right, automatic",contains,0.88,3,rules + LLM,False,None
 items,case_pack,Pack Size,Pack Size,"right, automatic",synonym,0.97,3,rules + LLM,False,None
 items,moq,Minimum Order,Minimum Order,"right, automatic",llm,0.95,3,rules + LLM,False,None
@@ -830,7 +830,7 @@ items,supplier_id,供应商,供应商,"right, automatic",synonym,0.97,4,rules + 
 items,unit_price,Shelf Price,Shelf Price,"right, automatic",contains,0.88,4,rules + LLM,False,None
 items,unit_cost,Landed Cost,Landed Cost,"right, automatic",contains,0.88,4,rules + LLM,False,None
 items,case_pack,Pack Qty,Pack Qty,"right, automatic",contains,0.88,4,rules + LLM,False,None
-items,moq,Order Minimum,Order Minimum,"right, automatic",llm,0.95,4,rules + LLM,False,None
+items,moq,Order Minimum,Order Minimum,"right, automatic",llm,0.93,4,rules + LLM,False,None
 items,lead_time_days,Lead Time,Lead Time,"right, automatic",synonym,0.97,4,rules + LLM,False,None
 items,holding_cost,Holding Cost,Holding Cost,"right, automatic",exact,1.0,4,rules + LLM,False,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,4,rules + LLM,False,None
@@ -898,7 +898,7 @@ items,supplier_id,供应商,供应商,"right, automatic",synonym,0.97,6,rules + 
 items,unit_price,RSP,RSP,"right, automatic",llm,0.93,6,rules + LLM,True,"('inventory', 'on_hand')"
 items,unit_cost,Purchase Price,Purchase Price,"right, automatic",synonym,0.97,6,rules + LLM,True,"('inventory', 'on_hand')"
 items,case_pack,Units per Case,Units per Case,"right, automatic",synonym,0.97,6,rules + LLM,True,"('inventory', 'on_hand')"
-items,moq,Min Qty,Min Qty,"right, automatic",llm,0.92,6,rules + LLM,True,"('inventory', 'on_hand')"
+items,moq,Min Qty,Min Qty,"right, automatic",llm,0.95,6,rules + LLM,True,"('inventory', 'on_hand')"
 items,lead_time_days,Delivery Days,Delivery Days,"right, automatic",llm,0.8,6,rules + LLM,True,"('inventory', 'on_hand')"
 items,holding_cost,持有成本,持有成本,"right, automatic",synonym,0.97,6,rules + LLM,True,"('inventory', 'on_hand')"
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,6,rules + LLM,True,"('inventory', 'on_hand')"
@@ -939,7 +939,7 @@ items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.
 suppliers,supplier_id,Vendor ID,Vendor ID,"right, automatic",synonym,0.97,7,rules + LLM,False,None
 suppliers,supplier_name,Supplier Name,Supplier Name,"right, automatic",exact,1.0,7,rules + LLM,False,None
 suppliers,supplier_email,Order Email,Order Email,"right, automatic",synonym,0.97,7,rules + LLM,False,None
-suppliers,contact_name,Rep,Rep,"right, needs confirm",llm,0.45,7,rules + LLM,False,None
+suppliers,contact_name,Rep,,"missed, sent to reviewer",missing,0.0,7,rules + LLM,False,None
 suppliers,order_cost,Admin Fee,Admin Fee,"right, needs confirm",llm,0.6,7,rules + LLM,False,None
 suppliers,freight_per_unit,运费,运费,"right, automatic",synonym,0.97,7,rules + LLM,False,None
 contacts,role,Role,Role,"right, automatic",exact,1.0,7,rules + LLM,False,None
@@ -968,7 +968,7 @@ items,unit_cost,进价,进价,"right, automatic",synonym,0.97,8,rules + LLM,Fals
 items,case_pack,Inner Pack,Inner Pack,"right, automatic",synonym,0.97,8,rules + LLM,False,None
 items,moq,Min Order Qty,Min Order Qty,"right, automatic",synonym,0.97,8,rules + LLM,False,None
 items,lead_time_days,Lead Time (days),Lead Time (days),"right, automatic",synonym,0.97,8,rules + LLM,False,None
-items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.68,8,rules + LLM,False,None
+items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.65,8,rules + LLM,False,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,8,rules + LLM,False,None
 suppliers,supplier_id,Supplier Code,Supplier Code,"right, automatic",synonym,0.97,8,rules + LLM,False,None
 suppliers,supplier_name,Supplier Name,Supplier Name,"right, automatic",exact,1.0,8,rules + LLM,False,None
@@ -996,13 +996,13 @@ forecast,date,Forecast Date,Forecast Date,"right, automatic",synonym,0.97,9,rule
 forecast,forecast_units,Fcst Units,Fcst Units,"right, automatic",contains,0.88,9,rules + LLM,False,None
 forecast,error_sd,预测误差,预测误差,"right, automatic",synonym,0.97,9,rules + LLM,False,None
 items,item_id,SKU,SKU,"right, automatic",synonym,0.97,9,rules + LLM,False,None
-items,supplier_id,Source,Source,"right, needs confirm",llm,0.72,9,rules + LLM,False,None
+items,supplier_id,Source,Source,"right, needs confirm",llm,0.78,9,rules + LLM,False,None
 items,unit_price,Retail Price,Retail Price,"right, automatic",synonym,0.97,9,rules + LLM,False,None
 items,unit_cost,Cost,Cost,"right, automatic",synonym,0.97,9,rules + LLM,False,None
 items,case_pack,Case Size,Case Size,"right, automatic",synonym,0.97,9,rules + LLM,False,None
 items,moq,MOQ,MOQ,"right, automatic",exact,1.0,9,rules + LLM,False,None
 items,lead_time_days,LT (weeks),LT (weeks),"right, automatic",synonym,0.97,9,rules + LLM,False,None
-items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.65,9,rules + LLM,False,None
+items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.6,9,rules + LLM,False,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,9,rules + LLM,False,None
 suppliers,supplier_id,Vendor ID,Vendor ID,"right, automatic",synonym,0.97,9,rules + LLM,False,None
 suppliers,supplier_name,Company,Company,"right, automatic",synonym,0.97,9,rules + LLM,False,None
@@ -1070,7 +1070,7 @@ items,unit_cost,Unit Cost,Unit Cost,"right, automatic",exact,1.0,11,rules + LLM,
 items,case_pack,Case Size,Case Size,"right, automatic",synonym,0.97,11,rules + LLM,True,None
 items,moq,最小起订量,最小起订量,"right, automatic",synonym,0.97,11,rules + LLM,True,None
 items,lead_time_days,LT,LT,"right, automatic",synonym,0.97,11,rules + LLM,True,None
-items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.62,11,rules + LLM,True,None
+items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.72,11,rules + LLM,True,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,11,rules + LLM,True,None
 suppliers,supplier_id,Supplier ID,Supplier ID,"right, automatic",exact,1.0,11,rules + LLM,True,None
 suppliers,supplier_name,Vendor Name,Vendor Name,"right, automatic",synonym,0.97,11,rules + LLM,True,None
@@ -1098,7 +1098,7 @@ forecast,date,Forecast Date,Forecast Date,"right, automatic",synonym,0.97,12,rul
 forecast,forecast_units,预测销量,预测销量,"right, automatic",synonym,0.97,12,rules + LLM,False,None
 forecast,error_sd,RMSE,RMSE,"right, automatic",synonym,0.97,12,rules + LLM,False,None
 items,item_id,SKU,SKU,"right, automatic",synonym,0.97,12,rules + LLM,False,None
-items,supplier_id,Source,Source,"right, needs confirm",llm,0.6,12,rules + LLM,False,None
+items,supplier_id,Source,Source,"right, needs confirm",llm,0.7,12,rules + LLM,False,None
 items,unit_price,Sell Price,Sell Price,"right, automatic",synonym,0.97,12,rules + LLM,False,None
 items,unit_cost,Cost,Cost,"right, automatic",synonym,0.97,12,rules + LLM,False,None
 items,case_pack,Case Size,Case Size,"right, automatic",synonym,0.97,12,rules + LLM,False,None
@@ -1138,13 +1138,13 @@ items,unit_cost,Purchase Price,Purchase Price,"right, automatic",synonym,0.97,13
 items,case_pack,Pack Qty,Pack Qty,"right, automatic",contains,0.88,13,rules + LLM,True,"('inventory', 'on_hand')"
 items,moq,最小起订量,最小起订量,"right, automatic",synonym,0.97,13,rules + LLM,True,"('inventory', 'on_hand')"
 items,lead_time_days,LT,LT,"right, automatic",synonym,0.97,13,rules + LLM,True,"('inventory', 'on_hand')"
-items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.72,13,rules + LLM,True,"('inventory', 'on_hand')"
+items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.7,13,rules + LLM,True,"('inventory', 'on_hand')"
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,13,rules + LLM,True,"('inventory', 'on_hand')"
 suppliers,supplier_id,Vendor ID,Vendor ID,"right, automatic",synonym,0.97,13,rules + LLM,True,"('inventory', 'on_hand')"
 suppliers,supplier_name,Supplier Name,Supplier Name,"right, automatic",exact,1.0,13,rules + LLM,True,"('inventory', 'on_hand')"
 suppliers,supplier_email,Order Email,Order Email,"right, automatic",synonym,0.97,13,rules + LLM,True,"('inventory', 'on_hand')"
 suppliers,contact_name,Account Manager,,"missed, sent to reviewer",missing,0.0,13,rules + LLM,True,"('inventory', 'on_hand')"
-suppliers,order_cost,Admin Fee,Admin Fee,"right, needs confirm",llm,0.55,13,rules + LLM,True,"('inventory', 'on_hand')"
+suppliers,order_cost,Admin Fee,Admin Fee,"right, needs confirm",llm,0.5,13,rules + LLM,True,"('inventory', 'on_hand')"
 suppliers,freight_per_unit,Shipping/Unit,Shipping/Unit,"right, automatic",fuzzy,0.87,13,rules + LLM,True,"('inventory', 'on_hand')"
 contacts,role,岗位,岗位,"right, automatic",synonym,0.97,13,rules + LLM,True,"('inventory', 'on_hand')"
 contacts,store_id,Site,Site,"right, automatic",synonym,0.97,13,rules + LLM,True,"('inventory', 'on_hand')"
@@ -1172,7 +1172,7 @@ items,unit_cost,Cost,Cost,"right, automatic",synonym,0.97,14,rules + LLM,False,N
 items,case_pack,Pack Qty,Pack Qty,"right, automatic",contains,0.88,14,rules + LLM,False,None
 items,moq,Min Order Qty,Min Order Qty,"right, automatic",synonym,0.97,14,rules + LLM,False,None
 items,lead_time_days,交货期,交货期,"right, automatic",synonym,0.97,14,rules + LLM,False,None
-items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.7,14,rules + LLM,False,None
+items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.75,14,rules + LLM,False,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,14,rules + LLM,False,None
 suppliers,supplier_id,Supplier ID,Supplier ID,"right, automatic",exact,1.0,14,rules + LLM,False,None
 suppliers,supplier_name,供应商名称,供应商名称,"right, automatic",synonym,0.97,14,rules + LLM,False,None
@@ -1224,7 +1224,7 @@ transport,cost_per_unit,Rate per Unit,Rate per Unit,"right, automatic",contains,
 inventory,item_id,SKU,SKU,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 inventory,store_id,Site,Site,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 inventory,on_hand,现有库存,现有库存,"right, automatic",synonym,0.97,16,rules + LLM,False,None
-inventory,on_order,Incoming Qty,Incoming Qty,"right, automatic",llm,0.85,16,rules + LLM,False,None
+inventory,on_order,Incoming Qty,Incoming Qty,"right, automatic",llm,0.8,16,rules + LLM,False,None
 inventory,on_order_eta,到货日期,到货日期,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 inventory,snapshot_date,盘点日期,盘点日期,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 inventory,lead_time_days,到店周期,到店周期,"right, automatic",llm,0.85,16,rules + LLM,False,None
@@ -1240,7 +1240,7 @@ items,unit_cost,Unit Cost,Unit Cost,"right, automatic",exact,1.0,16,rules + LLM,
 items,case_pack,Case Size,Case Size,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 items,moq,Min Order Qty,Min Order Qty,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 items,lead_time_days,Lead Time (days),Lead Time (days),"right, automatic",synonym,0.97,16,rules + LLM,False,None
-items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.68,16,rules + LLM,False,None
+items,holding_cost,Storage Cost per Unit,Storage Cost per Unit,"right, needs confirm",llm,0.72,16,rules + LLM,False,None
 items,lead_time_days (values in days),days,days,"right, automatic",unit check,1.0,16,rules + LLM,False,None
 suppliers,supplier_id,Vendor ID,Vendor ID,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 suppliers,supplier_name,供应商名称,供应商名称,"right, automatic",synonym,0.97,16,rules + LLM,False,None
@@ -1255,7 +1255,7 @@ contacts,email,E-mail,E-mail,"right, automatic",synonym,0.97,16,rules + LLM,Fals
 transport,from_id,Ship From,Ship From,"right, automatic",synonym,0.97,16,rules + LLM,False,None
 transport,to_store,目的门店,目的门店,"right, automatic",llm,0.95,16,rules + LLM,False,None
 transport,cost_per_unit,Freight $/unit,Freight $/unit,"right, automatic",contains,0.88,16,rules + LLM,False,None
-inventory,item_id,Material,Material,"right, automatic",llm,0.93,17,rules + LLM,False,None
+inventory,item_id,Material,Material,"right, automatic",llm,0.9,17,rules + LLM,False,None
 inventory,store_id,Store,Store,"right, automatic",synonym,0.97,17,rules + LLM,False,None
 inventory,on_hand,Stock,Stock,"right, automatic",synonym,0.97,17,rules + LLM,False,None
 inventory,on_order,In Transit,In Transit,"right, automatic",synonym,0.97,17,rules + LLM,False,None

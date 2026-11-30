@@ -1,19 +1,19 @@
 # Evaluation report
 
-Generated 2026-11-30 02:18 with LLM `claude-sonnet-5-5`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
+Generated 2026-11-30 02:24 with LLM `claude-sonnet-5-5`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
 
 ## 1. Field matching
 
 20 workbooks built from the demo data with sheets and columns renamed from realistic variants (English synonyms, abbreviations, Chinese headers, lead time in weeks), shuffled column order, extra columns, and in every seventh workbook a required column removed. The answer key says which column each field should map to.
 
-- rules only: 5 s
-- rules + LLM: 30 s
+- rules only: 4 s
+- rules + LLM: 33 s
 
 Share of field decisions (each workbook has 29 fields plus one unit check):
 
 | Mode | right, automatic | right, needs confirm | absent, flagged | missed, sent to reviewer | wrong, caught by review | WRONG, silent |
 |---|---:|---:|---:|---:|---:|---:|
-| rules + LLM | 90.6% | 3.5% | 0.3% | 5.6% | 0.0% | 0.0% |
+| rules + LLM | 90.6% | 3.4% | 0.3% | 5.7% | 0.0% | 0.0% |
 | rules only | 84.1% | 0.0% | 0.3% | 15.6% | 0.0% | 0.0% |
 
 Right without any human step = 'right, automatic'. Everything except 'WRONG, silent' is either right or put in front of the reviewer before the agent runs.
@@ -86,12 +86,12 @@ Fix: names and email addresses are now checked at upload. The same workbook is b
 
 ## 4. Reading supplier replies
 
-27 hand-labelled replies to purchase order PO-20160331-SUP-C, including Chinese, a delay without a date, replies that carry a shortfall, a new date and a question at once, and an injected instruction. 'Question caught': a reply that asks something gets an answer draft, and one that does not, does not.
+28 hand-labelled replies to purchase order PO-20160331-SUP-C, including Chinese, a delay without a date, replies that carry a shortfall, a new date and a question at once, and an injected instruction. 'Question caught': a reply that asks something gets an answer draft, and one that does not, does not.
 
 | Reader | Intent right | Date right | Quantities right | Question caught | Everything right |
 |---|---:|---:|---:|---:|---:|
 | LLM | 100% | 100% | 100% | 100% | 100% |
-| rules | 96% | 96% | 93% | 100% | 85% |
+| rules | 96% | 96% | 93% | 100% | 86% |
 
 ## 5. Problems found by this evaluation and by end-to-end testing, and what changed
 

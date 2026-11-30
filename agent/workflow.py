@@ -1021,7 +1021,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     cls["changes"] = said + carried
     date_carried = None
     unreadable = any(t is None for t, _ in read) if atts else False
-    reliable = method == "llm" and exact and not mentions and not uncounted and not unreadable
+    no_date = "without a date" in method          # late, but no day given: the stores can't be told anything yet
+    reliable = method.split(";")[0] == "llm" and not no_date and exact and not mentions and not uncounted and not unreadable
     told = facts.get("store_dates") or {}          # the date each store was last told (by a store update that went out)
     run_msgs = store.messages(run_id=run_id)
     arrival = {str(_facts(x).get("store")): str(_facts(x).get("arrival") or "")[:10]
@@ -1237,6 +1238,16 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
                      "[ANSWER: the planner writes the answer here]"),
             closing="Kind regards,\nReplenishment team"), use_llm))
         _thread(actions[-1], m)
+    if no_date and not (cls["intent"] == "question" or cls.get("question")):
+        f = {"po_id": m["ref"], "supplier": supplier, "ask_date": True,
+             "delivery_by": facts["delivery_by"], "units": facts["units"], "total": facts["total"]}
+        actions.append(_draft(run_id, int(m["id"]), dict(
+            kind="supplier_answer", ref=f"{m['ref']}/answer", recipient_role="supplier", to_addr=m["to_addr"],
+            to_name=m["to_name"], facts=f, table_html="", table_text="", subject=f"Re: {m['subject']}",
+            opening=(f"Dear {m['to_name']},\n\nThank you for letting us know that {m['ref']} will be late. Could you "
+                     "please reply with the new delivery date (by store, if they differ), so we can tell our stores?"),
+            closing="Kind regards,\nReplenishment team"), use_llm))
+        _thread(actions[-1], m)
     if no_doc:
         f = {"po_id": m["ref"], "supplier": supplier, "total": facts.get("total", 0)}
         actions.append(_draft(run_id, int(m["id"]), dict(
@@ -1249,7 +1260,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
         trace.log(run_id, "reply", "ask_for_document", f"{m['ref']} confirmed without a file; asked for one")
     trace.log(run_id, "reply", "draft_follow_ups", f"{len(actions)} follow-up draft(s)")
     why_held = ("Read by keyword rules while the language model is off: check the dates and quantities against the "
-                "supplier's own words before sending." if method != "llm" else
+                "supplier's own words before sending." if method.split(";")[0] != "llm" else
+                "Held: they say the delivery is late but give no new date; ask them for it (the draft does) before "
+                "anyone is told a date." if no_date else
                 f"Held: {m['ref']} was cancelled while this reply was being read; check it before anything goes out."
                 if gone_now else
                 "Held: the supplier changed a quantity I couldn't count; check their words before anything goes out."

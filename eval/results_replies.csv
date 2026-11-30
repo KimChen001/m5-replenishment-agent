@@ -7,6 +7,7 @@ rules,收到，按时送货。,confirmed,confirmed,True,True,True,True,,{},,True
 rules,Our truck broke down. New delivery date: 2016-04-10.,delay,delay,True,True,True,True,2016-04-10,{},,True
 rules,Due to a holiday we need to push delivery to 2016-04-12.,delay,delay,True,True,True,True,2016-04-12,{},,True
 rules,"Delivery will be late, probably next week. We'll confirm the exact day.",delay,delay,True,True,True,True,,{},,True
+rules,"Sorry, everything on this order is delayed by one week.",delay,delay,True,True,True,True,,{},,True
 rules,"Sorry for the delay, we can deliver April 11, 2016 instead.",delay,delay,True,False,True,True,,{},,False
 rules,交货推迟到2016-04-09。,delay,delay,True,True,True,True,2016-04-09,{},,True
 rules,"We can only ship 60 units of FOODS_3_241, the rest is fine.",quantity_change,quantity_change,True,True,True,True,,{'FOODS_3_241': 60},,True
@@ -34,6 +35,7 @@ LLM,收到，按时送货。,confirmed,confirmed,True,True,True,True,,{},,True
 LLM,Our truck broke down. New delivery date: 2016-04-10.,delay,delay,True,True,True,True,2016-04-10,{},,True
 LLM,Due to a holiday we need to push delivery to 2016-04-12.,delay,delay,True,True,True,True,2016-04-12,{},,True
 LLM,"Delivery will be late, probably next week. We'll confirm the exact day.",delay,delay,True,True,True,True,,{},,True
+LLM,"Sorry, everything on this order is delayed by one week.",delay,delay,True,True,True,True,,{},,True
 LLM,"Sorry for the delay, we can deliver April 11, 2016 instead.",delay,delay,True,True,True,True,2016-04-11,{},,True
 LLM,交货推迟到2016-04-09。,delay,delay,True,True,True,True,2016-04-09,{},,True
 LLM,"We can only ship 60 units of FOODS_3_241, the rest is fine.",quantity_change,quantity_change,True,True,True,True,,{'FOODS_3_241': 60},,True

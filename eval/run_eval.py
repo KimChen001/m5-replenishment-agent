@@ -401,6 +401,7 @@ REPLIES = [
     ("Our truck broke down. New delivery date: 2016-04-10.", "delay", "2016-04-10", {}),
     ("Due to a holiday we need to push delivery to 2016-04-12.", "delay", "2016-04-12", {}),
     ("Delivery will be late, probably next week. We'll confirm the exact day.", "delay", None, {}),
+    ("Sorry, everything on this order is delayed by one week.", "delay", None, {}),
     ("Sorry for the delay, we can deliver April 11, 2016 instead.", "delay", "2016-04-11", {}),
     ("交货推迟到2016-04-09。", "delay", "2016-04-09", {}),
     ("We can only ship 60 units of FOODS_3_329, the rest is fine.", "quantity_change", None, {"FOODS_3_329": 60}),

@@ -201,6 +201,10 @@ def describe(r: dict, s: dict | None = None) -> dict:
         c.update(icon="chat", title=f"Check {f.get('supplier')}'s reply", rank=1e9,
                  why=f"They wrote: “{' '.join(str(f.get('question', '')).split())[:160]}” I couldn't read it reliably. "
                      "Reply if it needs an answer, or choose No reply needed.")
+    elif k == "supplier_answer" and f.get("ask_date"):
+        c.update(icon="chat", title=f"Ask {f.get('supplier')} for the new delivery date", rank=1e9,
+                 why=f"They say {f.get('po_id')} will be late but gave no date, so no store is told yet. "
+                     "This draft asks them for it.")
     elif k == "supplier_answer":
         c.update(icon="chat", title=f"{f.get('supplier')} asked a question", rank=1e9,
                  why=f"“{f.get('question', '')[:160]}” I don't answer for the company: write the answer and I'll send it.")
