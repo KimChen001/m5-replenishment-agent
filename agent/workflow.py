@@ -750,6 +750,7 @@ def operator_approve(user, mid, edits: dict | None = None):
                              **({"comment": f"The answer adds {', '.join(answer_adds[:4])}: the line manager signs it off."}
                                 if answer_adds else {}))
         store.log(user, "submitted for manager approval", message_id=mid, run_id=m["run_id"])
+        _queue_manager_notice(user)
         return "pending_manager"
     if m["depends_on"] and not _po_sent(m["run_id"], m["depends_on"]):
         if not store.claim(mid, ("draft", "returned"), "approved_waiting"):
@@ -909,18 +910,56 @@ def manager_return(user, mid, comment):
     store.log(user, "returned to operator", message_id=mid, run_id=m["run_id"], detail=comment)
 
 
-def notify_managers(user, n_items: int, app_url="http://localhost:8501"):
-    """One summary email to every line manager after the operator submits a batch."""
+# The line manager hears by email when the operator passes items on: one notice a short while after the last hand-off
+# (so "Approve all 8" is one email, not 8), about the items not in an earlier notice. Signing off stays in the app.
+_NOTICE = {"timer": None, "told": set(), "by": "The operator"}
+_NOTICE_LOCK = threading.Lock()
+
+
+def _queue_manager_notice(user):
+    with _NOTICE_LOCK:
+        if _NOTICE["timer"]:
+            _NOTICE["timer"].cancel()
+        _NOTICE["by"] = str(user.get("display_name") or "The operator").split(" (")[0]
+        t = threading.Timer(float(os.getenv("MANAGER_NOTICE_DELAY_S", "30")), _send_manager_notice)
+        t.daemon = True
+        _NOTICE["timer"] = t
+        t.start()
+
+
+def _send_manager_notice():
+    try:
+        m = store.messages(status="pending_manager")
+        new = m[~m.id.isin(list(_NOTICE["told"]))] if len(m) else m
+        if len(new):
+            _NOTICE["told"].update(int(x) for x in new.id)
+            notify_managers(AGENT, new, _NOTICE["by"])
+    except Exception as e:                        # a notice that fails never touches the items themselves
+        store.log(AGENT, "could not notify the line manager", detail=str(e)[:200])
+
+
+def notify_managers(user, items: pd.DataFrame, by: str = "The operator"):
+    """One email to every line manager with an address: what waits for them, and where to sign it off."""
+    s = store.settings()
+    cards = [brief.describe(r, s) for r in items.to_dict("records")]
+    lines = [f"- {c['title']}" + (f" ({c['value']}{' transport' if c['kind'] == 'transfer' else ''})"
+                                  if c.get("value") else "") for c in cards[:15]]
+    if len(cards) > 15:
+        lines.append(f"- and {len(cards) - 15} more")
+    url = os.getenv("APP_URL", "http://localhost:3000") + "/inbox"
     for mgr in store.users_with_role("line_manager"):
         if not mgr.get("email"):
             continue
-        note = {"to_addr": mgr["email"], "to_name": mgr["display_name"], "kind": "approval_request", "id": "notify",
-                "subject": f"{n_items} replenishment item(s) await your approval",
-                "opening": (f"Hi {mgr['display_name']},\n\n{user['display_name']} submitted {n_items} item(s) for your "
-                            f"approval. Nothing is sent to suppliers or stores until you approve."),
-                "table_text": "", "table_html": "", "closing": f"Review them at {app_url}\n\nReplenishment agent"}
+        first = str(mgr["display_name"]).split(" (")[0]
+        note = {"to_addr": mgr["email"], "to_name": first, "kind": "approval_request", "id": "notify",
+                "subject": f"{len(cards)} item(s) wait for your approval",
+                "opening": (f"Hi {first},\n\n{by} approved {len(cards)} item(s) that also need your sign-off. "
+                            "Nothing goes out until you approve it in the app:\n\n" + "\n".join(lines)),
+                "table_text": "", "table_html": "",
+                "closing": f"Open the Inbox to review them: {url}\n\nReplenishment agent"}
         ok, msg = mailer.send(note)
-        store.log(user, "notified line manager", detail=f"{mgr['username']}: {msg}")
+        store.log(user, "notified line manager" if ok else "could not notify the line manager",
+                  detail=f"{mgr['username']}: {len(cards)} item(s); {msg}")
 
 
 # ---------- supplier replies ----------

@@ -331,7 +331,7 @@ def page_review():
     todo = m[m.status.isin(["draft", "returned"])]
     pending = int((m.status == "pending_manager").sum())
     if pending and st.button(f"Notify line manager ({pending} waiting)"):
-        workflow.notify_managers(user, pending)
+        workflow.notify_managers(user, m[m.status == "pending_manager"], str(user.get("display_name") or "The operator"))
         st.success("Line manager notified.")
     if todo.empty:
         st.success("Nothing left to review in this run.")

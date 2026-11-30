@@ -88,11 +88,17 @@ def test_login(user: str, password: str) -> str | None:
     return None
 
 
+def internal(m: dict) -> bool:
+    """A notice to one of our own team accounts (the address an admin set for that user), not to a supplier or a
+    store: it goes to that person even while a test inbox catches every other email."""
+    return m.get("kind") == "approval_request"
+
+
 def compose(m: dict) -> EmailMessage:
     c = config()
     msg = EmailMessage()
     to_addr, subject = m["to_addr"], m["subject"]
-    if c["redirect"]:            # test mode: every email goes to one inbox, labelled with who it was for
+    if c["redirect"] and not internal(m):   # test mode: every email goes to one inbox, labelled with who it was for
         subject = f"[for {m.get('to_name') or to_addr} <{to_addr}>] {subject}"
         to_addr = c["redirect"]
     msg["Subject"] = subject
@@ -142,7 +148,8 @@ def send(m: dict) -> tuple[bool, str]:
             s.send_message(msg)
         m["_message_id"] = msg["Message-ID"]
         m["_raw"] = bytes(msg)
-        to = c["redirect"] or m["to_addr"]
-        return True, f"sent to {to}" + (f" (test inbox, meant for {m['to_addr']})" if c["redirect"] else "")
+        redirected = bool(c["redirect"]) and not internal(m)
+        to = c["redirect"] if redirected else m["to_addr"]
+        return True, f"sent to {to}" + (f" (test inbox, meant for {m['to_addr']})" if redirected else "")
     except Exception as e:
         return False, f"send failed: {str(e)[:150]}"
