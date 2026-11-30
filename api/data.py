@@ -84,37 +84,31 @@ def _window_days(s: pd.DataFrame, days: int) -> int:
     return int(min(days, s.ago.max() + 1)) if len(s) else days
 
 
-def _store_spark(weekly, item_id, store_id) -> list[int]:
-    """12 weekly totals for one item in one store (0 for weeks with no sales)."""
-    try:
-        w = weekly.loc[(item_id, store_id)]
-    except KeyError:
-        return [0] * 12
-    return [int(v) for v in w.reindex(range(12), fill_value=0).tolist()]
-
-
 def skus(rid) -> dict:
     t = _tables(rid)
     if t is None:
         return {"items": []}
     run = _run(rid)
     s = _sales(rid)
-    if s is not None:
+    spark_of, store_spark_of, per_day, store_day = {}, {}, {}, {}
+    if s is not None:                             # every total computed once, then looked up (fast at 10,000+ series)
         last28 = s[s.ago < 28]
-        per_day = last28.groupby("item_id").units.sum() / _window_days(s, 28)
-        store_day = last28.groupby(["item_id", "store_id"]).units.sum() / _window_days(s, 28)
+        days = _window_days(s, 28)
+        per_day = (last28.groupby("item_id").units.sum() / days).to_dict()
+        store_day = (last28.groupby(["item_id", "store_id"]).units.sum() / days).to_dict()
         wk = s[s.ago < 84].assign(w=lambda d: 11 - d.ago // 7)      # 12 whole weeks ending on the stock count
-        weekly = wk.groupby(["item_id", "w"]).units.sum()
-        store_weekly = wk.groupby(["item_id", "store_id", "w"]).units.sum()
+        cols = list(range(12))
+        w_item = wk.groupby(["item_id", "w"]).units.sum().unstack("w").reindex(columns=cols).fillna(0).astype(int)
+        spark_of = {i: row.tolist() for i, row in zip(w_item.index, w_item.to_numpy())}
+        w_store = wk.groupby(["item_id", "store_id", "w"]).units.sum().unstack("w").reindex(columns=cols).fillna(0).astype(int)
+        store_spark_of = {k: row.tolist() for k, row in zip(w_store.index, w_store.to_numpy())}
     sup = t["input_suppliers"].set_index("supplier_id").supplier_name
-    price, _ = _prices(t["input_items"])
-    pos = t["positions"]
+    pos = t["positions"].sort_values(["item_id", "status_order", "store_id"])
+    by_item = {i: g for i, g in pos.groupby("item_id", sort=False)}
+    empty = pos.iloc[0:0]
     out = []
     for it in t["input_items"].itertuples():
-        p = pos[pos.item_id == it.item_id].sort_values("status_order")
-        spark = []
-        if s is not None and it.item_id in weekly.index.get_level_values(0):
-            spark = [int(v) for v in weekly.loc[it.item_id].reindex(range(12), fill_value=0).tolist()]
+        p = by_item.get(it.item_id, empty)
         out.append({"item_id": it.item_id, "dept": _dept(it.item_id), "supplier_id": it.supplier_id,
                     "supplier": sup.get(it.supplier_id, it.supplier_id), "unit_cost": it.unit_cost,
                     "price": getattr(it, "unit_price", None),
@@ -127,9 +121,9 @@ def skus(rid) -> dict:
                                 "days": round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None,
                                 "forecast_per_day": round(float(r.avg_daily_forecast), 1),
                                 "sold_per_day": round(float(store_day.get((it.item_id, r.store_id), 0)), 1) if s is not None else None,
-                                "spark": _store_spark(store_weekly, it.item_id, r.store_id) if s is not None else []}
+                                "spark": store_spark_of.get((it.item_id, r.store_id), [0] * 12) if s is not None else []}
                                for r in p.sort_values("store_id").itertuples()],
-                    "spark": spark})
+                    "spark": spark_of.get(it.item_id, []) if s is not None else []})
     out.sort(key=lambda x: (ORDER.get(x["worst"], 9), -x["forecast_per_day"]))
     snap = run["snapshot"]
     return {"items": out, "snapshot": str(snap.date()) if snap is not None else None, "has_sales": s is not None}

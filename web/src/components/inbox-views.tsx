@@ -124,7 +124,7 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
   const sent = d.follow.filter((f) => f.status === "sent").length;
   const others = d.follow.filter((f) => f !== answer);
   // store updates the agent held back (it guessed the split, or the reply also asked something): one check, one approval
-  const heldUpdates = others.filter((f) => f.held && f.kind === "store_update" && f.can_approve)
+  const heldUpdates = others.filter((f) => f.held && !!f.hold_reason && f.kind === "store_update" && f.can_approve)
     .sort((a, b) => String(a.store).localeCompare(String(b.store)));
   const reasons = [...new Set(heldUpdates.map((f) => f.hold_reason).filter(Boolean))];
   const ready = others.filter((f) => f.can_approve && f.kind !== "supplier_answer" && !heldUpdates.includes(f));
@@ -189,6 +189,8 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
           <span className="px-2 py-1 rounded-md bg-canvas text-mute">Read by {d.method === "llm" ? "the LLM, checked by code" : d.method === "-" ? "nobody: kept for a person to read" : d.method}</span>
         </div>
       </Card>
+
+      {!!d.files.length && <div className="mt-4"><FilesCard files={d.files} poId={d.po_message_id} poRef={d.po} /></div>}
 
       {!!heldUpdates.length && (
         <Card className="mt-4 px-5 py-4 text-[13.5px]">

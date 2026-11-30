@@ -550,6 +550,8 @@ class TestInbox(BaseModel):
 def mailbox_test_inbox(body: TestInbox, user=Depends(current_user)):
     """Admin sets or clears the test inbox (every email goes there instead of the workbook's addresses)."""
     workflow.require(user, "admin")
+    if mailer.config().get("source") == "env":
+        raise HTTPException(400, "This mailbox is set by environment variables on the server: set MAIL_REDIRECT there.")
     addr = body.test_inbox.strip()
     if addr and ("@" not in addr or " " in addr or "," in addr):
         raise HTTPException(400, "Enter one email address, or leave it empty to send to the workbook's addresses.")

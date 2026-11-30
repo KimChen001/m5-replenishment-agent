@@ -921,7 +921,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     msgs = store.messages(status="sent")
     pos_sent = msgs[msgs.kind == "supplier_po"] if len(msgs) else msgs
     if not po_ref and len(msgs):                  # an answer to a store notice or transfer request we sent
-        notice = inbox.match(reading, msgs[msgs.kind != "supplier_po"], headers_only=True)
+        others = msgs[(msgs.kind != "supplier_po") & (msgs.recipient_role.fillna("") != "supplier")]
+        notice = inbox.match(reading, others, headers_only=True)
         if notice is not None:
             return _answer_to_notice(user, reply, reading, source, notice, pos_sent, atts, read, use_llm)
     mentions = None

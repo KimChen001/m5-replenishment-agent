@@ -5,6 +5,8 @@ import json
 import os
 import secrets
 import sqlite3
+import zlib
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 
@@ -149,7 +151,9 @@ def save_run(user, source_name, snapshot, params, summary, tables: dict[str, pd.
                                                  json.dumps(summary)))
         rid = cur.lastrowid
         for name, df in tables.items():
-            c.execute("insert into run_tables values (?,?,?)", (rid, name, df.to_json(orient="split", date_format="iso")))
+            # the same JSON as before, compressed (about a tenth of the size); old rows stay plain text and still read
+            c.execute("insert into run_tables values (?,?,?)",
+                      (rid, name, zlib.compress(df.to_json(orient="split", date_format="iso").encode("utf-8"), 6)))
     return rid
 
 
@@ -218,11 +222,27 @@ def runs() -> pd.DataFrame:
         return pd.read_sql("select * from runs order by id desc", c)
 
 
+_RUN_TABLES: "OrderedDict[tuple, pd.DataFrame]" = OrderedDict()     # a saved run never changes: parse each table once
+
+
 def run_table(run_id: int, name: str) -> pd.DataFrame:
     with conn() as c:
+        made = c.execute("select created_at from runs where id=?", (run_id,)).fetchone()
+        key = (DB, int(run_id), name, made["created_at"] if made else None)   # a demo reset can reuse run ids
+        if key in _RUN_TABLES:
+            _RUN_TABLES.move_to_end(key)
+            return _RUN_TABLES[key].copy()                 # a copy: callers may change their frame
         row = c.execute("select data from run_tables where run_id=? and name=?", (run_id, name)).fetchone()
+    if not row:
+        return pd.DataFrame()
+    raw = row["data"]
+    text = zlib.decompress(raw).decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
     # dtype=False: IDs such as "007" stay text instead of becoming 7
-    return pd.read_json(io.StringIO(row["data"]), orient="split", dtype=False) if row else pd.DataFrame()
+    df = pd.read_json(io.StringIO(text), orient="split", dtype=False)
+    _RUN_TABLES[key] = df
+    while len(_RUN_TABLES) > 60:
+        _RUN_TABLES.popitem(last=False)
+    return df.copy()
 
 
 # ---------- messages ----------

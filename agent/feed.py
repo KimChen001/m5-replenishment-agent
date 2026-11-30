@@ -50,7 +50,7 @@ def read_upload(data: bytes, name: str) -> pd.DataFrame:
         df = pd.read_parquet(io.BytesIO(data))
     else:
         df = pd.read_csv(io.BytesIO(data), compression="gzip" if low.endswith(".gz") else None,
-                         dtype={"item_id": "string", "store_id": "string"})
+                         dtype=str, keep_default_na=False, na_values=[""])   # ids like "007" stay text
     df.columns = [ALIASES.get(str(c).strip().lower(), str(c).strip().lower()) for c in df.columns]
     return df
 
@@ -64,7 +64,10 @@ def save(df: pd.DataFrame, user: str, source_name: str) -> dict:
                         "store_id": df["store_id"].astype(str).str.strip(),
                         "date": pd.to_datetime(df["date"], errors="coerce").dt.normalize(),
                         "forecast_units": pd.to_numeric(df["forecast_units"], errors="coerce")})
-    out["model"] = (df["model"].astype(str).str.strip() if "model" in df else "Uploaded forecast")
+    out["model"] = "Uploaded forecast"
+    if "model" in df:
+        name = df["model"].astype("string").str.strip()
+        out["model"] = name.where(name.notna() & (name != ""), "Uploaded forecast").astype(str)
     out["actual_units"] = pd.to_numeric(df["actual_units"], errors="coerce") if "actual_units" in df else float("nan")
     bad = out.date.isna() | out.forecast_units.isna() | (out.forecast_units < 0) | out.item_id.eq("") | out.store_id.eq("")
     if bad.mean() > 0.01:
