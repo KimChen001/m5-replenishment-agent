@@ -144,6 +144,63 @@ function SkuPanel({ id, onClose }: { id: string; onClose: () => void }) {
   );
 }
 
+const HEALTH = ["CRITICAL", "REORDER", "OK", "OVERSTOCK"];
+
+// One panel for the state of every item and store: a segmented bar with the share of each status (a status filters
+// the table), and one small bar per store (a store picks it). Pattern from the ERP file's distribution panel.
+function Health({ counts, perStore, store, only, onStore, onOnly, snapshot }: {
+  counts: Record<string, number>; perStore: [string, Record<string, number>][]; store: string; only: string;
+  onStore: (s: string) => void; onOnly: (k: string) => void; snapshot: string }) {
+  const total = HEALTH.reduce((a, k) => a + (counts[k] ?? 0), 0) || 1;
+  return (
+    <Card className="px-5 py-4 mb-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="text-[15px] font-semibold">Stock health{store ? ` at ${store}` : ""}</div>
+        <div className="text-[12.5px] text-mute">{total} item-store positions · stock count of {snapshot}</div>
+      </div>
+      <div className="flex gap-[2px] h-3 mt-3">
+        {HEALTH.map((k) => counts[k] ? (
+          <div key={k} title={`${STOCK_LABEL[k]}: ${counts[k]}`} className={clsx("first:rounded-l-full last:rounded-r-full transition-opacity", only && only !== k && "opacity-25")}
+            style={{ width: `${(counts[k] / total) * 100}%`, background: STOCK_COLOR[k] }} />
+        ) : null)}
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">
+        {HEALTH.map((k) => (
+          <button key={k} onClick={() => onOnly(only === k ? "" : k)} aria-pressed={only === k}
+            title={only === k ? "Show every status again" : `Show only SKUs that are “${STOCK_LABEL[k]}”${store ? ` at ${store}` : " in some store"}`}
+            className={clsx("text-left rounded-xl px-3 py-2 border transition", only === k ? "border-ink/25 bg-canvas" : "border-transparent hover:bg-canvas")}>
+            <div className="flex items-center gap-1.5 text-[12.5px] text-mute"><span className="size-2 rounded-full" style={{ background: STOCK_COLOR[k] }} />{STOCK_LABEL[k]}</div>
+            <div className="text-[18px] font-semibold leading-tight mt-0.5 tabular-nums">{counts[k] ?? 0}
+              <span className="text-[12px] font-normal text-mute ml-1.5">{Math.round(((counts[k] ?? 0) / total) * 100)}%</span></div>
+          </button>
+        ))}
+      </div>
+      {perStore.length > 1 && (
+        <>
+          <div className="text-[12.5px] text-mute mt-4 mb-1.5">By store · click one to see only that store</div>
+          <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
+            {perStore.map(([id, c]) => {
+              const n = HEALTH.reduce((a, k) => a + (c[k] ?? 0), 0) || 1;
+              const short = (c.CRITICAL ?? 0) + (c.REORDER ?? 0);
+              return (
+                <button key={id} onClick={() => onStore(store === id ? "" : id)}
+                  className={clsx("flex items-center gap-3 rounded-lg px-2 py-1.5 text-[12.5px] hover:bg-canvas", store === id && "bg-canvas font-medium")}>
+                  <span className="w-11 text-left">{id}</span>
+                  <span className="flex-1 flex gap-[2px] h-2">
+                    {HEALTH.map((k) => c[k] ? <span key={k} className="first:rounded-l-full last:rounded-r-full" title={`${STOCK_LABEL[k]}: ${c[k]}`}
+                      style={{ width: `${(c[k] / n) * 100}%`, background: STOCK_COLOR[k] }} /> : null)}
+                  </span>
+                  <span className="w-20 text-right text-mute tabular-nums">{short ? `${short} short` : "all fine"}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Skus() {
   const { data } = useSWR<{ items: Sku[]; snapshot: string; has_sales: boolean }>("/data/skus", fetcher);
   const [open, setOpen] = useState<string | null>(null);
@@ -156,6 +213,11 @@ function Skus() {
   const found = data.items.filter((s) => !q || `${s.item_id} ${s.supplier} ${s.dept}`.toLowerCase().includes(q.toLowerCase()));
   const counts: Record<string, number> = {};
   found.forEach((s) => scope(s).forEach((x) => { counts[x.status] = (counts[x.status] ?? 0) + 1; }));
+  const perStore: [string, Record<string, number>][] = storeIds.map((id) => {
+    const c: Record<string, number> = {};
+    found.forEach((s) => s.stores.forEach((x) => { if (x.store === id) c[x.status] = (c[x.status] ?? 0) + 1; }));
+    return [id, c];
+  });
   let rows = found.filter((s) => !only || scope(s).some((x) => x.status === only));
   if (store) {
     const rank = (s: Sku) => STATUS_ORDER.indexOf(scope(s)[0]?.status ?? "NO DATA");
@@ -168,6 +230,7 @@ function Skus() {
   };
   return (
     <>
+      <Health counts={counts} perStore={perStore} store={store} only={only} onStore={setStore} onOnly={setOnly} snapshot={data.snapshot} />
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search SKUs, suppliers, departments"
           className="w-72 rounded-lg border border-line bg-white px-3 py-2 text-[13.5px] outline-none focus:border-brand-500" />
@@ -176,18 +239,6 @@ function Skus() {
           <option value="">All {storeIds.length} stores</option>
           {storeIds.map((id) => <option key={id} value={id}>{id}</option>)}
         </select>
-        <div className="flex flex-wrap gap-1 ml-1">
-          {STATUS_ORDER.filter((k) => counts[k]).map((k) => (
-            <button key={k} onClick={() => setOnly(only === k ? "" : k)} aria-pressed={only === k}
-              title={only === k ? "Show every status again" : `Show only SKUs that are “${STOCK_LABEL[k]}”${store ? ` at ${store}` : " in some store"}`}
-              className={clsx("flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px]",
-                only === k ? "border-ink/30 bg-white shadow-sm font-medium" : "border-transparent hover:bg-white",
-                only && only !== k && "opacity-50")}>
-              <span className="size-2.5 rounded-sm" style={{ background: STOCK_COLOR[k] }} />
-              {STOCK_LABEL[k]} <span className="text-mute tabular-nums">{counts[k]}</span>
-            </button>
-          ))}
-        </div>
         {(store || only) && <button onClick={() => { setStore(""); setOnly(""); }} className="text-[12.5px] text-brand-700 hover:underline">Clear</button>}
       </div>
       <div className="text-[12.5px] text-mute mb-3">

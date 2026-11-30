@@ -57,7 +57,7 @@ export const STATUS_TONE: Record<string, keyof typeof PILL> = {
   rejected: "gray", send_failed: "red", CRITICAL: "red", REORDER: "amber", OK: "green", OVERSTOCK: "blue", "NO DATA": "gray",
 };
 export const STOCK_LABEL: Record<string, string> = {
-  CRITICAL: "Runs out first", REORDER: "Reorder now", OK: "Healthy", OVERSTOCK: "Overstocked", "NO DATA": "No forecast",
+  CRITICAL: "Will run out", REORDER: "Below safety stock", OK: "Healthy", OVERSTOCK: "Overstocked", "NO DATA": "No forecast",
 };
 export const STOCK_COLOR: Record<string, string> = {
   CRITICAL: "#e5484d", REORDER: "#f5a524", OK: "#18a55a", OVERSTOCK: "#7c9cf0", "NO DATA": "#c9d1cc",

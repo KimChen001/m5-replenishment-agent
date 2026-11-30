@@ -44,20 +44,6 @@ const TONE: Record<string, "amber" | "blue" | "green" | "red" | "gray"> = {
 
 type Filter = "need" | "CRITICAL" | "REORDER" | "OVERSTOCK";
 
-function Tile({ n, label, note, tone, on, onClick }: { n?: number; label: string; note: string; tone: string; on?: boolean; onClick?: () => void }) {
-  const body = (
-    <>
-      <div className="flex items-center gap-2 text-[12.5px] text-mute"><span className={clsx("size-2 rounded-full", tone)} />{label}</div>
-      <div className="text-[24px] font-semibold leading-tight mt-0.5">{n ?? 0}</div>
-      <div className="text-[11.5px] text-mute leading-4">{note}</div>
-    </>
-  );
-  return onClick ? (
-    <button onClick={onClick} className={clsx("text-left rounded-2xl bg-white border px-4 py-3 transition hover:border-brand-200",
-      on ? "border-brand-500 ring-2 ring-brand-100" : "border-line")}>{body}</button>
-  ) : <div className="rounded-2xl bg-white border border-line px-4 py-3">{body}</div>;
-}
-
 function StatusPill({ s }: { s: ActionStatus }) {
   if (!s) return null;
   return (
@@ -75,22 +61,23 @@ export function StockAlerts() {
   if (isLoading) return <Spinner />;
   if (!data?.run) return null;
   const c = data.counts;
-  const pick = (x: Filter) => { setF(f === x ? "need" : x); setAll(false); setOpen(null); };
+  const pick = (x: Filter) => { setF(x); setAll(false); setOpen(null); };
   const list = data.alerts.filter((a) => (f === "need" ? a.status !== "OVERSTOCK" : a.status === f));
   const shown = all ? list : list.slice(0, 8);
-  const title = f === "CRITICAL" ? "Will run out" : f === "REORDER" ? "Below safety stock" : f === "OVERSTOCK" ? "Overstocked" : "Stock alerts";
+  const tabs: [Filter, string, number][] = [
+    ["need", "Need action", (c.run_out ?? 0) + (c.below_safety ?? 0)], ["CRITICAL", "Will run out", c.run_out ?? 0],
+    ["REORDER", "Below safety stock", c.below_safety ?? 0], ["OVERSTOCK", "Overstocked", c.overstock ?? 0],
+  ];
   return (
     <section className="mt-7">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Tile n={c.run_out} label="Will run out" note="before a new order can arrive" tone="bg-risk-500" on={f === "CRITICAL"} onClick={() => pick("CRITICAL")} />
-        <Tile n={c.below_safety} label="Below safety stock" note={`under ${data.safety_days ?? 42} days when an order arrives`} tone="bg-[#f5a524]" on={f === "REORDER"} onClick={() => pick("REORDER")} />
-        <Tile n={c.overstock} label="Overstocked" note="more stock than 26 weeks of sales" tone="bg-[#7c9cf0]" on={f === "OVERSTOCK"} onClick={() => pick("OVERSTOCK")} />
-        <Tile n={c.healthy} label="Healthy" note="no action needed" tone="bg-brand-500" />
-      </div>
-      <div className="mt-6 flex items-baseline justify-between gap-3">
-        <div className="text-[16px] font-semibold">{title} <span className="text-mute font-normal">· {list.length}</span>
-          {f !== "need" && <button onClick={() => pick(f)} className="ml-2 text-[12.5px] font-normal text-brand-700">Show all alerts</button>}</div>
-        <div className="text-[12.5px] text-mute max-sm:hidden">Click an alert for the details</div>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+        <div className="text-[16px] font-semibold mr-1">Stock alerts</div>
+        {tabs.map(([k, label, n]) => (
+          <button key={k} onClick={() => pick(k)}
+            className={clsx("text-[13px] flex items-center gap-1.5", f === k ? "text-ink font-semibold" : "text-mute hover:text-ink")}>
+            {k !== "need" && <span className={clsx("size-1.5 rounded-full", DOT[k])} />}{label} <span className="font-normal text-mute">{n}</span>
+          </button>
+        ))}
       </div>
       {list.length ? (
         <Card className="mt-3 divide-y divide-line overflow-hidden">
