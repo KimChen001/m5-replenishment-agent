@@ -9,6 +9,7 @@ from functools import lru_cache
 import pandas as pd
 
 from . import brief, forecasts, store
+from .emails import KIND_LABEL
 from .engine import _routes, plan as make_plan
 
 TABLES = ("inventory", "forecast", "items", "suppliers", "contacts", "transport")
@@ -48,13 +49,48 @@ def plan_overview(run_id=None) -> dict:
     by_store = pos.groupby("store_id").agg(risk=("risk_now", "sum"),
                                            critical=("status", lambda s: int((s == "CRITICAL").sum())),
                                            excess=("excess_value", "sum")).round(0).reset_index()
+    run = store.runs().set_index("id").loc[rid]
+    fc = (json.loads(run.summary or "{}") if isinstance(run.get("summary"), str) else {}).get("forecast") or {}
+    rp = brief.run_params(rid)
+    rules = (f" Rules: reorder when stock at delivery is below {float(rp.get('safety_weeks', 6)):g} weeks of supply; "
+             f"overstock above {float(rp.get('overstock_weeks', 26)):g} weeks; an order line is the largest of EOQ, the "
+             "supplier's minimum (MOQ) and the gap to safety stock, rounded up to whole cases, unless a transfer from a "
+             f"store above the overstock line covers it more cheaply; orders over ${float(rp.get('approval_threshold', 1000)):,.0f} "
+             "need the line manager" + (f"; orders up to ${float(rp.get('auto_po_limit', 0)):,.0f} go out on their own"
+                                        if rp.get("auto_enabled", 1) and float(rp.get("auto_po_limit", 0) or 0) > 0 else "")
+             + ".")
     return {"summary": f"Run {rid}: {sm['positions']} positions, {sm['critical']} run out before delivery "
                        f"(${sm.get('risk_after', sm['risk']):,.0f} still at risk after the plan's transfers), {sm['pos']} orders (${sm['po_total']:,.0f}), "
-                       f"{sm['transfers']} stores sending stock, {sm['auto']} messages sent automatically.",
+                       f"{sm['transfers']} stores sending stock, {sm['auto']} messages sent automatically."
+                       + (f" Forecast used: {fc['used']} ({fc.get('why', '')})." if fc.get("used") else "") + rules,
             "run": rid, "status_counts": pos.status.value_counts().to_dict(),
             "table": _table("By store", ["Store", "Run out first", "Sales at risk after transfers",
                                          f"Above {float(brief.run_params(rid).get('overstock_weeks', 26)):g} weeks"],
                             [[r.store_id, int(r.critical), f"${r.risk:,.0f}", f"${r.excess:,.0f}"] for r in by_store.itertuples()])}
+
+
+def _order_math(r, rid) -> str:
+    """How the plan set this line, step by step, from the plan's own numbers."""
+    rp = brief.run_params(rid)
+    f = lambda x, n=0: f"{float(x):,.{n}f}" if pd.notna(x) else "?"   # noqa: E731
+    rest = max(0.0, float(r.need_units or 0) - float(r.transfer_in or 0))
+    out = [f"{r.item_id} at {r.store_id}, supplier {r.supplier_id}: {f(r.on_hand)} on hand + {f(r.on_order)} on order; "
+           f"forecast {f(r.weekly_forecast)} a week ({f(r.avg_daily_forecast, 1)} a day).",
+           f"Lead time {f(r.lead_time_days)} days, so stock when a new delivery can arrive is {f(r.stock_at_delivery)} units "
+           f"({f(r.weeks_at_delivery, 1)} weeks)" + (f"; it runs out on {_d(r.stockout_date)}" if _d(r.stockout_date) else "") + ".",
+           f"Safety stock is {float(rp.get('safety_weeks', 6)):g} weeks = {f(r.safety_stock)} units, so the gap is "
+           f"{f(r.need_units)} units" + (f"; a transfer brings {f(r.transfer_in)} of them, leaving {f(rest)}"
+                                         if float(r.transfer_in or 0) > 0 else "") + "."]
+    if int(r.order_units or 0) > 0:
+        out.append(f"EOQ is {f(r.eoq)} units (its share of the ${f(r.order_fee)} order fee: ${f(r.order_cost_share, 2)}; "
+                   f"holding ${f(r.holding_cost, 3)} a unit a year"
+                   + ("; capped so the store stays under the overstock line" if bool(r.eoq_capped) else "")
+                   + f"). The order is the largest of EOQ {f(r.eoq)}, the supplier's minimum {f(r.moq)} and the gap {f(rest)}"
+                   f" (here: {r.order_basis}), rounded up to whole cases of {f(r.case_pack)}: {int(r.order_units)} units = "
+                   f"{int(r.order_units) // max(int(r.case_pack or 1), 1)} cases, ${f(r.order_value, 2)} at ${f(r.unit_cost, 2)}.")
+    else:
+        out.append("Nothing is ordered for this line" + (" (the transfer covers the gap)." if float(r.transfer_in or 0) > 0 else "."))
+    return " ".join(out)
 
 
 SORTS = {"sales_at_risk": ("risk_now", False), "days_left": ("days_of_supply", True),
@@ -77,8 +113,10 @@ def find_positions(status=None, store_id=None, item_id=None, sort_by="sales_at_r
              round(float(r.avg_daily_forecast), 1),
              round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None, _d(r.stockout_date),
              int(r.transfer_in), int(r.order_units), round(float(r.risk_now), 2)] for r in p.itertuples()]
+    detail = _order_math(p.iloc[0], rid) if item_id and store_id and len(p) == 1 else None
     return {"summary": f"{len(rows)} position(s)" + (f" with status {status}" if status else "")
                        + (f" in {store_id}" if store_id else "") + (f" for {item_id}" if item_id else ""),
+            **({"how_the_quantity_was_set": detail} if detail else {}),
             "rows": rows,
             "table": _table("Positions", ["Item", "Store", "Status", "On hand", "Sells/day", "Days left", "Runs out",
                                           "Moved in", "Ordered", "Sales at risk $"], rows)}
@@ -236,10 +274,19 @@ def supplier_status(run_id=None) -> dict:
     m = store.messages(run_id=rid)
     m = m[m.kind == "supplier_po"]
     txt = lambda v: str(v) if isinstance(v, str) and v else ""   # noqa: E731  (blank cells come back as NaN)
-    rows = [[r.ref, json.loads(r.facts).get("supplier"), r.status.replace("_", " "), txt(r.supplier_status) or "–",
-             txt(r.supplier_note)[:80]] for r in m.itertuples()]
-    return {"summary": f"{len(rows)} purchase order(s) in run {rid}.",
-            "table": _table("Purchase orders", ["Order", "Supplier", "Status", "Supplier says", "Note"], rows)}
+    allm = store.messages(run_id=rid)
+    how = lambda r: (f"automatically: {txt(r.auto_reason)}" if txt(r.auto_reason) else          # noqa: E731
+                     f"approved by {txt(r.approved_by) or txt(r.submitted_by)}" if r.status == "sent" else "–")
+    fx = lambda r: json.loads(r.facts or "{}")                                                  # noqa: E731
+    rows = [[r.ref, fx(r).get("supplier"), fx(r).get("units"), f"${float(fx(r).get('total', 0)):,.0f}",
+             r.status.replace("_", " "), how(r), txt(r.supplier_status) or "–", txt(r.supplier_note)[:80]]
+            for r in m.itertuples()]
+    auto = allm[(allm.status == "sent") & allm.auto_reason.fillna("").astype(str).str.len().gt(0)] if len(allm) else allm
+    by_kind = "; ".join(f"{n} {KIND_LABEL.get(k, k).lower()}{'' if n == 1 else 's'} ({txt(g.auto_reason.iloc[0])})"
+                        for k, g in auto.groupby("kind") for n in [len(g)]) if len(auto) else "nothing"
+    return {"summary": f"{len(rows)} purchase order(s) in run {rid}. Sent automatically by the admin's rules: {by_kind}.",
+            "table": _table("Purchase orders", ["Order", "Supplier", "Units", "Value", "Status", "How it went out",
+                                               "Supplier says", "Note"], rows)}
 
 
 # ---------------- action tools: proposals only ----------------
@@ -297,8 +344,10 @@ def propose_approval(message_id) -> dict:
 
 
 REGISTRY = {
-    "plan_overview": (plan_overview, "Totals of the latest plan and a by-store breakdown.", {}),
-    "find_positions": (find_positions, "List item-store positions, filtered and sorted.", {
+    "plan_overview": (plan_overview, "Totals of the latest plan, the forecast model used and its backtest error, "
+                                     "the planning and approval rules in force, and a by-store breakdown.", {}),
+    "find_positions": (find_positions, "List item-store positions, filtered and sorted. With both item_id and "
+                                       "store_id: also how the plan set that line's quantity, step by step.", {
         "status": {"type": "string", "enum": ["CRITICAL", "REORDER", "OK", "OVERSTOCK"],
                    "description": "CRITICAL = runs out before any delivery can arrive"},
         "store_id": {"type": "string", "description": "e.g. CA_3"}, "item_id": {"type": "string"},
@@ -315,7 +364,8 @@ REGISTRY = {
     "sales_history": (sales_history, "Weekly units sold of an item by store, from the uploaded file's past sales.", {
         "item_id": {"type": "string"}, "weeks": {"type": "integer"}}),
     "waiting_for_people": (waiting_for_people, "Items waiting for the operator or line manager, with message ids.", {}),
-    "supplier_status": (supplier_status, "Purchase orders and what suppliers replied.", {}),
+    "supplier_status": (supplier_status, "Purchase orders, how each went out (the rule or the person who "
+                                         "approved it), what suppliers replied, and what was sent automatically.", {}),
     "propose_transfer": (propose_transfer, "PROPOSE a store-to-store transfer draft. Does not act; the person "
                                            "confirms. Check spare stock first.", {
         "item_id": {"type": "string"}, "from_store": {"type": "string"}, "to_store": {"type": "string"},
