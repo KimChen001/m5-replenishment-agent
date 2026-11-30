@@ -29,7 +29,7 @@ const AGENT_NAME: Record<string, string> = { intake: "Intake", stock: "Stock", p
 type Msg = { id: number; opening: string; subject: string; closing: string; status: string; actions: string[] };
 
 export const INTENT_TONE: Record<string, "amber" | "red" | "blue" | "green" | "gray"> = {
-  delay: "amber", quantity_change: "amber", cannot_supply: "red", question: "blue", confirmed: "green", other: "gray", unmatched: "red",
+  delay: "amber", quantity_change: "amber", cannot_supply: "red", question: "blue", confirmed: "green", other: "gray", unmatched: "red", store_reply: "blue",
 };
 const SOURCE: Record<string, string> = { imap: "by email", pasted: "added by hand", simulated: "simulated" };
 const OPEN = ["draft", "returned", "pending_manager"];
@@ -181,7 +181,9 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
             </Button>
           )}
         </div>
-        {!others.length && <div className="text-mute">Updated the order&apos;s status; nothing else was needed.</div>}
+        {!others.length && <div className="text-mute">{d.intent === "store_reply"
+          ? "Nothing changed in the order: the store's message waits for your answer."
+          : <>Updated the order&apos;s status; nothing else was needed.</>}</div>}
         {others.map((f) => (
           <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left py-1 hover:text-brand-700">
             <span className="flex items-center gap-2">

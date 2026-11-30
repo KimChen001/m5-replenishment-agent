@@ -287,7 +287,8 @@ def read_sheets(source) -> dict[str, pd.DataFrame]:
     return sheets
 
 
-def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, memory=None) -> dict[str, TableMap]:
+def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, memory=None,
+                 optional: set | None = None) -> dict[str, TableMap]:
     """overrides: {table: {field: column or None}} confirmed by the reviewer; they win over every layer.
     memory: optional callable (table, headers) -> (profile_id, {field: column or None}) for a file layout
     seen and confirmed before; its mapping is reused before any rule or LLM runs."""
@@ -298,9 +299,10 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
         sheet, s = _sheet_for(table, {k: v for k, v in sheets.items() if k not in taken})
         tm = TableMap(table, sheet if s >= 0.5 else None)
         if tm.sheet is None:
-            if table in OPTIONAL_TABLES:
+            if table in OPTIONAL_TABLES or table in (optional or set()):
                 tm.data = pd.DataFrame(columns=[f.name for f in TABLES[table]])
-                tm.warnings.append(f"no {table} sheet; it is optional")
+                tm.warnings.append("no forecast sheet: the shared forecast is used" if table == "forecast"
+                                   else f"no {table} sheet; it is optional")
             else:
                 tm.errors.append(f"no sheet looks like the {table} table")
             result[table] = tm

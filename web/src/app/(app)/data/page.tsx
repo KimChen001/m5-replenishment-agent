@@ -12,7 +12,8 @@ import { fetcher, money } from "@/lib/api";
 type Sku = {
   item_id: string; dept: string | null; supplier: string; supplier_id: string; unit_cost: number; price: number | null; lead_time: number;
   moq: number; case_pack: number; sold_per_day: number | null; forecast_per_day: number; on_hand: number; worst: string;
-  stores: { store: string; status: string; on_hand: number; days: number | null }[]; spark: number[];
+  stores: { store: string; status: string; on_hand: number; days: number | null; sold_per_day?: number | null;
+    forecast_per_day?: number; spark?: number[] }[]; spark: number[];
 };
 type SkuDetail = {
   item_id: string; dept: string | null; weekly: Record<string, string | number>[]; recent: Record<string, string | number>[];
@@ -44,12 +45,15 @@ function Spark({ v }: { v: number[] }) {
   return <svg width="80" height="24" className="text-brand-600"><polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
 }
 
-function StatusDots({ stores }: { stores: Sku["stores"] }) {
+const STATUS_ORDER = ["CRITICAL", "REORDER", "OK", "OVERSTOCK", "NO DATA"];
+
+function StatusDots({ stores, only }: { stores: Sku["stores"]; only: string }) {
   return (
     <div className="flex gap-1">
       {stores.map((s) => (
         <span key={s.store} title={`${s.store}: ${STOCK_LABEL[s.status]}, ${s.on_hand} on hand${s.days != null ? `, ${s.days} days` : ""}`}
-          className="text-[10.5px] px-1.5 py-0.5 rounded text-white" style={{ background: STOCK_COLOR[s.status] }}>{s.store.replace("_", "")}</span>
+          className={clsx("text-[10.5px] px-1.5 py-0.5 rounded text-white transition-opacity", only && s.status !== only && "opacity-20")}
+          style={{ background: STOCK_COLOR[s.status] }}>{s.store.replace("_", "")}</span>
       ))}
     </div>
   );
@@ -144,35 +148,79 @@ function Skus() {
   const { data } = useSWR<{ items: Sku[]; snapshot: string; has_sales: boolean }>("/data/skus", fetcher);
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [store, setStore] = useState("");     // "" = all stores
+  const [only, setOnly] = useState("");       // "" = any status
   if (!data) return <Spinner />;
-  const rows = data.items.filter((s) => !q || `${s.item_id} ${s.supplier} ${s.dept}`.toLowerCase().includes(q.toLowerCase()));
+  const storeIds = [...new Set(data.items.flatMap((s) => s.stores.map((x) => x.store)))].sort();
+  const scope = (s: Sku) => (store ? s.stores.filter((x) => x.store === store) : s.stores);
+  const found = data.items.filter((s) => !q || `${s.item_id} ${s.supplier} ${s.dept}`.toLowerCase().includes(q.toLowerCase()));
+  const counts: Record<string, number> = {};
+  found.forEach((s) => scope(s).forEach((x) => { counts[x.status] = (counts[x.status] ?? 0) + 1; }));
+  let rows = found.filter((s) => !only || scope(s).some((x) => x.status === only));
+  if (store) {
+    const rank = (s: Sku) => STATUS_ORDER.indexOf(scope(s)[0]?.status ?? "NO DATA");
+    rows = [...rows].sort((a, b) => rank(a) - rank(b) || (scope(b)[0]?.forecast_per_day ?? 0) - (scope(a)[0]?.forecast_per_day ?? 0));
+  }
+  const view = (s: Sku) => {
+    const x = store ? scope(s)[0] : undefined;
+    return x ? { on_hand: x.on_hand, sold: x.sold_per_day, forecast: x.forecast_per_day, spark: x.spark ?? [] }
+      : { on_hand: s.on_hand, sold: s.sold_per_day, forecast: s.forecast_per_day, spark: s.spark };
+  };
   return (
     <>
-      <div className="flex items-center gap-3 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search SKUs, suppliers, departments"
-          className="w-80 rounded-lg border border-line bg-white px-3 py-2 text-[13.5px] outline-none focus:border-brand-500" />
-        <div className="text-[12.5px] text-mute">{rows.length} SKUs · {data.has_sales ? `sales from your file up to the stock count of ${data.snapshot}` : "your file has no past sales (actual_units)"}</div>
+          className="w-72 rounded-lg border border-line bg-white px-3 py-2 text-[13.5px] outline-none focus:border-brand-500" />
+        <select value={store} onChange={(e) => setStore(e.target.value)} aria-label="Store"
+          className="rounded-lg border border-line bg-white px-2.5 py-2 text-[13.5px] outline-none focus:border-brand-500">
+          <option value="">All {storeIds.length} stores</option>
+          {storeIds.map((id) => <option key={id} value={id}>{id}</option>)}
+        </select>
+        <div className="flex flex-wrap gap-1 ml-1">
+          {STATUS_ORDER.filter((k) => counts[k]).map((k) => (
+            <button key={k} onClick={() => setOnly(only === k ? "" : k)} aria-pressed={only === k}
+              title={only === k ? "Show every status again" : `Show only SKUs that are “${STOCK_LABEL[k]}”${store ? ` at ${store}` : " in some store"}`}
+              className={clsx("flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px]",
+                only === k ? "border-ink/30 bg-white shadow-sm font-medium" : "border-transparent hover:bg-white",
+                only && only !== k && "opacity-50")}>
+              <span className="size-2.5 rounded-sm" style={{ background: STOCK_COLOR[k] }} />
+              {STOCK_LABEL[k]} <span className="text-mute tabular-nums">{counts[k]}</span>
+            </button>
+          ))}
+        </div>
+        {(store || only) && <button onClick={() => { setStore(""); setOnly(""); }} className="text-[12.5px] text-brand-700 hover:underline">Clear</button>}
+      </div>
+      <div className="text-[12.5px] text-mute mb-3">
+        {rows.length} SKUs{store ? `, numbers for ${store} only` : ", numbers add up all stores"} · {data.has_sales ? `sales from your file up to the stock count of ${data.snapshot}` : "your file has no past sales (actual_units)"}
       </div>
       <Card className="overflow-hidden">
         <table className="w-full text-[13px]">
           <thead className="text-mute text-left bg-canvas/60"><tr>
-            {["SKU", "Department", "Supplier", "Stores", "On hand", "Sold / day", "Forecast / day", "12 weeks"].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
+            {["SKU", "Department", "Supplier", store ? `Status at ${store}` : "Stores", "On hand", "Sold / day", "Forecast / day", "12 weeks"].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
           </tr></thead>
           <tbody>
-            {rows.map((s) => (
-              <tr key={s.item_id} onClick={() => setOpen(s.item_id)} className="border-t border-line hover:bg-canvas cursor-pointer">
-                <td className="px-4 py-2.5 font-medium">{s.item_id}</td>
-                <td className="px-4 text-mute">{s.dept ?? "–"}</td>
-                <td className="px-4">{s.supplier}</td>
-                <td className="px-4"><StatusDots stores={s.stores} /></td>
-                <td className="px-4">{s.on_hand}</td>
-                <td className="px-4">{s.sold_per_day ?? "–"}</td>
-                <td className="px-4">{s.forecast_per_day}</td>
-                <td className="px-4"><Spark v={s.spark} /></td>
-              </tr>
-            ))}
+            {rows.map((s) => {
+              const v = view(s);
+              const x = store ? scope(s)[0] : undefined;
+              return (
+                <tr key={s.item_id} onClick={() => setOpen(s.item_id)} className="border-t border-line hover:bg-canvas cursor-pointer">
+                  <td className="px-4 py-2.5 font-medium">{s.item_id}</td>
+                  <td className="px-4 text-mute">{s.dept ?? "–"}</td>
+                  <td className="px-4">{s.supplier}</td>
+                  <td className="px-4">
+                    {store ? (x ? <Pill tone={STATUS_TONE[x.status]}>{STOCK_LABEL[x.status]}{x.days != null ? ` · ${x.days} days` : ""}</Pill> : <span className="text-mute">not stocked</span>)
+                      : <StatusDots stores={s.stores} only={only} />}
+                  </td>
+                  <td className="px-4 tabular-nums">{v.on_hand}</td>
+                  <td className="px-4 tabular-nums">{v.sold ?? "–"}</td>
+                  <td className="px-4 tabular-nums">{v.forecast ?? "–"}</td>
+                  <td className="px-4"><Spark v={v.spark} /></td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        {!rows.length && <div className="px-4 py-6 text-[13px] text-mute">No SKU matches. Clear the filters to see all of them.</div>}
       </Card>
       {open && <SkuPanel id={open} onClose={() => setOpen(null)} />}
     </>
@@ -252,7 +300,7 @@ function Suppliers() {
 type ModelScore = { model: string; kind: string; rows: number | null; weeks: number | null; mae: number | null; wape: number | null;
   r2: number | null; used: boolean; covers?: number; of?: number };
 type ForecastView = {
-  used?: string; why?: string; setting: string; snapshot?: string; models: ModelScore[];
+  used?: string; why?: string; source?: string; setting: string; snapshot?: string; models: ModelScore[];
   disagree: { item_id: string; store_id: string; status: string; plan_weekly: number; others_weekly: number }[];
 };
 const pct = (x: number | null) => (x == null ? "–" : `${Math.round(x * 1000) / 10}%`);
@@ -266,6 +314,7 @@ function Forecast() {
     <div className="space-y-4">
       <Card className="p-5">
         <div className="text-[15px] font-semibold">The plan uses {data.used ?? "the forecast in the file"}</div>
+        {data.source && data.source !== "the workbook" && <div className="text-[12.5px] text-brand-700 mt-0.5">From {data.source}</div>}
         {data.why && <div className="text-[13px] text-mute mt-0.5">{data.why[0].toUpperCase() + data.why.slice(1)}. Change it in Settings, Planning.</div>}
         {ms.length ? (
           <table className="w-full text-[13px] mt-4 tabular-nums">

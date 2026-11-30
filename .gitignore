@@ -14,3 +14,8 @@ data/files/
 video/out/
 video/shots/
 video/blank.html
+
+# the shared forecast feed (sent through the API; can be large)
+data/forecast_feed/
+# demo backups of filed originals
+data/files_backup*/

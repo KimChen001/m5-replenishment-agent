@@ -75,8 +75,9 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
     return out
 
 
-def match(reply: dict, sent: pd.DataFrame) -> dict | None:
-    """sent: messages of kind supplier_po that went out."""
+def match(reply: dict, sent: pd.DataFrame, headers_only: bool = False) -> dict | None:
+    """sent: messages of kind supplier_po that went out. headers_only: follow In-Reply-To / References alone
+    (a store notice quotes the PO number, so the text can't tell a store's answer from the supplier's)."""
     if sent.empty:
         return None
     sent = sent.sort_values("sent_at", ascending=False) if "sent_at" in sent else sent     # newest first
@@ -85,6 +86,8 @@ def match(reply: dict, sent: pd.DataFrame) -> dict | None:
     for tok in re.findall(r"<[^>]+>", refs) or refs.split():   # In-Reply-To first, then References newest first
         if tok in ids:
             return sent.loc[ids[tok]].to_dict()
+    if headers_only:
+        return None
     found = PO_RE.findall(f"{reply.get('subject', '')} {reply.get('body', '')}")
     cands = set()
     for po in found:

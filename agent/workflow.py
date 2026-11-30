@@ -19,7 +19,7 @@ import threading
 
 import pandas as pd
 
-from . import emails, files, forecasts, inbox, mailer, store, trace
+from . import emails, feed, files, forecasts, inbox, llm, mailer, store, trace
 from . import brief
 from .brief import needs_mgr
 from .engine import _routes, plan as make_plan
@@ -66,6 +66,18 @@ def run_agent(*args, **kwargs) -> int:
 def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: dict, use_llm=True,
               mapping_stats: dict | None = None, intake: dict | None = None) -> int:
     require(user, "run")
+    source_fc = "the workbook"
+    if tables.get("forecast") is None or not len(tables["forecast"]):
+        # stock count only: take the shared forecast's rows for these items and stores
+        fi = feed.info()
+        keys0 = set(zip(tables["inventory"].item_id.astype(str), tables["inventory"].store_id.astype(str)))
+        rows = feed.rows_for(keys0) if fi else None
+        if rows is None or not len(rows):
+            raise ValueError("No forecast for this stock count: the workbook has no forecast sheet and "
+                             + ("the shared forecast has no rows for its items and stores." if fi else
+                                "no shared forecast has been sent. Add a forecast sheet, or send the forecast first."))
+        tables = {**tables, "forecast": rows}
+        source_fc = f"the shared forecast sent {fi['uploaded_at']} by {fi['uploaded_by']}"
     snap0 = forecasts.snapshot_of(tables)
     day0, sups = str(pd.Timestamp(snap0).date()), set(tables["suppliers"].supplier_id.astype(str))
     later = [(str(r.snapshot_date)[:10], int(r.id)) for r in store.runs().itertuples()
@@ -89,11 +101,14 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
                "po_total": round(float(out["purchase_orders"].total.sum()), 2) if len(out["purchase_orders"]) else 0.0,
                "sales_at_risk": round(float(pos.get("lost_sales_risk", pd.Series(dtype=float)).sum()), 2),
                "mapping": mapping_stats or {},
-               "forecast": {"used": fx.used, "why": fx.why, "models": int(len(fx.scores)) or 1,
+               "forecast": {"used": fx.used, "why": fx.why, "models": int(len(fx.scores)) or 1, "source": source_fc,
                             "disagree": int(pos.get("models_disagree", pd.Series(dtype=bool)).fillna(False).sum())}}
     snap = out["snapshot"].snapshot_date.iloc[0]
+    # the run keeps the forecast rows it planned with (forecast_used) and, from the forecast input, only the past
+    # sales: storing every model's backtest rows again on every run grew the database by ~0.5 GB per 14,000 series
+    kept = {**tables, "forecast": _past_sales(tables["forecast"], snap0)}
     rid = store.save_run(user["username"], source_name, snap, params, summary,
-                         {**{k: v for k, v in out.items()}, **{f"input_{k}": v for k, v in tables.items()}})
+                         {**{k: v for k, v in out.items()}, **{f"input_{k}": v for k, v in kept.items()}})
 
     try:
         # --- trace: intake, stock and planner agents ---
@@ -905,6 +920,10 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     reading = {**reply, "body": inbox.strip_quoted(reply.get("body") or "") + extra}   # attachments count; quotes don't
     msgs = store.messages(status="sent")
     pos_sent = msgs[msgs.kind == "supplier_po"] if len(msgs) else msgs
+    if not po_ref and len(msgs):                  # an answer to a store notice or transfer request we sent
+        notice = inbox.match(reading, msgs[msgs.kind != "supplier_po"], headers_only=True)
+        if notice is not None:
+            return _answer_to_notice(user, reply, reading, source, notice, pos_sent, atts, read, use_llm)
     mentions = None
     if po_ref:                                    # a person chose the order: the text doesn't move it elsewhere
         hit = pos_sent[pos_sent.ref == po_ref] if len(pos_sent) else pos_sent
@@ -1227,10 +1246,75 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     return {"reply_id": rid, "po": m["ref"], **cls, "method": method, "actions": actions, "auto": auto}
 
 
-def _keep_reply(reply: dict, source: str, rid: int, po_id: int | None, atts: list, read: list):
-    """File the supplier's original: the raw email (or the pasted text) and each attachment as received."""
+def _past_sales(fc: pd.DataFrame, snap) -> pd.DataFrame:
+    """One row per item, store and day with the units actually sold, up to the stock count (the history the
+    Data page and the chat read); the forecasts themselves are kept in forecast_used and model_scores."""
+    if "actual_units" not in fc or not len(fc):
+        return fc.iloc[0:0]
+    a = fc[pd.to_numeric(fc.actual_units, errors="coerce").notna()].copy()
+    a["date"] = pd.to_datetime(a["date"]).dt.normalize()
+    a = a[a.date <= pd.Timestamp(snap)].drop_duplicates(["item_id", "store_id", "date"])
+    cols = [c for c in ("item_id", "store_id", "date", "model", "forecast_units", "actual_units") if c in a]
+    return a[cols].reset_index(drop=True)
+
+
+def _summarise_answer(body: str, notice: dict, who: str) -> str | None:
+    """One plain English line on what the recipient of a notice wrote back (any language). Every number in it must
+    come from their reply or our notice, else None and the caller quotes them instead."""
+    if not body or not llm.available():
+        return None
+    system = ("You read a short email reply from a store team (or another internal recipient) to a notice we sent "
+              "them; it may be in any language. Return JSON {\"summary\": \"...\"}: ONE plain English sentence that "
+              "starts with the sender's name and says what they told us. Keep every number as they wrote it; you may "
+              "also use numbers from our notice. Read an obvious typo after a number as the unit. No advice.")
+    try:
+        out = llm.chat_json(system, f"Sender: {who}\nOur notice: {notice.get('subject', '')}\n\nTheir reply:\n{body[:1500]}")
+    except Exception:
+        return None
+    text = " ".join(str(out.get("summary") or "").split())
+    allowed = set(re.findall(r"\d+", f"{body} {notice.get('subject', '')} {who}".replace(",", "")))
+    if not text or not set(re.findall(r"\d+", text.replace(",", ""))) <= allowed:
+        return None                               # a number they didn't write: quote them instead
+    return text[:300]
+
+
+def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, pos_sent, atts: list, read: list,
+                      use_llm: bool = True) -> dict:
+    """Someone we notified (usually a store) answers the notice. It is not the supplier speaking, so nothing in the
+    order changes by itself: the agent says in one line what they wrote and drafts an answer for a person to finish."""
+    f = _facts(n)
+    who = str(f.get("store") or n.get("to_name") or n.get("to_addr") or "The recipient")
+    po = pos_sent[pos_sent.ref == n.get("depends_on")] if n.get("depends_on") and len(pos_sent) else pos_sent.iloc[0:0]
+    link = po.sort_values("sent_at").iloc[-1].to_dict() if len(po) else n
+    body = " ".join((reading.get("body") or "").split())
+    summary = _summarise_answer(body, n, who) if use_llm else None
+    method = "llm" if summary else "rules"
+    summary = summary or f"{who} answered our notice: \u201c{body[:160]}\u201d"
+    aid = _draft(int(n["run_id"]), int(n["id"]), dict(
+        kind="supplier_answer", ref=f"{n['ref']}/answer", recipient_role=n.get("recipient_role") or "store_team",
+        to_addr=n["to_addr"], to_name=n["to_name"], subject=f"Re: {n['subject']}", table_html="", table_text="",
+        facts={"po_id": link.get("ref"), "store": who, "notice_reply": True, "check_only": True, "summary": summary,
+               "question": body[:300]},
+        opening=(f"Dear {n['to_name']},\n\nThank you for your reply about the delivery notice.\n\n"
+                 "[ANSWER: read what they wrote and write the reply here, or choose No reply needed]"),
+        closing="Kind regards,\nReplenishment team"), False)
+    _thread(aid, n)
+    store.update_message(aid, comment=f"From {who}, answering our notice (not the supplier): nothing in the order "
+                                      "changed. Decide whether the order or a transfer should change, then answer.")
+    rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
+                          body=reply.get("body"), email_message_id=reply.get("email_message_id"),
+                          matched_message=int(link["id"]), intent="store_reply", summary=summary, method=method,
+                          actions=json.dumps([aid]), changes="[]")
+    _keep_reply(reply, source, rid, int(link["id"]), atts, read, sender="store")
+    store.log(user, "reply to a notice", message_id=int(n["id"]), run_id=int(n["run_id"]),
+              detail=f"reply {rid} from {who}; answer draft {aid}")
+    return {"reply_id": rid, "po": link.get("ref"), "intent": "store_reply", "summary": summary, "actions": [aid]}
+
+
+def _keep_reply(reply: dict, source: str, rid: int, po_id: int | None, atts: list, read: list, sender: str = "supplier"):
+    """File the sender's original: the raw email (or the pasted text) and each attachment as received."""
     if reply.get("raw"):
-        files.save(reply["raw"], "supplier_email.eml", "message/rfc822", "in", "email", po_message_id=po_id,
+        files.save(reply["raw"], f"{sender}_email.eml", "message/rfc822", "in", "email", po_message_id=po_id,
                    reply_id=rid, read_note="original email with headers")
     else:
         how = {"pasted": "added by hand", "simulated": "simulated for the demo"}.get(source, source)

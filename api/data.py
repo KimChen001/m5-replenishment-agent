@@ -84,6 +84,15 @@ def _window_days(s: pd.DataFrame, days: int) -> int:
     return int(min(days, s.ago.max() + 1)) if len(s) else days
 
 
+def _store_spark(weekly, item_id, store_id) -> list[int]:
+    """12 weekly totals for one item in one store (0 for weeks with no sales)."""
+    try:
+        w = weekly.loc[(item_id, store_id)]
+    except KeyError:
+        return [0] * 12
+    return [int(v) for v in w.reindex(range(12), fill_value=0).tolist()]
+
+
 def skus(rid) -> dict:
     t = _tables(rid)
     if t is None:
@@ -93,8 +102,10 @@ def skus(rid) -> dict:
     if s is not None:
         last28 = s[s.ago < 28]
         per_day = last28.groupby("item_id").units.sum() / _window_days(s, 28)
+        store_day = last28.groupby(["item_id", "store_id"]).units.sum() / _window_days(s, 28)
         wk = s[s.ago < 84].assign(w=lambda d: 11 - d.ago // 7)      # 12 whole weeks ending on the stock count
         weekly = wk.groupby(["item_id", "w"]).units.sum()
+        store_weekly = wk.groupby(["item_id", "store_id", "w"]).units.sum()
     sup = t["input_suppliers"].set_index("supplier_id").supplier_name
     price, _ = _prices(t["input_items"])
     pos = t["positions"]
@@ -113,7 +124,10 @@ def skus(rid) -> dict:
                     "forecast_per_day": round(float(p.avg_daily_forecast.sum()), 1), "on_hand": int(p.on_hand.sum()),
                     "worst": p.status.iloc[0] if len(p) else "NO DATA",
                     "stores": [{"store": r.store_id, "status": r.status, "on_hand": int(r.on_hand),
-                                "days": round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None}
+                                "days": round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None,
+                                "forecast_per_day": round(float(r.avg_daily_forecast), 1),
+                                "sold_per_day": round(float(store_day.get((it.item_id, r.store_id), 0)), 1) if s is not None else None,
+                                "spark": _store_spark(store_weekly, it.item_id, r.store_id) if s is not None else []}
                                for r in p.sort_values("store_id").itertuples()],
                     "spark": spark})
     out.sort(key=lambda x: (ORDER.get(x["worst"], 9), -x["forecast_per_day"]))
@@ -177,7 +191,7 @@ def forecast(rid) -> dict:
         d = pos[pos.models_disagree.fillna(False).astype(bool)]
         off = [{"item_id": r.item_id, "store_id": r.store_id, "status": r.status, "plan_weekly": round(float(r.weekly_forecast), 1),
                 "others_weekly": round(float(r.ref_weekly), 1)} for r in d.itertuples()]
-    return {"used": fx.get("used"), "why": fx.get("why"), "setting": store.settings().get("forecast_model", "auto"),
+    return {"used": fx.get("used"), "why": fx.get("why"), "source": fx.get("source"), "setting": store.settings().get("forecast_model", "auto"),
             "models": sc.to_dict("records") if len(sc) else [], "disagree": off, "snapshot": str(run.snapshot_date)[:10]}
 
 

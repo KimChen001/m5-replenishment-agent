@@ -53,6 +53,7 @@ function EmailCard({ admin }: { admin: boolean }) {
   const [f, setF] = useState({ address: "", app_password: "", test_inbox: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [ti, setTi] = useState<string | null>(null);     // test inbox being edited (null = not editing)
   if (!mb) return null;
   const live = mb.mode === "live";
   async function connect() {
@@ -62,6 +63,18 @@ function EmailCard({ admin }: { admin: boolean }) {
       await mutate(await post<Mailbox>("/mailbox/connect", f), false);
       setOpen(false);
       setF({ address: "", app_password: "", test_inbox: "" });
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveTestInbox() {
+    setBusy(true);
+    setErr("");
+    try {
+      await mutate(await put<Mailbox>("/mailbox/test-inbox", { test_inbox: ti ?? "" }), false);
+      setTi(null);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -86,6 +99,21 @@ function EmailCard({ admin }: { admin: boolean }) {
           : !open && <Button variant="primary" onClick={() => setOpen(true)}>Connect Gmail</Button>)}
       </div>
       {mb.error && live && <div className="mt-3 text-[12.5px] text-risk-700">Last check failed: {mb.error}</div>}
+      {admin && live && (ti === null
+        ? <button className="mt-2 ml-12 text-[12.5px] text-brand-700 hover:underline" onClick={() => { setTi(mb.test_inbox ?? ""); setErr(""); }}>
+            {mb.test_inbox ? "Change the test inbox" : "Set a test inbox"}</button>
+        : (
+          <div className="mt-3 ml-12 text-[13px]">
+            <div className="flex gap-2 items-center">
+              <input className="w-80 rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500 bg-white"
+                value={ti} onChange={(e) => setTi(e.target.value)} placeholder="your-own@gmail.com" autoComplete="off" />
+              <Button variant="primary" loading={busy} onClick={saveTestInbox}>Save</Button>
+              <Button variant="ghost" onClick={() => { setTi(null); setErr(""); }}>Cancel</Button>
+            </div>
+            <div className="text-[12px] text-mute mt-1">Every email goes here instead of the workbook&apos;s addresses; reply from it to play the supplier. Leave it empty to send to the real addresses.</div>
+            {err && <div className="text-risk-700 mt-1">{err}</div>}
+          </div>
+        ))}
       {open && !live && (
         <div className="mt-4 pt-4 border-t border-line grid gap-3 text-[13px]">
           <label>Agent&apos;s Gmail address

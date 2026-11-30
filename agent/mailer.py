@@ -59,14 +59,25 @@ def dry_run() -> bool:
 def test_login(user: str, password: str) -> str | None:
     """Log in to Gmail SMTP and IMAP with these credentials. Returns None if both work, else a plain error."""
     try:
-        with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as s:
-            s.starttls()
-            s.login(user, password)
+        s = smtplib.SMTP("smtp.gmail.com", 587, timeout=20)
+        s.starttls()
+    except Exception as e:
+        return f"Couldn't reach Gmail to send: {str(e)[:120]}"
+    try:
+        s.login(user, password)
     except smtplib.SMTPAuthenticationError:
         return ("Gmail refused the address or app password. Use a 16-letter app password "
                 "(Google Account → Security → App passwords), not the normal password.")
+    except smtplib.SMTPServerDisconnected:     # Gmail often hangs up instead of answering a wrong login
+        return ("Gmail closed the connection while checking the address and app password. "
+                "Check both (the app password is 16 letters) and try again.")
     except Exception as e:
-        return f"Couldn't reach Gmail to send: {str(e)[:120]}"
+        return f"Gmail login failed: {str(e)[:120]}"
+    finally:
+        try:
+            s.quit()
+        except Exception:
+            pass
     try:
         with imaplib.IMAP4_SSL("imap.gmail.com", timeout=20) as im:
             im.login(user, password)

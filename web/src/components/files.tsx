@@ -52,14 +52,14 @@ export function FilesCard({ files, poId, poRef }: { files: FileCard[]; poId: num
               className="w-full text-left flex items-center gap-3 px-5 py-2.5 hover:bg-canvas">
               <Icon f={f} />
               <div className="flex-1 min-w-0">
-                <div className="truncate"><span className="font-medium">{f.kind === "email" ? (f.direction === "in" ? "Supplier's original message" : f.name) : f.name}</span>
+                <div className="truncate"><span className="font-medium">{f.kind === "email" ? (f.direction === "in" ? (f.name.startsWith("store_") ? "Store's original message" : "Supplier's original message") : f.name) : f.name}</span>
                   <span className="text-mute"> · {size(f.size)} · {agoText(f.at)}</span></div>
                 <div className={clsx("text-[12px] truncate", f.note?.startsWith("read") ? "text-brand-700" : f.note?.includes("person") ? "text-warn-700" : "text-mute")}>
                   {f.note ? `${f.note} · ` : ""}fingerprint {f.fingerprint}
                 </div>
               </div>
               <span className={clsx("text-[11.5px] px-2 py-0.5 rounded-full shrink-0", f.direction === "in" ? "bg-info-50 text-info-700" : "bg-brand-50 text-brand-700")}>
-                {f.direction === "in" ? "from supplier" : "we sent"}
+                {f.direction === "in" ? (f.name.startsWith("store_") ? "from store" : "from supplier") : "we sent"}
               </span>
             </button>
           </li>

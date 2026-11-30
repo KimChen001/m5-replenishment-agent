@@ -48,6 +48,19 @@ flowchart LR
 | Supplier replies | The LLM extracts the intent, a new date, quantity changes and any question; code checks the date and that items are on the order | One reply can carry several things: each gets its own follow-up (store update, note to the manager, answer for a person to write) |
 | What goes out without a person | Admin rules (`auto_reason` in `agent/workflow.py`): store notices, notes to the line manager, purchase orders up to a limit capped at the approval threshold; every automatic send is logged with the rule that allowed it | Routine messages do not wait; money and commitments still need a person |
 | Supplier ships less | Code finds the store with the most stock above the overstock line for that item and drafts a transfer, which needs approval | The agent proposes the fix, a person decides |
+| A store answers a notice | Code follows the reply's In-Reply-To / References to the notice we sent (the text alone can't tell a store from the supplier, since a notice quotes the PO number); the LLM writes one line on what they said, every number checked against their words and our notice; an answer draft waits for a person and the order does not change by itself | A store saying "we can only take 240 of the 288" is a decision for the planner, not an automatic re-plan |
+
+## Shared forecast feed (API)
+
+At company scale the forecast is made centrally (all item-store series, e.g. the 30,490 M5 series) and planners each look after their own stores. The forecasting side sends the forecast once through the API; planners then upload only their stock count, and each run takes the feed's rows for the items and stores in it. A workbook that has its own forecast sheet still uses it.
+
+```
+python scripts/push_forecast.py data/sample_forecast.parquet --user admin    # CSV, CSV.gz or Parquet; admin only
+```
+
+`POST /api/forecasts` (admin) replaces the feed, `GET /api/forecasts` describes it, `DELETE /api/forecasts` removes it. Columns: `item_id, store_id, date, forecast_units` and optionally `model, actual_units`. The feed is one Parquet file next to the database (`data/forecast_feed/`, git-ignored). `data/make_feed_demo.py` splits the sample into `sample_forecast.parquet` and `sample_stock_only.xlsx`; the stock-only upload gives exactly the same plan as the full sample workbook.
+
+Scale test (dummy data for every FOODS item in all 10 stores, 14,370 item-store series, 5.6 million forecast rows with 24 weeks of backtest for two models): the feed uploads in 3 s and is stored in 19.5 MB (an Excel sheet holds 1,048,576 rows); a California planner's stock count (4 stores, 5,748 series) uploads in 1 s and plans in 21 s, with 11 items in the Inbox because orders group by supplier and transfers by store. A run now stores only the past sales from the forecast input (the forecasts it used are kept in `forecast_used`), which cut the stored input from 9.5 MB to 3.9 MB on the sample.
 
 ## Roles
 
@@ -92,7 +105,7 @@ Sign in and click **Try it with the sample data** on Home (or **Run the sample**
 
 **Upload template.** `data/dummy_data_template.xlsx` (rebuilt from the schema by `data/make_template.py`; *Download the blank template* in the app) has one sheet per table with the headers, a grey example row and a README sheet explaining every column. The optional `transport` sheet lists cost per unit by route: supplier to store (order freight) and store to store (transfers); only listed store pairs can transfer, and with no store-to-store rows there are no transfers (the plan says so). Lead time can be given per item and store in the inventory sheet, and a yearly holding cost per unit in the items sheet. The Data pages show sales from the uploaded forecast sheet's `actual_units` (up to the stock count); `data/m5/sales.csv.gz` (`data/m5_extract.py`, the items of both workbooks in the 10 stores) only holds M5's actual sales after the stock count for the replay below. The stock-count date (`snapshot_date`) can't be older than the last plan made for the same suppliers: an older count would replace newer orders, so the upload is refused. Dates written like 4/1/2016 must show which part is the day (or use YYYY-MM-DD), and a holding cost is read as a rate only when its column says so (e.g. `Holding cost %`).
 
-**Real email.** Create a Gmail account for the agent, turn on 2-step verification and create an app password. Then, signed in as an admin, open Settings → Email → Connect Gmail: the app logs in once to check the password and switches to live (saved in `data/.mail.json`, git-ignored). Add a test inbox there for the demo and every email goes to it, labelled with who it was for. On a host without a disk, set `SMTP_USER`, `SMTP_PASSWORD` and `DRY_RUN=0` instead. The same credentials read replies over IMAP: the API checks the mailbox every minute (`MAIL_POLL_SECONDS`), and the Inbox has a Check now button. Only mail that points at a purchase order we sent (In-Reply-To header or PO number) or comes from an address we wrote to becomes a supplier message; Google's own notices are skipped.
+**Real email.** Create a Gmail account for the agent, turn on 2-step verification and create an app password. Then, signed in as an admin, open Settings → Email → Connect Gmail: the app logs in once to check the password and switches to live (saved in `data/.mail.json`, git-ignored). Add a test inbox there for the demo (or later with Set a test inbox, without typing the app password again) and every email goes to it, labelled with who it was for. On a host without a disk, set `SMTP_USER`, `SMTP_PASSWORD` and `DRY_RUN=0` instead. The same credentials read replies over IMAP: the API checks the mailbox every minute (`MAIL_POLL_SECONDS`), and the Inbox has a Check now button. Only mail that points at a purchase order we sent (In-Reply-To header or PO number) or comes from an address we wrote to becomes a supplier message; Google's own notices are skipped.
 
 **Deploy.** On [Streamlit Community Cloud](https://share.streamlit.io), create an app from this repository with `app.py`, and paste the keys from `.env.example` into the app's Secrets; the admin and demo accounts are created on first start. Use strong passwords on a public deployment. The SQLite database lives on the server's disk and resets when the app restarts.
 
@@ -129,9 +142,11 @@ The report also lists the problems the evaluation and end-to-end testing found a
 - Safety stock is a fixed number of weeks of supply for every item, not tied to forecast error; lead times are fixed; EOQ shares the order fee across the lines of one order; no supplier capacity or shelf space limits.
 - The LLM can still word an email awkwardly; the reviewer reads every draft. The number check does not catch a wrong *word* (e.g. "Tuesday" for a date), only numbers.
 - One Gmail inbox and a single SQLite file: fine for a pilot, not for many users at once.
+- At thousands of series the Data page loads slowly (14 s for 1,437 items) and every run adds tens of MB to the database (run tables are stored as JSON); a run over ~25,000 series takes longer than the web request allows and would need a background job.
+- The forecast feed is sent with an admin sign-in; a production setup would give the forecasting job its own API key. Which stores each planner looks after is not configured in the app yet.
 
 ## Files
 
-`app.py` (platform) · `ui.py` (theme colours, layout, step bar, activity feed; icons from the Figma Community set *Shipping and delivery Company Icons*, recoloured, in `assets/icons`) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `seed_users.py`
+`app.py` (platform) · `ui.py` (theme colours, layout, step bar, activity feed; icons from the Figma Community set *Shipping and delivery Company Icons*, recoloured, in `assets/icons`) · `agent/` (`schema.py` data contract, `mapping.py`, `engine.py`, `emails.py`, `workflow.py`, `mailer.py`, `inbox.py`, `store.py`, `llm.py`, `feed.py` shared forecast) · `data/` (demo workbooks and generator) · `eval/` (evaluation and report) · `scripts/push_forecast.py` · `seed_users.py`
 
 **Team** · Workflow design and data prep by Kayla and Marco. AI agent by Zhixin.

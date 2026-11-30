@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from agent import brief, chat as chat_agent, files, llm, mailer, metrics, store, trace, workflow
+from agent import brief, chat as chat_agent, feed, files, llm, mailer, metrics, store, trace, workflow
 from agent.emails import KIND_LABEL
 from agent.mapping import map_workbook, summary as map_summary
 from agent.workflow import NotAllowed
@@ -387,7 +387,43 @@ def run_trace(rid: str, user=Depends(current_user)):
                                                    "by": r.created_by, "at": r.created_at}})
 
 
-PLAN_INPUT_ERRORS = ("This stock count is from", "The forecast sheet runs from", "The forecast holds several models")
+PLAN_INPUT_ERRORS = ("This stock count is from", "The forecast sheet runs from", "The forecast holds several models",
+                     "No forecast for this stock count")
+
+
+# ---------------- shared forecast feed ----------------
+@app.get("/api/forecasts")
+def forecast_feed(user=Depends(current_user)):
+    """What the shared forecast holds (None until the forecasting side sends one)."""
+    return {"feed": feed.info()}
+
+
+@app.post("/api/forecasts")
+def forecast_feed_upload(file: UploadFile = File(...), user=Depends(current_user)):
+    """The forecasting side (a model job or an admin) sends the forecast for every item and store: CSV, CSV.gz or
+    Parquet with item_id, store_id, date, forecast_units [, model, actual_units]. It replaces the previous one."""
+    workflow.require(user, "admin")
+    data = file.file.read()
+    if len(data) > 800_000_000:
+        raise HTTPException(413, "This file is over 800 MB: send it as Parquet or gzip the CSV.")
+    try:
+        df = feed.read_upload(data, file.filename or "forecast.csv")
+        note = feed.save(df, user["username"], file.filename or "forecast")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"I couldn't read this forecast file ({type(e).__name__}: {str(e)[:120]}).")
+    store.log(user, "sent the shared forecast", detail=f"{note['series']:,} item-store series, {note['rows']:,} rows, "
+                                                        f"models {', '.join(note['models'])}")
+    return {"feed": note}
+
+
+@app.delete("/api/forecasts")
+def forecast_feed_clear(user=Depends(current_user)):
+    workflow.require(user, "admin")
+    feed.clear()
+    store.log(user, "removed the shared forecast")
+    return {"feed": None}
 DEMOS = {"sample": "dummy_data_filled.xlsx", "clean": "demo_clean.xlsx", "messy": "demo_messy.xlsx"}
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -404,7 +440,8 @@ def template(filled: bool = False, user=Depends(current_user)):
 TABS = {"needs": None, "waiting": ["pending_manager", "approved_waiting"], "done": ["sent", "rejected", "send_failed"]}
 ROLE_TO = {"supplier": "Supplier", "store_team": "Store", "manager": "Line manager", "merchandising": "Merchandising"}
 INTENT = {"confirmed": "Confirmed", "delay": "Delivery delayed", "quantity_change": "Ships less",
-          "cannot_supply": "Cannot supply", "question": "Asked a question", "other": "Replied", "unmatched": "Not matched"}
+          "cannot_supply": "Cannot supply", "question": "Asked a question", "other": "Replied", "unmatched": "Not matched",
+          "store_reply": "Store replied"}
 
 
 def counterpart(r: dict) -> str:
@@ -432,7 +469,9 @@ def _reply_card(x: dict, msgs: pd.DataFrame) -> dict:
              "unmatched": "Couldn't match it to an order",
              "stranger": "Not from the supplier: read it yourself"}[status]
     return {"id": int(x["id"]), "direction": "in", "received_at": x.get("received_at"), "source": x.get("source"),
-            "from": x.get("from_addr"), "supplier": f.get("supplier") or x.get("from_addr"),
+            "from": x.get("from_addr"),
+            "supplier": (counterpart(fu.iloc[0].to_dict()) if x.get("intent") == "store_reply" and len(fu)
+                         else f.get("supplier") or x.get("from_addr")),
             "po": po_row["ref"] if po_row else None, "po_message_id": int(po_row["id"]) if po_row else None,
             "intent": x.get("intent"), "intent_label": INTENT.get(x.get("intent"), x.get("intent")),
             "summary": x.get("summary"), "new_date": x.get("new_date"), "status": status, "status_label": label,
@@ -493,11 +532,31 @@ def mailbox_connect(body: MailConnect, user=Depends(current_user)):
     addr, pw = body.address.strip(), body.app_password.replace(" ", "").strip()
     if "@" not in addr or len(pw) < 8:
         raise HTTPException(400, "Enter the Gmail address and its 16-letter app password.")
+    if (body.test_inbox or "").strip().lower() == addr.lower():
+        raise HTTPException(400, "Use another inbox as the test inbox, not the agent's own address.")
     err = mailer.test_login(addr, pw)
     if err:
         raise HTTPException(400, err)
     mailer.save(user=addr, password=pw, live=True, redirect=(body.test_inbox or "").strip())
     store.log(user, "connected the agent mailbox", detail=addr + (f", test inbox {body.test_inbox}" if body.test_inbox else ""))
+    return clean(mailbox_info())
+
+
+class TestInbox(BaseModel):
+    test_inbox: str = ""
+
+
+@app.put("/api/mailbox/test-inbox")
+def mailbox_test_inbox(body: TestInbox, user=Depends(current_user)):
+    """Admin sets or clears the test inbox (every email goes there instead of the workbook's addresses)."""
+    workflow.require(user, "admin")
+    addr = body.test_inbox.strip()
+    if addr and ("@" not in addr or " " in addr or "," in addr):
+        raise HTTPException(400, "Enter one email address, or leave it empty to send to the workbook's addresses.")
+    if addr and addr.lower() == (mailer.config()["user"] or "").lower():
+        raise HTTPException(400, "Use another inbox as the test inbox, not the agent's own address.")
+    mailer.save(redirect=addr)
+    store.log(user, "changed the test inbox", detail=addr or "none, emails go to the workbook's addresses")
     return clean(mailbox_info())
 
 
@@ -830,7 +889,8 @@ def upload(file: UploadFile = File(...), user=Depends(current_user)):
         UPLOADS.pop(next(iter(UPLOADS)))
     UPLOADS[uid] = data
     try:
-        maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile)
+        maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile,
+                            optional={"forecast"} if feed.info() else None)
     except Exception as e:
         raise HTTPException(400, f"I couldn't read this as an Excel workbook (.xlsx): {str(e)[:120]}")
     return {"upload_id": uid, "name": file.filename, **_mapping_json(maps)}
@@ -858,7 +918,7 @@ def run(body: RunReq, user=Depends(current_user)):
     with trace.timed() as t_map:
         try:
             maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides,
-                                memory=store.find_profile)
+                                memory=store.find_profile, optional={"forecast"} if feed.info() else None)
         except Exception as e:
             raise HTTPException(400, f"I couldn't read this as an Excel workbook (.xlsx): {str(e)[:120]}")
     mj = _mapping_json(maps)
