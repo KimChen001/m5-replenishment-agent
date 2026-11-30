@@ -235,7 +235,9 @@ def describe(r: dict, s: dict | None = None) -> dict:
     if r["status"] == "draft" and str(r.get("comment") or "").startswith(HOLD_PREFIXES):
         c["why"] = str(r["comment"])                  # why the agent held it back, in its own words
     if r["status"] == "returned":
-        c["why"] = f"Returned by the line manager: {r.get('comment') or ''}"
+        c["why"] = f"Returned by the line manager: {r.get('comment') or ''}" + (
+            " Quantities come from the plan and can't be changed here: send it as it is, or reject it with a note."
+            if k in ("supplier_po", "transfer", "overstock_plan") else "")
         c["rank"] += 1e8
     if f.get("replaces") and r["status"] in ("draft", "returned", "pending_manager", "approved_waiting") \
             and not c["why"].startswith("Changes "):

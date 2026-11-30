@@ -126,7 +126,7 @@ function MessageView({ id, similar, onChanged, openOrder }: { id: number; simila
             <div className="mt-3 flex gap-2">
               <input autoFocus value={comment} onChange={(e) => setComment(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && comment.trim()) { if (ask === "tell") tell(); else act(ask, { comment }); } }}
-                placeholder={ask === "tell" ? "e.g. Shorter, and mention the delivery is urgent" : ask === "return" ? "What should the operator change?" : "Why are you rejecting it? (optional)"}
+                placeholder={ask === "tell" ? "e.g. Shorter, and mention the delivery is urgent" : ask === "return" ? "Note for the operator (they can reword it or reject it; quantities come from the plan)" : "Why are you rejecting it? (optional)"}
                 className="flex-1 rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500" />
               <Button variant="dark" loading={busy} disabled={ask !== "reject" && !comment.trim()}
                 onClick={() => (ask === "tell" ? tell() : act(ask, { comment }))}>{ask === "tell" ? "Rewrite" : ask === "return" ? "Return" : "Reject"}</Button>
