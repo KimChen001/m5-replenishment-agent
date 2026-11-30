@@ -205,7 +205,9 @@ export default function SettingsPage() {
           <div className={row}><BrandIcon name="truck" size={28} />
             <div className="flex-1"><div className="text-[14.5px]">Send purchase orders up to<Num value={s.auto_po_limit} prefix="$" step={50} disabled={ro} onChange={(v) => set("auto_po_limit", v)} /></div>
               {!!tot.length && <div className="text-[12.5px] text-mute">On the latest stock count{data.preview.runs > 1 ? "s" : ""}, this sends {auto.length} of {tot.length} orders on its own
-                {auto.length ? ` (${money(auto.reduce((a, b) => a + b, 0))})` : ""}; the rest wait for a person.</div>}</div>
+                {auto.length ? ` (${money(auto.reduce((a, b) => a + b, 0))})` : ""}; the rest wait for a person.</div>}
+              {s.auto_po_limit > s.approval_threshold && <div className="text-[12.5px] text-mute">
+                Orders over the {money(s.approval_threshold)} approval limit still go to the line manager, so this works as {money(lim)}.</div>}</div>
             <Toggle on={s.auto_po_limit > 0} disabled={ro} onChange={(v) => set("auto_po_limit", v ? 700 : 0)} /></div>
           <div className={row}><BrandIcon name="mail" size={28} />
             <div className="flex-1 text-[14.5px]">Keep the line manager posted</div>

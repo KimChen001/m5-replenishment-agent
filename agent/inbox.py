@@ -108,9 +108,18 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
     return out
 
 
-def match(reply: dict, sent: pd.DataFrame, headers_only: bool = False) -> dict | None:
+SUBJ_PREFIX = re.compile(r"^\s*(?:(?:re|aw|fw|fwd|答复|回复|转发)\s*[:：]\s*|\[for [^\]]*\]\s*)+", re.I)
+
+
+def base_subject(s) -> str:
+    """A subject without Re:/Fwd: and the test inbox's [for …] label."""
+    return " ".join(SUBJ_PREFIX.sub("", str(s or "")).split()).lower()
+
+
+def match(reply: dict, sent: pd.DataFrame, headers_only: bool = False, also_from: set = frozenset()) -> dict | None:
     """sent: messages of kind supplier_po that went out. headers_only: follow In-Reply-To / References alone
-    (a store notice quotes the PO number, so the text can't tell a store's answer from the supplier's)."""
+    (a store notice quotes the PO number, so the text can't tell a store's answer from the supplier's), or, when the
+    mail program dropped them, the same subject from the address we wrote to (or one in also_from)."""
     if sent.empty:
         return None
     sent = sent.sort_values("sent_at", ascending=False) if "sent_at" in sent else sent     # newest first
@@ -120,7 +129,10 @@ def match(reply: dict, sent: pd.DataFrame, headers_only: bool = False) -> dict |
         if tok in ids:
             return sent.loc[ids[tok]].to_dict()
     if headers_only:
-        return None
+        frm, subj = str(reply.get("from_addr") or "").strip().lower(), base_subject(reply.get("subject"))
+        hit = sent[[bool(frm and subj) and base_subject(s) == subj and frm in {str(a or "").strip().lower(), *also_from}
+                    for s, a in zip(sent.subject, sent.to_addr)]]
+        return hit.iloc[0].to_dict() if len(hit) else None
     found = PO_RE.findall(f"{reply.get('subject', '')} {reply.get('body', '')}")
     cands = set()
     for po in found:
