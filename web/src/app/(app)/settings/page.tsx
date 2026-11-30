@@ -183,7 +183,7 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="h-screen overflow-y-auto no-scrollbar">
+    <div className="h-full overflow-y-auto no-scrollbar">
       <div className="max-w-[820px] mx-auto px-8 py-9 pb-28">
         <div className="text-[26px] font-semibold">Settings</div>
         <div className="text-[13.5px] text-mute mt-1">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</div>

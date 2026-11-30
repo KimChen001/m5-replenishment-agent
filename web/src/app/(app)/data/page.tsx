@@ -370,7 +370,7 @@ export default function DataPage() {
     if (t === "stores" || t === "suppliers" || t === "forecast") setTab(t);
   }, []);
   return (
-    <div className="h-screen overflow-y-auto no-scrollbar">
+    <div className="h-full overflow-y-auto no-scrollbar">
       <div className="max-w-[1180px] mx-auto px-8 py-7">
         <div className="text-[22px] font-semibold">Data</div>
         <div className="text-[13px] text-mute mt-1">What the agent plans with, from your file: sales, prices, the forecast, stock, suppliers</div>

@@ -304,7 +304,8 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 tm.warnings.append("no forecast sheet: the shared forecast is used" if table == "forecast"
                                    else f"no {table} sheet; it is optional")
             else:
-                tm.errors.append(f"no sheet looks like the {table} table")
+                need = [x.name for x in TABLES[table] if x.required] or [x.name for x in TABLES[table]]
+                tm.errors.append(f"no {table} sheet found: add one with the columns {', '.join(need)}")
             result[table] = tm
             continue
         taken.add(tm.sheet)
@@ -346,6 +347,7 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                 m.confidence = round(m.confidence * ok, 2)
                 m.note = (m.note + "; " if m.note else "") + why
             col = df[m.column]
+            raw_col = col                          # as typed, before numbers and dates are read
             if f.dtype in ("float", "int"):
                 if f.name == "holding_cost":        # "25%" typed as text: a rate, read as 0.25
                     vals = col.astype("string").str.strip()
@@ -383,9 +385,11 @@ def map_workbook(source, use_llm: bool = True, overrides: dict | None = None, me
                     col = col.str.replace(r"\.0$", "", regex=True).str.upper()   # 100001.0 -> 100001, ca_4 -> CA_4
                 bad = _text_guard(f, col)
                 if bad:
-                    tm.errors.append(f"'{m.column}' has values that do not look like {f.description.lower()}: {bad}")
+                    tm.errors.append(f"'{m.column}' has values that don't look right for {f.name} "
+                                     f"({f.description.lower()}): {bad}")
             if f.required and f.name != "forecast_units":     # a missing forecast day is allowed (not zero)
-                blank = col.isna() | col.astype("string").str.strip().eq("")
+                # blank as typed: a cell like "about 40" is reported once, as not a number, not also as blank
+                blank = raw_col.isna() | raw_col.astype("string").str.strip().eq("")
                 if blank.any():
                     rows_ = ", ".join(str(i + 2) for i in col.index[blank][:4])
                     tm.errors.append(f"'{m.column}' is blank on row(s) {rows_}: fill it in")

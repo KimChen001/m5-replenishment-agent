@@ -63,7 +63,7 @@ export default function RunsPage() {
   const totalMs = data.nodes.reduce((a, n) => a + n.ms, 0);
 
   return (
-    <div className="h-screen overflow-y-auto no-scrollbar">
+    <div className="h-full overflow-y-auto no-scrollbar">
       <div className="max-w-[1240px] mx-auto px-8 py-7">
         <div className="flex items-end justify-between gap-4">
           <div>

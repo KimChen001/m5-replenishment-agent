@@ -256,7 +256,7 @@ export default function InboxPage() {
   }
 
   return (
-    <div className="h-screen flex">
+    <div className="h-full flex">
       <section className={clsx("w-full lg:w-[clamp(300px,32vw,420px)] shrink-0 border-r border-line bg-white flex-col",
         sel ? "hidden lg:flex" : "flex")}>
         <div className="px-5 pt-6 pb-3 border-b border-line">

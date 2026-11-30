@@ -162,7 +162,7 @@ export default function HomePage() {
   }
 
   return (
-    <div className="h-screen flex flex-col">
+    <div className="h-full flex flex-col">
       <div className="flex-1 overflow-y-auto no-scrollbar">
         <div className="max-w-[880px] mx-auto px-8 pt-9 pb-44">
           <div className="flex flex-wrap items-start justify-between gap-4">

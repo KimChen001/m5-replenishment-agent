@@ -37,8 +37,30 @@ export function Shell({ children }: { children: ReactNode }) {
   const showAdv = adv || inAdvanced;
 
   return (
-    <div className="flex h-screen">
-      <aside className="w-[232px] shrink-0 bg-white border-r border-line flex flex-col px-4 py-5">
+    <div className="flex flex-col md:flex-row h-screen">
+      {/* phones: one row of the same four places instead of the sidebar */}
+      <header className="md:hidden flex items-center gap-1 px-3 h-14 shrink-0 bg-white border-b border-line">
+        <div className="size-8 rounded-lg bg-brand-600 grid place-items-center shrink-0"><BrandIcon name="truck" size={22} tone="white" /></div>
+        <nav className="flex flex-1 justify-around text-[11px] font-medium">
+          {NAV.map(({ href, label, icon: I, badge }) => {
+            const on = href === "/" ? path === "/" : path.startsWith(href);
+            return (
+              <Link key={href} href={href}
+                className={clsx("relative flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg", on ? "text-brand-700" : "text-mute")}>
+                <I className={clsx("size-[18px]", on && "text-brand-600")} strokeWidth={1.8} />{label}
+                {badge && !!me?.needs_you && (
+                  <span className="absolute -top-1 right-0 text-[10px] font-semibold bg-brand-500 text-white rounded-full px-1.5">{me.needs_you}</span>
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+        <button aria-label="Sign out" title="Sign out" className="text-mute hover:text-ink p-1.5"
+          onClick={() => { setToken(null); router.replace("/login"); }}>
+          <LogOut className="size-4" />
+        </button>
+      </header>
+      <aside className="hidden md:flex w-[232px] shrink-0 bg-white border-r border-line flex-col px-4 py-5">
         <div className="flex items-center gap-2.5 px-2 mb-8">
           <div className="size-9 rounded-xl bg-brand-600 grid place-items-center"><BrandIcon name="truck" size={26} tone="white" /></div>
           <div className="leading-tight">
@@ -105,7 +127,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
-      <main className="flex-1 min-w-0 relative">{children}</main>
+      <main className="flex-1 min-h-0 min-w-0 relative">{children}</main>
     </div>
   );
 }
