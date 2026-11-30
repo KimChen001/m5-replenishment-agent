@@ -1425,9 +1425,25 @@ ACK = re.compile(r"^\W*(ok(ay)?|noted|thanks?|thank you|got it|received|will do|
 NOT_ACK = re.compile(r"\?|？|can'?t|cannot|\bnot\b|\bno\b|unable|problem|issue|but\b|however|不|无法|没法|问题|但", re.I)
 
 
+GREET_LINE = re.compile(r"^(hi|hello|hey|dear|good (morning|afternoon|evening)|您好|你好)( [\w&.'-]+){0,3}\W*$", re.I)
+GREET_WORD = re.compile(r"^(hi|hello|hey|您好|你好)\W+", re.I)
+SIGN_OFF = re.compile(r"^((best|kind|warm)\s*)?(regards|wishes)\W*$|^(best|cheers|br|thanks|thank you|many thanks|此致|谢谢)\W*$",
+                      re.I)
+
+
 def _acknowledges(body: str) -> bool:
-    """A short "Noted, thanks" / "收到，谢谢" with no question, no "can't" and no "but": nothing to answer."""
-    return bool(body) and len(body) <= 80 and bool(ACK.search(body)) and not NOT_ACK.search(body)
+    """A short "Noted, thanks" / "收到，谢谢" with no question, no "can't" and no "but": nothing to answer. The greeting
+    line ("Hi,") and the sign-off ("Best regards, / TX_3 receiving team") are not counted, as Gmail's own suggested
+    reply has both."""
+    lines = [x.strip() for x in (body or "").splitlines() if x.strip()]
+    if lines and GREET_LINE.match(lines[0]):
+        lines = lines[1:]
+    for i, x in enumerate(lines):
+        if SIGN_OFF.match(x):                     # the sign-off and the name under it
+            lines = lines[:i] or [x]              # "Thanks," on its own is the whole message
+            break
+    core = GREET_WORD.sub("", " ".join(lines))
+    return bool(core) and len(core) <= 100 and bool(ACK.search(core)) and not NOT_ACK.search(core)
 
 
 def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, pos_sent, atts: list, read: list,
@@ -1456,7 +1472,7 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
     body = " ".join((reading.get("body") or "").split())
     # "Noted, thanks" from a store, or from the manager about a note on a supplier change: filed, nothing to answer.
     # A manager's "OK, go ahead" is not filed: it gets the draft that says an email approval doesn't send anything.
-    if (_acknowledges(body) and (role == "store_team" or (role == "manager" and n.get("kind") == "supplier_issue"))
+    if (_acknowledges(reading.get("body") or "") and (role == "store_team" or (role == "manager" and n.get("kind") == "supplier_issue"))
             and not re.search(r"approv|go ahead|proceed|send it|批准|同意|发吧", body, re.I)):
         rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                               body=reply.get("body"), email_message_id=reply.get("email_message_id"),
