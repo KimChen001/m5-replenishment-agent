@@ -668,11 +668,21 @@ def reply_detail(rid: int, user=Depends(current_user)):
     card = _reply_card(x, m)
     ids = json.loads(x.get("actions") or "[]")
     s = store.settings()
+    def _store_part(r_: dict) -> dict:
+        if r_["kind"] != "store_update":
+            return {}
+        f_ = json.loads(r_.get("facts") or "{}")
+        return {"store": f_.get("store"), "units": f_.get("units"), "ordered_units": f_.get("ordered_units"),
+                "new_date": f_.get("new_date"), "old_date": f_.get("old_date"), "lines": f_.get("lines")}
+
     follow = [{**brief.describe(r_, s), "status_label": STATUS.get(r_["status"], r_["status"]),
                "counterpart": counterpart(r_), "by_agent": r_.get("submitted_by") == "agent",
                "can_approve": _can_approve(r_, user),
                "held": r_["status"] in ("draft", "returned")      # held back by the agent: a person reads it first
-                       and str(r_.get("comment") or "").startswith(("Held:", "Read by keyword rules"))}
+                       and str(r_.get("comment") or "").startswith(("Held:", "Read by keyword rules")),
+               "hold_reason": str(r_.get("comment") or "").removeprefix("Held: ")
+                              if str(r_.get("comment") or "").startswith("Held:") else None,
+               **_store_part(r_)}
               for r_ in m[m.id.isin(ids)].to_dict("records")]
     po_files = files.for_order(card["po_message_id"]) if card["po_message_id"] else files.for_reply(rid)
     po_row = m[m.id == card["po_message_id"]].iloc[0].to_dict() if card["po_message_id"] else None

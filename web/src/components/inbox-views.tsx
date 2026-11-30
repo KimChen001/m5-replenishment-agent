@@ -14,7 +14,8 @@ export type InCard = {
   status: "needs" | "handled" | "unmatched"; status_label: string; follow_ups: number; open: number;
 };
 type FollowUp = { id: number; kind: string; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string;
-  can_approve?: boolean; held?: boolean };
+  can_approve?: boolean; held?: boolean; hold_reason?: string | null; store?: string; units?: number; ordered_units?: number;
+  new_date?: string; old_date?: string; lines?: { item_id: string; ordered: number; units: number }[] | null };
 type ReplyDetail = InCard & {
   subject: string; body: string; method: string; changes: { item_id: string; units: number }[]; follow: FollowUp[];
   files: FileCard[]; po_value: string | null; po_supplier_status: string | null;
@@ -117,12 +118,32 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const [note, setNote] = useState("");
+  const [sureSplit, setSureSplit] = useState(false);
   if (!d) return <Spinner />;
   const answer = d.follow.find((f) => f.kind === "supplier_answer" && ["draft", "returned"].includes(f.status));
   const sent = d.follow.filter((f) => f.status === "sent").length;
   const others = d.follow.filter((f) => f !== answer);
-  const ready = others.filter((f) => f.can_approve && f.kind !== "supplier_answer");
-  const anyHeld = others.some((f) => f.held);
+  // store updates the agent held back (it guessed the split, or the reply also asked something): one check, one approval
+  const heldUpdates = others.filter((f) => f.held && f.kind === "store_update" && f.can_approve)
+    .sort((a, b) => String(a.store).localeCompare(String(b.store)));
+  const reasons = [...new Set(heldUpdates.map((f) => f.hold_reason).filter(Boolean))];
+  const ready = others.filter((f) => f.can_approve && f.kind !== "supplier_answer" && !heldUpdates.includes(f));
+  const anyHeld = others.some((f) => f.held && !heldUpdates.includes(f));
+  async function approveSplit() {
+    if (!sureSplit) { setSureSplit(true); return; }
+    setBusy(true);
+    setNote("");
+    try {
+      setNote((await approveMany(heldUpdates.map((f) => ({ id: f.id, status: f.status })))).text);
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setBusy(false);
+      setSureSplit(false);
+      mutate();
+      onChanged();
+    }
+  }
   async function approveAll() {
     if (!sure) { setSure(true); return; }
     setBusy(true);
@@ -169,7 +190,36 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
         </div>
       </Card>
 
-      {!!d.files.length && <div className="mt-4"><FilesCard files={d.files} poId={d.po_message_id} poRef={d.po} /></div>}
+      {!!heldUpdates.length && (
+        <Card className="mt-4 px-5 py-4 text-[13.5px]">
+          <div className="font-medium">Check the {heldUpdates.length} store updates once, then send them together</div>
+          {!!reasons.length && <div className="text-[12.5px] text-warn-700 mt-0.5 leading-5">{reasons.map((x) => x!.charAt(0).toUpperCase() + x!.slice(1)).join(" ")}</div>}
+          <table className="w-full mt-3 text-[13px] tabular-nums">
+            <thead className="text-mute text-left"><tr className="border-b border-line">
+              <th className="font-normal py-1.5">Store</th><th className="font-normal text-right">Units now</th>
+              <th className="font-normal text-right">Ordered</th><th className="font-normal pl-4">Delivery</th>
+              <th className="font-normal">What changes</th>
+            </tr></thead>
+            <tbody className="divide-y divide-line">
+              {heldUpdates.map((f) => (
+                <tr key={f.id} onClick={() => openMessage(f.id)} className="cursor-pointer hover:bg-canvas">
+                  <td className="py-1.5 font-medium">{f.store}</td>
+                  <td className={clsx("text-right", f.units !== f.ordered_units && "text-warn-700 font-medium")}>{f.units}</td>
+                  <td className="text-right text-mute">{f.ordered_units}</td>
+                  <td className="pl-4">{f.new_date}{f.old_date && f.new_date !== f.old_date ? <span className="text-mute"> (was {f.old_date})</span> : ""}</td>
+                  <td className="text-mute">{f.lines?.length ? f.lines.map((l) => `${l.item_id}: ${l.units} of ${l.ordered}`).join("; ") : "date only"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex items-center gap-3 mt-3">
+            <Button variant={sureSplit ? "dark" : "primary"} loading={busy} onClick={approveSplit}>
+              {sureSplit ? `Confirm: send ${heldUpdates.length} store updates` : `Looks right: approve all ${heldUpdates.length}`}
+            </Button>
+            <span className="text-[12.5px] text-mute">To change one store, click its row.</span>
+          </div>
+        </Card>
+      )}
 
       <Card className="mt-4 px-5 py-4 text-[13.5px]">
         <div className="flex items-center gap-2 mb-2">
@@ -191,7 +241,7 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
               <span className="flex-1 min-w-0 truncate">{f.title} <span className="text-mute">· {f.counterpart}</span></span>
               <Pill tone={STATUS_TONE[f.status] ?? "gray"}>{f.status_label}</Pill>
             </span>
-            {f.held && f.why && <span className="block pl-6 text-[12.5px] text-warn-700 leading-5">{f.why}</span>}
+            {f.held && f.why && !heldUpdates.includes(f) && <span className="block pl-6 text-[12.5px] text-warn-700 leading-5">{f.why}</span>}
           </button>
         ))}
       </Card>

@@ -1117,7 +1117,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             when = cls["new_date"] if moved_here else store_date
             f = {"store": st_id, "po_id": m["ref"], "supplier": supplier, "old_date": store_date,
                  "new_date": when, "units": int(g.units.sum()), "ordered_units": int(g.order_units.sum()),
-                 "changes": cls["changes"]}
+                 "changes": cls["changes"],
+                 "lines": [{"item_id": i, "ordered": int(o), "units": int(u)}
+                           for i, u, o in zip(g.item_id, g.units, g.order_units) if int(u) != int(o)]}
             subject = (f"{st_id}: nothing to receive on {m['ref']}" if int(g.units.sum()) == 0 else
                        f"{st_id}: {supplier} delivery moved to {when} ({m['ref']})" if moved_here else
                        f"{st_id}: {supplier} is delivering less on {m['ref']}")
