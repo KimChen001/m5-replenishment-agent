@@ -1454,7 +1454,10 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
     by_mail = (" An approval by email doesn't send anything: the manager approves in the app."
                if role == "manager" else "")
     body = " ".join((reading.get("body") or "").split())
-    if role == "store_team" and _acknowledges(body):   # "Noted, thanks": filed, nothing for anyone to answer
+    # "Noted, thanks" from a store, or from the manager about a note on a supplier change: filed, nothing to answer.
+    # A manager's "OK, go ahead" is not filed: it gets the draft that says an email approval doesn't send anything.
+    if (_acknowledges(body) and (role == "store_team" or (role == "manager" and n.get("kind") == "supplier_issue"))
+            and not re.search(r"approv|go ahead|proceed|send it|批准|同意|发吧", body, re.I)):
         rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                               body=reply.get("body"), email_message_id=reply.get("email_message_id"),
                               matched_message=int(link["id"]), intent="store_reply",
