@@ -285,7 +285,7 @@ export function ThreadView({ id, openMessage, openReply }: { id: number; openMes
     <div className="max-w-[780px] mx-auto px-8 py-7">
       <div className="text-[12px] text-mute">Whole order</div>
       <div className="text-[22px] font-semibold leading-tight">{t.supplier} · {t.po}</div>
-      <div className="text-[13px] text-mute mt-1">{t.value} · due {t.delivery_by} · {t.status_label}{t.supplier_status ? ` · supplier: ${t.supplier_status}` : ""}</div>
+      <div className="text-[13px] text-mute mt-1">{t.value} · due {t.delivery_by} · {t.status_label}{t.supplier_note && (!t.supplier_status || t.supplier_status === "awaiting reply") ? ` · ${t.supplier_note}` : t.supplier_status ? ` · supplier: ${t.supplier_status}` : ""}</div>
       {!!t.files.length && <div className="mt-5"><FilesCard files={t.files} poId={id} poRef={t.po} /></div>}
       <ol className="mt-6 relative">
         <span className="absolute left-[11px] top-2 bottom-2 w-px bg-line" />

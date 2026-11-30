@@ -1566,6 +1566,8 @@ def remind_silent_suppliers(hours: float | None = None) -> list[int]:
         sent_day = str(po["sent_at"])[:10]
         f = {"po_id": po["ref"], "supplier": f0.get("supplier") or po.get("to_name"), "total": f0.get("total", 0),
              "sent_on": sent_day, "hours": round(hours)}
+        if str(po.get("supplier_note") or "").startswith("Automatic reply"):
+            f["auto_note"] = str(po["supplier_note"])
         aid = _draft(int(po["run_id"]), int(po["id"]), dict(
             kind="supplier_reminder", ref=f"{po['ref']}/reminder", recipient_role="supplier", to_addr=po["to_addr"],
             to_name=po["to_name"], facts=f, table_html="", table_text="", subject=f"Re: {po['subject']}",
@@ -1586,6 +1588,19 @@ def remind_silent_suppliers(hours: float | None = None) -> list[int]:
 AUTO_SUBJECT = re.compile(r"^\s*(automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office|"
                           r"autoreply|自动回复)\b", re.I)
 AUTO_BODY = re.compile(r"automatic reply|auto-?reply|autoreply|this is an automated|自动回复", re.I)
+
+
+def note_auto_reply(r: dict, pos) -> int | None:
+    """An automatic reply to an order we sent ("I'm away until Monday") is not an answer: nothing changes and the
+    reminder still comes. It is noted on the order so the planner sees why the supplier is quiet."""
+    po = inbox.match(r, pos, headers_only=True) if len(pos) else None
+    if po is None or str(po.get("supplier_status") or "").strip().lower() not in ("", "nan", "none", "awaiting reply"):
+        return None                               # the supplier has really answered: keep their answer
+    note = f"Automatic reply on {str(store.now())[:10]}: \u201c{inbox.short(r.get('body') or r.get('subject') or '', 140)}\u201d"
+    store.update_message(int(po["id"]), supplier_note=note)
+    trace.log(int(po["run_id"]), "reply", "auto_reply", f"{po['ref']}: an automatic reply, kept as a note; the order "
+                                                        "still counts as unanswered")
+    return int(po["id"])
 
 
 def check_mailbox(user) -> list[dict]:
@@ -1610,6 +1625,8 @@ def check_mailbox(user) -> list[dict]:
         if bounce or auto_reply or (inbox.match(r, pos) is None and frm not in ours):
             if r.get("email_message_id"):
                 _SKIPPED.add(r["email_message_id"])
+            if auto_reply and not bounce:
+                note_auto_reply(r, pos)
             continue
         out.append(process_reply(user, r, "imap"))
     return out
