@@ -962,6 +962,10 @@ def upload(file: UploadFile = File(...), user=Depends(current_user)):
     data = file.file.read()                       # a plain def runs in a worker thread: one big file can't block others
     if len(data) > 25_000_000:
         raise HTTPException(413, "This file is over 25 MB. Send one week's stock count and a 28-day forecast.")
+    unpacked = _unpacked_mb(data)
+    if unpacked and unpacked > 400:               # a real workbook unpacks to ~12x its size (25 MB -> ~310 MB)
+        raise HTTPException(413, f"This workbook unpacks to {unpacked:,.0f} MB, more than the 400 MB the app reads. "
+                                 "Send one week's stock count and a 28-day forecast.")
     uid = uuid.uuid4().hex
     while len(UPLOADS) >= 8:                      # keep the last few uploads only
         UPLOADS.pop(next(iter(UPLOADS)))
@@ -975,6 +979,16 @@ def upload(file: UploadFile = File(...), user=Depends(current_user)):
         raise HTTPException(400, "This is the blank template with only its grey example rows. Replace them with "
                                  "your own rows (one per item and store) and upload it again.")
     return {"upload_id": uid, "name": file.filename, **_mapping_json(maps)}
+
+
+def _unpacked_mb(data: bytes) -> float | None:
+    """How big an .xlsx (a zip) says it is once unpacked: a few MB can hold gigabytes (a zip bomb) and fill memory."""
+    if data[:2] != b"PK":
+        return None
+    try:
+        return sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()) / 1e6
+    except zipfile.BadZipFile:
+        return None
 
 
 def _unreadable(data: bytes) -> str:
