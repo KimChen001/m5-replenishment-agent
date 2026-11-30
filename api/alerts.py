@@ -18,6 +18,20 @@ STATUS = {"draft": "Waits for approval", "returned": "Sent back for changes", "p
           "rejected": "Rejected", "cancelled": "Cancelled"}
 
 
+# what each forecast is, in one line (the uploaded models come from Project 1; the baselines are computed here)
+MODEL_ABOUT = {
+    "XGBoost M3": "the team's Project 1 XGBoost model: calendar, price, SNAP and event features plus sales from "
+                  "4 or more weeks earlier, trained on 2011-2015 M5 Walmart sales",
+    "XGBoost M1": "Project 1 XGBoost with calendar and item/store features only",
+    "28-day average": "the average daily sale over the last 28 days",
+    "Same weekday 4 weeks ago": "the sale on the same weekday 4 weeks earlier",
+}
+
+
+def about(model: str) -> str:
+    return MODEL_ABOUT.get(model, "a forecast from the uploaded file")
+
+
 def day(d) -> str:
     d = pd.Timestamp(d)
     return f"{d:%a} {d:%b} {d.day}"
@@ -205,10 +219,13 @@ def detail(rid: int, item: str, st: str) -> dict | None:
         cost = route.get(str(o["store_id"]))
         stores.append({"store": str(o["store_id"]), "dos": None if not np.isfinite(_num(o.get("days_of_supply"), np.inf)) else round(_num(o["days_of_supply"]), 1),
                        "on_hand": _num(o.get("on_hand")), "can_give": int(o["give"]) if o["give"] >= 2 else 0,
+                       "daily": round(_num(o.get("avg_daily_forecast")), 2),
                        "cost": None if cost is None or np.isnan(cost) else cost, "moved": int(moved.get(str(o["store_id"]), 0))})
     sid = str(r.get("supplier_id"))
     unit, freight = _num(r.get("unit_cost")), _num(r.get("freight_unit"))
     supplier = {"name": names.get(sid, sid), "id": sid, "units": int(order_units), "basis": r.get("order_basis") or "",
+                "order_fee_share": _num(r.get("order_cost_share")), "holding_cost": _num(r.get("holding_cost")),
+                "yearly": round(avg * 365, 1),
                 "eoq": _num(r.get("eoq")), "moq": int(_num(r.get("moq"), 1)), "case_pack": int(_num(r.get("case_pack"), 1)),
                 "gap": max(0.0, round(_num(r.get("need_units")) - t_in, 1)), "unit_cost": unit, "freight": freight,
                 "total": round(order_units * (unit + freight), 2), "lead_time": lt,
@@ -226,8 +243,35 @@ def detail(rid: int, item: str, st: str) -> dict | None:
         why = "The stores that have spare stock have no transport cost to this store in the file, so it is ordered."
     else:
         why = "Buying is cheaper than moving it from the stores with spare stock, or they cannot cover the whole gap."
+    # the forecast: which model, why, what it says for this item and store, and what the store sold lately
+    fsum = json.loads(run.summary or "{}").get("forecast") or {}
+    used = fsum.get("used") or ""
+    weeks_ahead = [round(float(np.sum(daily[i:i + 7])), 1) for i in range(0, min(horizon, 28), 7)]
+    past = store.run_table(rid, "input_forecast")
+    sold, demand = [], []
+    if len(past) and "actual_units" in past:
+        a = past[(past.item_id.astype(str) == item) & (past.store_id.astype(str) == st)]
+        a = a.assign(date=pd.to_datetime(a.date)).dropna(subset=["actual_units"]).drop_duplicates("date")
+        a = a[a.date <= snap].sort_values("date").tail(28)
+        if len(a) == 28:
+            sold = [round(float(a.actual_units.iloc[i:i + 7].sum()), 1) for i in range(0, 28, 7)]
+        demand = [{"date": str(x.date.date()), "sold": round(float(x.actual_units), 1)} for x in a.itertuples()]
+    sc = store.run_table(rid, "model_scores")
+    scores = [{"model": str(x.model), "wape": None if pd.isna(x.wape) else round(float(x.wape), 3), "weeks": _num(x.weeks),
+               "kind": str(x.kind), "used": bool(x.used)} for x in sc.itertuples()] if len(sc) else []
+    fw = store.run_table(rid, "forecast_weekly")
+    others = [{"model": str(x.model), "weekly": round(float(x.weekly), 1)} for x in
+              fw[(fw.item_id.astype(str) == item) & (fw.store_id.astype(str) == st)].itertuples() if str(x.model) != used] if len(fw) else []
+    demand += [{"date": c["date"], "forecast": c["forecast"]} for c in chart]
+    forecast = {"used": used, "about": about(used), "demand": demand, "why": fsum.get("why") or "", "weekly": round(avg * 7, 1),
+                "weeks_ahead": weeks_ahead, "sold_weeks": sold, "scores": scores, "others": others}
     when, exact = _runs_out(r, snap)
+    over_units = _num(params.get("overstock_weeks"), 26) * 7 * avg
     return {"item": item, "store": st, "status": r["status"], "snapshot": str(snap.date()), "keep_days": keep,
+            "forecast": forecast, "safety_weeks": _num(params.get("safety_weeks"), 6),
+            "overstock_weeks": _num(params.get("overstock_weeks"), 26), "over_units": round(over_units, 1),
+            "stock_at_delivery": _num(r.get("stock_at_delivery")), "gap": round(_num(r.get("need_units")), 1),
+            "moved_out": _num(r.get("moved_out")), "excess_left": _num(r.get("excess_after_transfers")),
             "on_hand": on_hand, "on_order": on_order, "avg_daily": avg,
             "dos": None if not np.isfinite(_num(r.get("days_of_supply"), np.inf)) else round(_num(r["days_of_supply"]), 1),
             "safety_days": round(_num(params.get("safety_weeks"), 6) * 7), "safety_units": _num(r.get("safety_stock")),

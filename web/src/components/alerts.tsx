@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import useSWR from "swr";
 import { fetcher } from "@/lib/api";
@@ -16,12 +16,17 @@ type Alert = { item: string; store: string; status: "CRITICAL" | "REORDER" | "OV
   dos: number | null; runs_out: string | null; exact: boolean; risk: number };
 type Alerts = { run: number | null; snapshot?: string; keep_days?: number; safety_days?: number;
   counts: { run_out?: number; below_safety?: number; healthy?: number; overstock?: number; no_data?: number }; alerts: Alert[] };
-type Detail = { item: string; store: string; status: string; keep_days: number; on_hand: number; on_order: number; avg_daily: number;
+type Forecast = { used: string; about: string; why: string; demand: { date: string; sold?: number; forecast?: number }[]; weekly: number; weeks_ahead: number[]; sold_weeks: number[];
+  scores: { model: string; wape: number | null; weeks: number; kind: string; used: boolean }[]; others: { model: string; weekly: number }[] };
+type Detail = { item: string; store: string; status: string; snapshot: string; keep_days: number; on_hand: number; on_order: number; avg_daily: number;
+  forecast: Forecast; safety_weeks: number; overstock_weeks: number; over_units: number; stock_at_delivery: number; gap: number;
+  moved_out: number; excess_left: number;
   dos: number | null; safety_days: number; safety_units: number; lead_time: number; runs_out: string | null; exact: boolean;
   below_safety: string | null; short_before_delivery: number; transfer_in: number;
   chart: { date: string; forecast: number; stock: number; with_plan: number }[];
-  stores: { store: string; dos: number | null; on_hand: number; can_give: number; cost: number | null; moved: number }[];
+  stores: { store: string; dos: number | null; on_hand: number; can_give: number; daily: number; cost: number | null; moved: number }[];
   supplier: { name: string; units: number; basis: string; eoq: number; moq: number; case_pack: number; gap: number; unit_cost: number;
+    order_fee_share: number; holding_cost: number; yearly: number;
     freight: number; total: number; lead_time: number; arrives: string; serves: boolean };
   why: string };
 
@@ -128,12 +133,77 @@ function AlertRow({ a, open, onToggle }: { a: Alert; open: boolean; onToggle: ()
   );
 }
 
-function Fact({ label, value, note }: { label: string; value: string; note?: string }) {
+const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
+
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl bg-white border border-line px-3.5 py-2.5">
-      <div className="text-[11.5px] text-mute">{label}</div>
-      <div className="text-[15px] font-semibold mt-0.5">{value}</div>
-      {note && <div className="text-[11.5px] text-mute leading-4 mt-0.5">{note}</div>}
+    <div className="flex gap-3">
+      <div className="size-6 shrink-0 rounded-full bg-brand-50 text-brand-700 text-[12px] font-semibold grid place-items-center mt-0.5">{n}</div>
+      <div className="flex-1 min-w-0 text-[13px] leading-[1.6]">
+        <div className="font-semibold text-[13.5px]">{title}</div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// The calculation behind one alert, step by step, with this item's own numbers.
+function Steps({ d }: { d: Detail }) {
+  const f = d.forecast, s = d.supplier;
+  const needs = d.status === "CRITICAL" || d.status === "REORDER";
+  const ranked = [...f.scores].filter((x) => x.wape != null).sort((a, b) => (a.wape ?? 9) - (b.wape ?? 9));
+  const weeks = f.scores[0]?.weeks;
+  const givers = d.stores.filter((x) => x.can_give > 0 && x.cost != null)
+    .sort((a, b) => b.moved - a.moved || (a.cost ?? 0) - (b.cost ?? 0)).slice(0, 2);
+  const rawEoq = s.holding_cost > 0 ? Math.sqrt((2 * s.yearly * s.order_fee_share) / s.holding_cost) : 0;
+  const need = Math.max(s.eoq, s.moq, s.gap);
+  const muted = "text-mute";
+  return (
+    <div className="rounded-xl bg-white border border-line px-4 py-3.5 space-y-3.5">
+      <div className="text-[12.5px] font-medium">How this was worked out</div>
+      <Step n={1} title="Forecast the demand">
+        <div><b>{f.used}</b> expects <b>{f.weekly} units a week</b> at {d.store} for the next 4 weeks ({d.avg_daily.toFixed(1)} a day;
+          week by week {f.weeks_ahead.map(n0).join(", ")}).{f.sold_weeks.length ? ` The store sold ${f.sold_weeks.map(n0).join(", ")} in the last 4 weeks.` : ""}</div>
+        <div className={muted}>{f.used} is {f.about}. The plan uses it because it was the most accurate on the last {weeks ?? 20} weeks of real
+          sales: {ranked.map((x) => `${x.model} ${pct(x.wape)}`).join(" · ")} (WAPE = total error ÷ total sales, lower is better).
+          {f.others.length ? ` For this item the others say ${f.others.map((x) => `${x.model} ${n0(x.weekly)}`).join(", ")} a week.` : ""}</div>
+      </Step>
+      <Step n={2} title="Days of stock">
+        <div>{n0(d.on_hand)} on hand ÷ {d.avg_daily.toFixed(1)} a day = <b>{d.dos ?? "—"} days</b>
+          {needs && d.runs_out ? <>, so it runs out {d.exact ? "on" : "around"} <b>{fmtDay(d.runs_out)}</b></> : null}.
+          {d.on_order ? ` ${n0(d.on_order)} more are already on order.` : ""}</div>
+      </Step>
+      {needs ? (
+        <Step n={3} title="How much is missing">
+          <div>Safety stock = {d.safety_weeks} weeks × {f.weekly} a week = <b>{n0(d.safety_units)} units</b>{d.below_safety ? ` (it falls below that on ${fmtDay(d.below_safety)})` : ""}. An order placed today arrives {fmtDay(s.arrives)} ({d.lead_time} days);
+            by then the shelf holds {n0(d.stock_at_delivery)}{d.short_before_delivery > 0 ? ` and ${n0(d.short_before_delivery)} units of sales are lost` : ""}.
+            Gap = {n0(d.safety_units)} − {n0(d.stock_at_delivery)} = <b>{n0(d.gap)} units</b>.</div>
+        </Step>
+      ) : (
+        <Step n={3} title="How much is too much">
+          <div>Overstock line = {d.overstock_weeks} weeks × {f.weekly} a week = {n0(d.over_units)} units. It holds {n0(d.on_hand + d.on_order)}, so
+            <b> {n0(Math.max(0, d.on_hand + d.on_order - d.over_units))} units</b> are above the line.</div>
+        </Step>
+      )}
+      {needs ? (
+        <Step n={4} title="Close the gap the cheaper way: other stores first, then the supplier">
+          <div>Other stores: {givers.length ? givers.map((x, i) => (
+            <span key={x.store}>{i > 0 && "; "}{x.store} has {x.dos} days, so it can give ({x.dos} − {d.keep_days}) × {x.daily} = {n0(x.can_give)} units
+              at {usd(x.cost ?? 0, 2)} a unit</span>)) : `no store with a transport route to ${d.store} has more than ${d.keep_days} days of stock`}.</div>
+          {s.serves && (s.units > 0
+            ? <div>{s.name}: order the largest of EOQ {n0(s.eoq)}, minimum order {n0(s.moq)} and the gap {n0(s.gap)} = {n0(need)}, in cases of {s.case_pack} → <b>{n0(s.units)} units</b>,
+                at {usd(s.unit_cost, 2)} + {usd(s.freight, 2)} freight = {usd(s.unit_cost + s.freight, 2)} a unit.</div>
+            : <div>{s.name}: {usd(s.unit_cost, 2)} + {usd(s.freight, 2)} freight = {usd(s.unit_cost + s.freight, 2)} a unit to buy; no order is needed because the stores cover the gap.</div>)}
+          {s.units > 0 && rawEoq > 0 && <div className={muted}>EOQ = √(2 × {n0(s.yearly)} a year × {usd(s.order_fee_share, 2)} order fee ÷ {usd(s.holding_cost, 2)} to hold a unit for a year)
+            = {n0(rawEoq)}{s.eoq < rawEoq - 0.5 ? `, capped at ${n0(s.eoq)} so the store stays under ${d.overstock_weeks} weeks` : ""}.</div>}
+          {d.why && <div className="font-medium text-brand-700">{d.why}</div>}
+        </Step>
+      ) : (
+        <Step n={4} title="What happens to it">
+          <div>{d.moved_out ? `${n0(d.moved_out)} units go to stores that are short. ` : ""}
+            {d.excess_left >= 1 ? `${n0(d.excess_left)} units go to merchandising in the overstock plan (discount, promotion or other stores).` : "Nothing is left above the line."}</div>
+        </Step>
+      )}
     </div>
   );
 }
@@ -151,30 +221,43 @@ function AlertDetail({ item, at }: { item: string; at: string }) {
   const rest = d.stores.filter((x) => x.can_give <= 0).length;
   return (
     <div className="px-5 pb-5 pt-1 bg-canvas/70 space-y-3">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-        <Fact label="Days of stock now" value={d.dos == null ? "—" : `${d.dos} days`} note={`${n0(d.on_hand)} on hand ÷ ${d.avg_daily.toFixed(1)} a day (next 4 weeks' forecast)`} />
-        <Fact label={d.exact ? "Runs out (forecast)" : "Runs out (estimate)"} value={fmtDay(d.runs_out)}
-          note={d.short_before_delivery > 0 ? `${n0(d.short_before_delivery)} units short before a new order can arrive` : d.on_order ? `${n0(d.on_order)} units already on order` : undefined} />
-        <Fact label="Below safety stock" value={d.below_safety ? fmtDay(d.below_safety) : "—"} note={`safety stock = ${d.safety_days} days = ${n0(d.safety_units)} units`} />
-        <Fact label="Lead time" value={`${d.lead_time} days`} note={`an order placed today arrives ${fmtDay(s.arrives)}`} />
-      </div>
+      <Steps d={d} />
 
-      <div className="rounded-xl bg-white border border-line px-3 pt-3 pb-1">
-        <div className="text-[12.5px] font-medium px-1">Projected stock, day by day</div>
-        <div className="h-[170px] mt-1">
-          <ResponsiveContainer>
-            <LineChart data={d.chart} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-              <CartesianGrid stroke="#eef1ed" vertical={false} />
-              <XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 11, fill: "#66746c" }} minTickGap={24} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 11, fill: "#66746c" }} axisLine={false} tickLine={false} width={44} />
-              <Tooltip labelFormatter={(v) => fmtDay(String(v))} formatter={(v, name) => [`${n0(Number(v))} units`, name]} />
-              <Legend iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
-              {d.safety_units > 0 && <ReferenceLine y={d.safety_units} stroke="#f5a524" strokeDasharray="4 4" ifOverflow="extendDomain"
-                label={{ value: "Safety stock", position: "insideTopRight", fontSize: 11, fill: "#9a5200" }} />}
-              <Line dataKey="stock" name="If nothing is done" stroke="#9aa59f" strokeWidth={2} dot={false} strokeDasharray="5 4" />
-              {needs && <Line dataKey="with_plan" name="With this plan" stroke="#18a55a" strokeWidth={2} dot={false} />}
-            </LineChart>
-          </ResponsiveContainer>
+      <div className="grid md:grid-cols-2 gap-2.5">
+        <div className="rounded-xl bg-white border border-line px-3 pt-3 pb-1">
+          <div className="text-[12.5px] font-medium px-1">Sales a day: last 4 weeks, then the forecast</div>
+          <div className="h-[160px] mt-1">
+            <ResponsiveContainer>
+              <LineChart data={d.forecast.demand} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+                <CartesianGrid stroke="#eef1ed" vertical={false} />
+                <XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 11, fill: "#66746c" }} minTickGap={28} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#66746c" }} axisLine={false} tickLine={false} width={40} />
+                <Tooltip labelFormatter={(v) => fmtDay(String(v))} formatter={(v, name) => [`${Number(v).toFixed(1)} units`, name]} />
+                <Legend iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
+                <ReferenceLine x={d.snapshot} stroke="#c9d1cc" label={{ value: "today", position: "insideTopLeft", fontSize: 11, fill: "#66746c" }} />
+                <Line dataKey="sold" name="Sold" stroke="#14201a" strokeWidth={1.6} dot={false} connectNulls={false} />
+                <Line dataKey="forecast" name={`Forecast (${d.forecast.used})`} stroke="#18a55a" strokeWidth={2} dot={false} strokeDasharray="5 4" connectNulls={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+        <div className="rounded-xl bg-white border border-line px-3 pt-3 pb-1">
+          <div className="text-[12.5px] font-medium px-1">Projected stock, day by day</div>
+          <div className="h-[160px] mt-1">
+            <ResponsiveContainer>
+              <LineChart data={d.chart} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                <CartesianGrid stroke="#eef1ed" vertical={false} />
+                <XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 11, fill: "#66746c" }} minTickGap={28} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: "#66746c" }} axisLine={false} tickLine={false} width={44} />
+                <Tooltip labelFormatter={(v) => fmtDay(String(v))} formatter={(v, name) => [`${n0(Number(v))} units`, name]} />
+                <Legend iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
+                {d.safety_units > 0 && <ReferenceLine y={d.safety_units} stroke="#f5a524" strokeDasharray="4 4" ifOverflow="extendDomain"
+                  label={{ value: "Safety stock", position: "insideTopRight", fontSize: 11, fill: "#9a5200" }} />}
+                <Line dataKey="stock" name="If nothing is done" stroke="#9aa59f" strokeWidth={2} dot={false} strokeDasharray="5 4" />
+                {needs && <Line dataKey="with_plan" name="With this plan" stroke="#18a55a" strokeWidth={2} dot={false} />}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
         </div>
       </div>
 
