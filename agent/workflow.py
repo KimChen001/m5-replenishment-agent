@@ -1129,7 +1129,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     store_hold = (f"Held: the new date {cls['new_date']} is {late_days} days after the order's date; check it with the "
                   "supplier before the stores are told."
                   if late_days > FAR_DAYS else
-                  f"Held: this reply doesn't mention {unmentioned}, so I kept what their earlier reply said ({kept}). "
+                  f"Held: this reply doesn't mention {unmentioned}, so I kept what they wrote before ({kept}). "
                   "Check that still holds before the stores are told."
                   if kept else
                   "Held: the supplier didn't say which stores get the units of " + ", ".join(split_guessed)
@@ -1223,7 +1223,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             opening=(f"Hi {name},\n\n{supplier} replied to {m['ref']}: \u201c{cls['summary']}\u201d"
                      + (f" The new delivery date is {cls['new_date']}." if cls["new_date"] else "")
                      + (" The lines on the order are below." if cls["intent"] == "delay" else " The affected items are below.")
-                     + (f" Still in force from their earlier reply: {kept}." if kept else "")
+                     + (f" Still in force from what they wrote before: {kept}." if kept else "")
                      + which
                      + ((f" To cover part of the gap I drafted store-to-store transfers ({cover_text}); they wait for "
                          "your approval." if covers else "")
