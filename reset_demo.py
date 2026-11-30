@@ -1,7 +1,7 @@
 """Start the demo from an empty Home: clear plans, emails, supplier replies and filed originals.
 
     python reset_demo.py            # keeps users, settings and saved column layouts
-    python reset_demo.py --audit    # also clears the activity log
+    python reset_demo.py --audit    # also clears the activity log, so the first run is Run 1 again (Demo Day)
 
 The database is copied to data/app.backup-<time>.db and the original files are moved to
 data/files/_backup-<time>/ first, so nothing is lost. Stop the API before running it.
@@ -32,6 +32,9 @@ tables = ["runs", "run_tables", "messages", "replies", "trace", "files"] + (["au
 with sqlite3.connect(db) as c:
     for t in tables:
         c.execute(f"delete from {t}")
+    # with the activity log cleared too, nothing points at the old numbers: the first run is Run 1 again
+    if "--audit" in sys.argv and c.execute("select 1 from sqlite_master where name='sqlite_sequence'").fetchone():
+        c.execute(f"delete from sqlite_sequence where name in ({','.join('?' * len(tables))})", tables)
 print(f"Backed up the database to {backup.name}; moved {moved} folder(s) of originals aside; cleared {', '.join(tables)}.")
 print("Users, settings and saved column layouts are kept. Start the API and click 'Try it with the sample data'.")
 print("Replies already in the mailbox are older than the new orders, so the agent leaves them alone.")

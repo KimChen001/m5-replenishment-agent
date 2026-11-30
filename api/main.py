@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 from agent import brief, chat as chat_agent, feed, files, llm, mailer, metrics, store, trace, workflow
 from agent.emails import KIND_LABEL
-from agent.mapping import map_workbook, summary as map_summary
+from agent.mapping import map_workbook, read_sheets, summary as map_summary
 from agent.workflow import NotAllowed
 
 from . import data as datasets
@@ -96,6 +96,14 @@ def _background(fn, *args):
     return fut
 
 
+def _read_sample():
+    """Read the sample workbook once at start-up (~10 s for its 118,000 rows), so the demo's first run doesn't wait."""
+    try:
+        read_sheets(ROOT / "data" / DEMOS["sample"])
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_app):
     every = int(os.getenv("MAIL_POLL_SECONDS", "60"))
@@ -115,9 +123,11 @@ async def lifespan(_app):
             await asyncio.sleep(max(every, 5))
     store.unstick_sending()                                       # nothing stays stuck in 'sending' after a restart
     probe = asyncio.ensure_future(_background(llm.probe))        # so the sidebar knows at once if the model is off
+    warm = asyncio.ensure_future(_background(_read_sample))      # the first "Try it with the sample data" is quick
     task = asyncio.create_task(loop()) if every > 0 else None       # 0 = no polling (tests)
     yield
     probe.cancel()
+    warm.cancel()
     if task:
         task.cancel()
 
