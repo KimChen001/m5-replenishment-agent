@@ -1632,17 +1632,23 @@ def remind_silent_suppliers(hours: float | None = None) -> list[int]:
         return []
     pos = msgs[(msgs.kind == "supplier_po") & (msgs.status == "sent") & msgs.sent_at.notna()]
     reps = store.replies()
-    answered = set()
+    answered, received = set(), set()
     if len(reps):                                   # a store answering its notice is not the supplier answering
         sup = reps[reps.matched_message.notna() & ~reps.intent.isin(["store_reply", "unmatched"])]
-        answered = set(sup.matched_message.astype(int))
+        # "Thanks, we received your order, we'll confirm tomorrow" (read as other, nothing to do) is not an answer:
+        # if they never confirm, the reminder still comes
+        ack = (sup.intent == "other") & sup.actions.fillna("[]").isin(["[]", ""])
+        answered = set(sup[~ack].matched_message.astype(int))
+        received = set(sup[ack].matched_message.astype(int))
     have = set(msgs[msgs.kind == "supplier_reminder"].ref.astype(str))
     cutoff = pd.Timestamp(store.now()) - pd.Timedelta(hours=hours)
     made = []
     for po in pos.to_dict("records"):
         if int(po["id"]) in answered or f"{po['ref']}/reminder" in have:
             continue
-        if str(po.get("supplier_status") or "").strip().lower() not in ("", "nan", "none", "awaiting reply"):
+        got_it = int(po["id"]) in received
+        if str(po.get("supplier_status") or "").strip().lower() not in ("", "nan", "none", "awaiting reply") \
+                and not (got_it and str(po.get("supplier_status")).strip().lower() == "replied"):
             continue                                # the supplier answered in a way recorded on the order
         sent = pd.to_datetime(po["sent_at"], errors="coerce")
         if pd.isna(sent) or sent > cutoff:
@@ -1653,10 +1659,15 @@ def remind_silent_suppliers(hours: float | None = None) -> list[int]:
              "sent_on": sent_day, "hours": round(hours)}
         if str(po.get("supplier_note") or "").startswith("Automatic reply"):
             f["auto_note"] = str(po["supplier_note"])
+        if got_it:
+            f["received"] = True
         aid = _draft(int(po["run_id"]), int(po["id"]), dict(
             kind="supplier_reminder", ref=f"{po['ref']}/reminder", recipient_role="supplier", to_addr=po["to_addr"],
             to_name=po["to_name"], facts=f, table_html="", table_text="", subject=f"Re: {po['subject']}",
-            opening=(f"Dear {po['to_name']},\n\nWe sent you purchase order {po['ref']} on {sent_day} and have not "
+            opening=(f"Dear {po['to_name']},\n\nThank you for letting us know you received purchase order {po['ref']}. "
+                     "Could you please confirm the quantities and the delivery date by replying to this email?"
+                     if got_it else
+                     f"Dear {po['to_name']},\n\nWe sent you purchase order {po['ref']} on {sent_day} and have not "
                      "heard back yet. Could you please confirm the quantities and the delivery date by replying to "
                      "this email?\n\nIf our order did not reach you, please look in your spam or junk folder: it came "
                      "from this address, with the order attached as an Excel file."),
