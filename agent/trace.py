@@ -70,7 +70,11 @@ def pipeline(run_id: int) -> dict:
              node("writer", last("writer", "summary") or last("writer", "build_emails")),
              {**node("policy", f"{sent_} sent · {wait_} wait for their order · {hold} need a person"),
               "auto": auto, "hold": hold}]
-    reply = node("reply", last("reply", "read_reply") or "Watching the inbox for supplier replies")
+    from . import mailer                          # here, not at the top: mailer is light, trace is imported early
+    live = not mailer.dry_run()
+    reply = {**node("reply", last("reply", "read_reply") or ("Watching the inbox for supplier replies" if live else
+                                                              "Email test mode: supplier replies are added by hand in the Inbox")),
+             "live": live}
     n_chat = int((ev.agent == "chat").sum())
     chat = node("chat", f"{n_chat} tool call{'s' if n_chat != 1 else ''} while answering questions")
     checkpoints = {"operator": int(m.status.isin(["draft", "returned"]).sum()) if len(m) else 0,

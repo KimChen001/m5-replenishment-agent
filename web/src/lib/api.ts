@@ -102,7 +102,7 @@ export type ToolTable = { title: string; columns: string[]; rows: (string | numb
 export type Proposal = { action: string; title: string; detail: string; value?: string; confirm: string; warning?: boolean; args: Record<string, unknown> };
 export type ChatReply = { answer: string; steps: ToolStep[]; tables: ToolTable[]; proposals: Proposal[] };
 export type Did = { icon: string; what: string; to: string; amount: string; rule: string; status: string };
-export type PipeNode = { key: string; name: string; about: string; steps: number; ms: number; headline: string; status: string; auto?: number; hold?: number };
+export type PipeNode = { key: string; name: string; about: string; steps: number; ms: number; headline: string; status: string; auto?: number; hold?: number; live?: boolean };
 export type Pipeline = { run_id: number; nodes: PipeNode[]; reply: PipeNode; chat: PipeNode;
   checkpoints: { operator: number; manager: number; sent: number; auto_sent: number; auto_waiting?: number } };
 

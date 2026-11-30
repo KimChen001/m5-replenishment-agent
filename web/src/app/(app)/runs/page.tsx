@@ -112,7 +112,7 @@ export default function RunsPage() {
                 <BrandIcon name={ICON[n.key]} size={30} />
                 <div className="flex-1 min-w-0">
                   <div className="text-[13.5px] font-semibold flex items-center gap-2">{n.name}
-                    <Pill tone={n.key === "reply" ? "blue" : "green"}>{n.key === "reply" ? "watching the inbox" : "on request"}</Pill></div>
+                    <Pill tone={n.key === "reply" ? "blue" : "green"}>{n.key === "reply" ? (n.live === false ? "email test mode" : "watching the inbox") : "on request"}</Pill></div>
                   <div className="text-[12.5px] text-mute leading-snug">{n.headline}</div>
                 </div>
                 {n.key === "reply" && <span className="text-[12px] text-brand-700 font-medium flex items-center gap-1 shrink-0"><CornerUpLeft className="size-3.5" />back to Planner</span>}

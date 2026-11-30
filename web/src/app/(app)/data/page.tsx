@@ -206,7 +206,7 @@ function Skus() {
                 <tr key={s.item_id} onClick={() => setOpen(s.item_id)} className="border-t border-line hover:bg-canvas cursor-pointer">
                   <td className="px-4 py-2.5 font-medium">{s.item_id}</td>
                   <td className="px-4 text-mute">{s.dept ?? "–"}</td>
-                  <td className="px-4">{s.supplier}</td>
+                  <td className="px-4 whitespace-nowrap">{s.supplier}</td>
                   <td className="px-4">
                     {store ? (x ? <Pill tone={STATUS_TONE[x.status]}>{STOCK_LABEL[x.status]}{x.days != null ? ` · ${x.days} days` : ""}</Pill> : <span className="text-mute">not stocked</span>)
                       : <StatusDots stores={s.stores} only={only} />}
