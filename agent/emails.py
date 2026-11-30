@@ -130,7 +130,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                 to_name=name, facts=f2, table_html=h, table_text=tt, needs_manager=False, depends_on=po.po_id,
                 subject=f"{store}: delivery from {po.supplier_name} expected by {arrive} ({f2['units']} units)",
                 opening=(f"Hi {name},\n\n{po.supplier_name} is expected to deliver {f2['units']} units by {arrive} "
-                         f"under {po.po_id}. Please plan receiving and shelf space."),
+                         f"under {po.po_id}. Please plan receiving and shelf space. If you can't take all of it, "
+                         "reply to this email and say how many units you can take."),
                 closing="Thanks,\nReplenishment team"))
 
     if not tr.empty:

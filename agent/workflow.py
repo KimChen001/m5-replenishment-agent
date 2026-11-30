@@ -1148,7 +1148,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
                        + (f"Nothing on {m['ref']} is coming to {st_id} now; see the note for each item. " if f["units"] == 0 else
                           f"{supplier} now expects to deliver {m['ref']} on {when} instead of {store_date}. " if moved_here else
                           f"{supplier} cannot ship everything on {m['ref']} (due {when}). ")
-                       + ("" if f["units"] == 0 else f"Please plan receiving for the {f['units']} units below."))
+                       + ("" if f["units"] == 0 else f"Please plan receiving for the {f['units']} units below. "
+                          "If you can't take all of them, reply to this email."))
             ref_ = f"{m['ref']}/{st_id}/update"         # an older update for this store that hasn't gone out is replaced
             for old in run_msgs[(run_msgs.ref == ref_) & run_msgs.status.isin(["draft", "returned"])].id.astype(int) \
                     if len(run_msgs) else []:
