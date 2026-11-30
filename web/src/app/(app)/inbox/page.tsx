@@ -24,6 +24,16 @@ type Item = (CardT & { type: "message"; counterpart: string; at: string; ask: As
 type Sel = { kind: "message" | "reply" | "order"; id: number } | null;
 const TABS = [["needs", "To do"], ["waiting", "Waiting on others"], ["done", "Done"], ["problems", "Problems"]] as const;
 const ASK: Record<Ask, [string, "green" | "blue" | "gray"]> = { approve: ["Approve", "green"], answer: ["Answer", "blue"], fyi: ["FYI", "gray"] };
+// To do, sorted into a few plain groups instead of one mixed list
+const GROUPS: { key: string; title: string; note: string; bulk: boolean; match: (i: Item) => boolean }[] = [
+  { key: "orders", title: "Orders to suppliers", note: "Orders over $1,000 also go to the line manager after you.", bulk: true,
+    match: (i) => i.type === "message" && i.kind === "supplier_po" },
+  { key: "moves", title: "Stock moves between stores", note: "One email per sending store; the line manager signs off after you.", bulk: true,
+    match: (i) => i.type === "message" && i.kind === "transfer" },
+  { key: "replies", title: "Replies from suppliers and stores", note: "What came back, with the agent's reading of it.", bulk: false,
+    match: (i) => i.type === "reply" || i.kind === "supplier_answer" },
+  { key: "other", title: "Other emails", note: "The overstock list, notes to the line manager, store updates.", bulk: false, match: () => true },
+];
 const KIND_PLURAL: Record<string, string> = { transfer: "transfers", store_arrival: "store notices", store_update: "store notices", doc_request: "document requests", supplier_reminder: "reminders" };
 
 function MessageView({ id, similar, onChanged, openOrder }: { id: number; similar: { id: number; status: string }[]; onChanged: () => void; openOrder: (po: number) => void }) {
@@ -221,7 +231,11 @@ export default function InboxPage() {
     else if (Number(h)) setSel({ kind: "message", id: Number(h) });
     else if (TABS.some(([k]) => k === h)) setTab(h);     // Home links straight to a list
   }, []);
-  const first = list.data?.items[0];
+  const grouped = tab === "needs" && list.data
+    ? GROUPS.map((g) => ({ ...g, items: list.data!.items.filter((i) => GROUPS.find((x) => x.match(i))?.key === g.key) })).filter((g) => g.items.length)
+    : null;
+  const ordered = grouped ? grouped.flatMap((g) => g.items) : list.data?.items ?? [];
+  const first = ordered[0];
   const current: Sel = sel ?? (first ? { kind: first.type, id: first.id } : null);   // nothing picked: show the top one
   const counts = list.data?.counts ?? {};
   const tabs = TABS.filter(([k]) => k !== "problems" || counts.problems || tab === "problems");
@@ -236,7 +250,19 @@ export default function InboxPage() {
     const h = !next ? "" : next.kind === "reply" ? `reply-${next.id}` : next.kind === "order" ? `order-${next.id}` : String(next.id);
     window.history.replaceState(null, "", h ? `/inbox#${h}` : "/inbox");
   }
-  const changed = () => { list.mutate(); refresh("/me"); refresh("/agent"); };
+  const changed = () => { list.mutate(); refresh("/me"); refresh("/agent"); refresh("/alerts"); };
+  const [bulk, setBulk] = useState<{ key: string; sure: boolean; busy: boolean; msg: string } | null>(null);
+  async function approveGroup(key: string, items: Item[]) {
+    if (!bulk || bulk.key !== key || !bulk.sure) { setBulk({ key, sure: true, busy: false, msg: "" }); return; }
+    setBulk({ key, sure: true, busy: true, msg: "" });
+    try {
+      const r = await approveMany(items.map((i) => ({ id: i.id, status: i.status })));
+      setBulk({ key, sure: false, busy: false, msg: r.text });
+      changed();
+    } catch (e) {
+      setBulk({ key, sure: false, busy: false, msg: (e as Error).message });
+    }
+  }
   const live = list.data?.mail === "live";
   const mb = list.data?.mailbox;
 
@@ -254,6 +280,49 @@ export default function InboxPage() {
       setChecking(false);
     }
   }
+
+  const row = (i: Item) => {
+        const on = current?.kind === i.type && current.id === i.id;
+        const tag = tab === "needs" && i.ask !== "approve" ? ASK[i.ask] : null;
+        return (
+          <li key={`${i.type}${i.id}`}>
+            <button onClick={() => go({ kind: i.type, id: i.id })}
+              className={clsx("w-full text-left px-5 py-3.5 border-b border-line border-l-[3px]", on ? "bg-brand-50/60 border-l-brand-500" : "border-l-transparent hover:bg-canvas")}>
+              {i.type === "reply" ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    <Direction dir="in" />
+                    <span className="font-semibold flex-1 truncate">{i.supplier} replied</span>
+                    <span className="text-[12px] text-mute">{ago(i.received_at)}</span>
+                  </div>
+                  <div className="pl-8 mt-0.5 line-clamp-2">{i.summary}</div>
+                  <div className="pl-8 mt-1.5 flex gap-1.5 flex-wrap">
+                    {tag && <Pill tone={tag[1]}>{tag[0]}</Pill>}
+                    <Pill tone={INTENT_TONE[i.intent] ?? "gray"}>{i.intent_label}</Pill>
+                    {i.status === "unmatched" && <Pill tone="red">no order matched</Pill>}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <Direction dir="out" />
+                    <span className="font-semibold flex-1 truncate">{i.title}</span>
+                    <span className="text-[12px] text-mute">{i.value || ago(i.at)}</span>
+                  </div>
+                  {tab === "needs" ? (
+                    <div className="pl-8 mt-0.5 flex items-center gap-2">
+                      {tag && <Pill tone={tag[1]}>{tag[0]}</Pill>}
+                      <span className="text-mute truncate">{i.why}</span>
+                    </div>
+                  ) : (
+                    <div className={clsx("pl-8 mt-0.5 truncate", i.status === "send_failed" ? "text-risk-700" : "text-mute")}>{i.audit || i.status_label}</div>
+                  )}
+                </>
+              )}
+            </button>
+          </li>
+        );
+  };
 
   return (
     <div className="h-full flex">
@@ -287,48 +356,23 @@ export default function InboxPage() {
         <ul className="flex-1 overflow-y-auto no-scrollbar text-[13.5px]">
           {!list.data ? <Spinner /> : !list.data.items.length ? (
             <div className="px-5 py-12 text-center text-mute">{tab === "needs" ? "Nothing to do. The agent will bring you the next thing that needs a person." : "Nothing here."}</div>
-          ) : list.data.items.map((i) => {
-            const on = current?.kind === i.type && current.id === i.id;
-            const tag = tab === "needs" ? ASK[i.ask] : null;
-            return (
-              <li key={`${i.type}${i.id}`}>
-                <button onClick={() => go({ kind: i.type, id: i.id })}
-                  className={clsx("w-full text-left px-5 py-3.5 border-b border-line border-l-[3px]", on ? "bg-brand-50/60 border-l-brand-500" : "border-l-transparent hover:bg-canvas")}>
-                  {i.type === "reply" ? (
-                    <>
-                      <div className="flex items-center gap-2">
-                        <Direction dir="in" />
-                        <span className="font-semibold flex-1 truncate">{i.supplier} replied</span>
-                        <span className="text-[12px] text-mute">{ago(i.received_at)}</span>
-                      </div>
-                      <div className="pl-8 mt-0.5 line-clamp-2">{i.summary}</div>
-                      <div className="pl-8 mt-1.5 flex gap-1.5 flex-wrap">
-                        {tag && <Pill tone={tag[1]}>{tag[0]}</Pill>}
-                        <Pill tone={INTENT_TONE[i.intent] ?? "gray"}>{i.intent_label}</Pill>
-                        {i.status === "unmatched" && <Pill tone="red">no order matched</Pill>}
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="flex items-center gap-2">
-                        <Direction dir="out" />
-                        <span className="font-semibold flex-1 truncate">{i.title}</span>
-                        <span className="text-[12px] text-mute">{i.value || ago(i.at)}</span>
-                      </div>
-                      {tab === "needs" ? (
-                        <div className="pl-8 mt-0.5 flex items-center gap-2">
-                          {tag && <Pill tone={tag[1]}>{tag[0]}</Pill>}
-                          <span className="text-mute truncate">{i.why}</span>
-                        </div>
-                      ) : (
-                        <div className={clsx("pl-8 mt-0.5 truncate", i.status === "send_failed" ? "text-risk-700" : "text-mute")}>{i.audit || i.status_label}</div>
-                      )}
-                    </>
+          ) : grouped ? grouped.map((g) => (
+            <li key={g.key}>
+              <div className="px-5 pt-4 pb-2 bg-canvas/70 border-b border-line">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-[13.5px] flex-1">{g.title} <span className="text-mute font-normal">· {g.items.length}</span></span>
+                  {g.bulk && g.items.length > 1 && g.items.every((i) => i.ask === "approve") && (
+                    <Button size="sm" variant={bulk?.key === g.key && bulk.sure ? "dark" : "secondary"} loading={bulk?.key === g.key && bulk.busy}
+                      onClick={() => approveGroup(g.key, g.items)}>
+                      {bulk?.key === g.key && bulk.sure ? `Confirm: approve ${g.items.length}` : `Approve all ${g.items.length}`}
+                    </Button>
                   )}
-                </button>
-              </li>
-            );
-          })}
+                </div>
+                <div className="text-[12px] text-mute mt-0.5">{bulk?.key === g.key && bulk.msg ? bulk.msg : g.note}</div>
+              </div>
+              <ul>{g.items.map((i) => row(i))}</ul>
+            </li>
+          )) : list.data.items.map((i) => row(i))}
         </ul>
       </section>
       <section className={clsx("flex-1 min-w-0 overflow-y-auto", sel ? "block" : "hidden lg:block")}>
