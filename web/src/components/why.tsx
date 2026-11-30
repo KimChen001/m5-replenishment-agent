@@ -7,13 +7,21 @@ import { money } from "@/lib/api";
 const BASIS: Record<string, string> = { EOQ: "by EOQ", MOQ: "by min", gap: "by gap" };
 const n = (x: unknown) => (x == null || x === "" ? "–" : String(x));
 
+const TIP: Record<string, string> = {
+  Gap: "Units short of the safety stock when the order arrives",
+  EOQ: "Economic order quantity: the cheapest batch, balancing the order fee against the cost of holding stock",
+  Min: "The supplier's minimum order",
+  "Wks left": "Weeks of supply left when this order arrives",
+  "Sells/wk": "Forecast units sold per week",
+};
+
 function Table({ head, rows, right = [] }: { head: string[]; rows: React.ReactNode[][]; right?: number[] }) {
   return (
     <div className="overflow-x-auto -mx-1">
       <table className="w-full text-[12.5px] tabular-nums">
         <thead>
           <tr className="text-mute text-left">
-            {head.map((h, i) => <th key={h} className={`font-normal px-1 pb-1.5 whitespace-nowrap ${right.includes(i) ? "text-right" : ""}`}>{h}</th>)}
+            {head.map((h, i) => <th key={h} title={TIP[h]} className={`font-normal px-1 pb-1.5 whitespace-nowrap ${right.includes(i) ? "text-right" : ""} ${TIP[h] ? "cursor-help underline decoration-dotted decoration-mute/50 underline-offset-2" : ""}`}>{h}</th>)}
           </tr>
         </thead>
         <tbody className="divide-y divide-brand-100">
@@ -82,7 +90,7 @@ export function Why({ data, title }: { data?: Explain; title?: string }) {
       <div className="text-[12.5px] font-medium mb-1 flex items-center gap-1.5">
         <Lightbulb className="size-3.5 text-brand-600" />{title ?? "How I got these numbers"}
       </div>
-      {data.rule && <div className="text-[12px] text-mute mb-2.5 leading-5">{data.rule}{data.kind === "supplier_po" ? " Wks left = weeks of supply when this order arrives." : ""}</div>}
+      {data.rule && <div className="text-[12px] text-mute mb-2.5 leading-5">{data.rule}{data.kind === "supplier_po" ? " Wks left: weeks of supply when this order arrives." : ""}</div>}
       <T steps={data.steps} />
       {!!data.more && <div className="text-[12px] text-mute mt-2">and {data.more} more</div>}
     </div>

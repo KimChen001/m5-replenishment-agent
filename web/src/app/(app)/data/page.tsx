@@ -337,7 +337,7 @@ function Forecast() {
         ) : <div className="text-[13px] text-mute mt-3">The file has no past sales, so there is nothing to compare. Add past rows with actual_units to see how each model did.</div>}
         {!!ms.length && (
           <div className="text-[12px] text-mute mt-3 leading-5">
-            Backtest: the {weeks} weeks before the stock count of {data.snapshot}, the same item-store days for every forecast; lower WAPE and MAE are better.
+            Backtest: the {weeks} weeks before the stock count of {data.snapshot}, the same item-store days for every forecast. WAPE is the total error as a share of what sold, MAE the average error in units per item, store and day: lower is better. R² is the share of day-to-day ups and downs the forecast explains: higher is better.
             Baselines come from the actual sales in the file: the sale on the same weekday 4 weeks earlier, and the average of the 28 days before each forecast.
             To add a model, such as the team&apos;s V6 ensemble, add its rows to the forecast sheet under its own name.
           </div>

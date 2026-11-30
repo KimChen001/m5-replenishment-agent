@@ -29,11 +29,16 @@ const METHOD: Record<string, string> = {
   llm: "LLM", confirmed: "you", missing: "missing",
 };
 
+// a column already named like the field ("on_hand" for on_hand) needs no attention: only renamed ones are shown
+const sameName = (field: string, column?: string | null) =>
+  !!column && column.toLowerCase().replace(/[^a-z0-9]/g, "") === field.toLowerCase().replace(/[^a-z0-9]/g, "");
+
 export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (r: RunResult) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [map, setMap] = useState<Mapping | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [showAll, setShowAll] = useState<Record<string, boolean>>({});   // tables whose same-name columns are shown
 
   async function pick(f: File) {
     setBusy("read");
@@ -117,12 +122,22 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
                   <div key={w} className="px-4 py-1.5 text-[12.5px] text-warn-700">{w}</div>
                 ))}
                 <div className="px-4 py-2 flex flex-wrap gap-1.5">
-                  {t.fields.map((f) => (
+                  {t.fields.filter((f) => showAll[t.table] || f.method === "missing" || f.needs_review || !sameName(f.field, f.column)).map((f) => (
                     <span key={f.field} title={`${f.field} ← ${f.column ?? "—"} (${METHOD[f.method] ?? f.method})`}
                       className={`text-[11.5px] px-2 py-0.5 rounded-md border ${f.method === "missing" ? "border-risk-500/40 text-risk-700" : f.needs_review ? "border-warn-700/30 text-warn-700" : "border-line text-mute"}`}>
                       {f.field} ← {f.column ?? "—"}
                     </span>
                   ))}
+                  {(() => {
+                    const same = t.fields.filter((f) => f.method !== "missing" && !f.needs_review && sameName(f.field, f.column)).length;
+                    if (!same) return null;
+                    return (
+                      <button onClick={() => setShowAll({ ...showAll, [t.table]: !showAll[t.table] })}
+                        className="text-[11.5px] px-2 py-0.5 rounded-md text-mute hover:text-ink">
+                        {showAll[t.table] ? "hide the columns named as in the template" : `+ ${same} named as in the template`}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             ))}

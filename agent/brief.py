@@ -317,7 +317,9 @@ def explain(mid: int) -> dict:
     rule = None
     if sw is not None:                                   # plans made with the weeks-of-supply rules
         rule = {"supplier_po": f"Reorder when stock at delivery is below {float(sw):g} weeks of supply. Order the largest "
-                               f"of EOQ, the minimum order and the gap back to {float(sw):g} weeks, in whole cases.",
+                               f"of three, rounded up to whole cases: Gap, the units short of {float(sw):g} weeks; EOQ, "
+                               "the cheapest batch for the order fee and the cost of holding stock; Min, the supplier's "
+                               "minimum order.",
                 "transfer": f"Stores above {float(ow):g} weeks of supply send stock to stores below {float(sw):g} weeks, "
                             "when transport costs less than buying.",
                 "overstock_plan": f"Stock above {float(ow):g} weeks of supply after transfers, at cost."}.get(k)
