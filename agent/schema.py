@@ -137,4 +137,5 @@ DEFAULTS = {
     "read_attachments": 1,       # read Excel, CSV and text PDFs attached to supplier replies (no OCR)
     "ask_for_document": 1,       # a confirmation without a document gets an automatic request for one
     "ask_document_over": 500,    # ... on orders above this many dollars
+    "demo_switch": 0,            # demo: one-click switch between the demo accounts, no password (off on a shared server)
 }

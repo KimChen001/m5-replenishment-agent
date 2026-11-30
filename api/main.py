@@ -233,6 +233,40 @@ def login(body: Login, request: Request):
     return {"token": make_token(u["username"]), "user": {k: u[k] for k in ("username", "display_name", "role", "email")}}
 
 
+DEMO_ACCOUNTS = ("operator", "manager", "admin")
+
+
+def _demo_accounts() -> list[dict]:
+    if not store.settings().get("demo_switch"):
+        return []
+    u = store.users()
+    u = u[u.username.isin(DEMO_ACCOUNTS) & (u.active == 1)] if len(u) else u
+    order = {k: i for i, k in enumerate(DEMO_ACCOUNTS)}
+    return sorted(({"username": r.username, "display_name": r.display_name, "role": r.role} for r in u.itertuples()),
+                  key=lambda x: order[x["username"]])
+
+
+@app.get("/api/demo/accounts")
+def demo_accounts():
+    """The demo accounts one click away, when the admin has switched demo switching on (never on a shared server)."""
+    return _demo_accounts()
+
+
+class DemoSwitch(BaseModel):
+    username: str
+
+
+@app.post("/api/demo/switch")
+def demo_switch(body: DemoSwitch):
+    acc = {a["username"]: a for a in _demo_accounts()}
+    if not acc:
+        raise HTTPException(403, "Switching between demo accounts is off in Settings.")
+    if body.username not in acc:
+        raise HTTPException(400, "Only the demo accounts can be switched to.")
+    store.log({"username": body.username, "role": acc[body.username]["role"]}, "signed in (demo switch)")
+    return {"token": make_token(body.username), "user": acc[body.username]}
+
+
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     needs = inbox_items(user)[1]["needs"]
@@ -1274,6 +1308,7 @@ class Rules(BaseModel):
     read_attachments: int | None = None
     ask_for_document: int | None = None
     ask_document_over: float | None = None
+    demo_switch: int | None = None
 
 
 @app.get("/api/rules")

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import useSWR from "swr";
-import { fetcher, getToken, post, setToken, type Me } from "@/lib/api";
+import { fetcher, getToken, post, setToken, switchTo, type DemoAccount, type Me } from "@/lib/api";
 import { BrandIcon } from "./brand-icon";
 
 const NAV = [
@@ -32,6 +32,8 @@ export function Shell({ children }: { children: ReactNode }) {
   // The frame renders on the server too (instant navigation); signed-out visitors are sent to /login in the browser.
   const { data: me } = useSWR<Me>(ready ? "/me" : null, fetcher, { refreshInterval: 30000 });
   const name = me?.user.display_name.split(" (")[0] ?? "";
+  const { data: demo } = useSWR<DemoAccount[]>(ready ? "/demo/accounts" : null, fetcher);
+  const others = (demo ?? []).filter((a) => a.username !== me?.user.username);
   const inAdvanced = ADVANCED.some((a) => path.startsWith(a.href));
   const [adv, setAdv] = useState(false);
   const showAdv = adv || inAdvanced;
@@ -125,6 +127,17 @@ export function Shell({ children }: { children: ReactNode }) {
               <LogOut className="size-4" />
             </button>
           </div>
+          {!!others.length && (
+            <div className="px-1 mt-2 text-[11.5px] text-mute">
+              Switch to{" "}
+              {others.map((a, i) => (
+                <span key={a.username}>{i > 0 && " · "}
+                  <button className="text-brand-700 hover:underline" onClick={() => switchTo(a.username)}>
+                    {a.display_name.split(" (")[0]}</button>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </aside>
       <main className="flex-1 min-h-0 min-w-0 relative">{children}</main>

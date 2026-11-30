@@ -11,7 +11,7 @@ import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 type Settings = {
   auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; safety_weeks: number; overstock_weeks: number;
   holding_rate: number; forecast_model: string; approval_threshold: number; keep_months: number; read_attachments: number; ask_for_document: number;
-  ask_document_over: number;
+  ask_document_over: number; demo_switch?: number;
 };
 type Rules = { settings: Settings; summary: string; can_edit: boolean; preview: { po_totals: number[]; runs: number } };
 type Member = { key: string; username?: string; display_name: string; role: string; email?: string | null; active: number };
@@ -280,6 +280,11 @@ export default function SettingsPage() {
             </div>
             <span className="flex-1 text-mute">{team?.filter((m) => m.active).length ?? 0} people · operator, line manager, admin</span>
             <button onClick={() => setShowTeam(!showTeam)} className="text-brand-700 font-medium text-[13px]">{showTeam ? "Hide" : "Show"}</button>
+          </div>
+          <div className="px-5 py-3.5 flex items-center gap-3 border-t border-line">
+            <div className="flex-1"><div>Demo: switch between Olivia, Max and Ada in one click</div>
+              <div className="text-[12.5px] text-mute">No password on the sign-in page or in the sidebar. Turn it off on a shared server.</div></div>
+            <Toggle on={!!s.demo_switch} disabled={ro} onChange={(v) => set("demo_switch", +v)} />
           </div>
           {showTeam && (
             <div className="divide-y divide-line border-t border-line">

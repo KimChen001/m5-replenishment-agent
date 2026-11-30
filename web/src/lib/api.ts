@@ -39,6 +39,14 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
 }
 
 export const fetcher = <T,>(path: string) => api<T>(path);
+
+// demo accounts one click away (only when the admin switched it on in Settings)
+export type DemoAccount = { username: string; display_name: string; role: string };
+export async function switchTo(username: string) {
+  const r = await post<{ token: string }>("/demo/switch", { username });
+  setToken(r.token);
+  window.location.href = "/";                    // a full reload: every list refetches as the new person
+}
 export const post = <T,>(path: string, body?: unknown) =>
   api<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) });
 const DONE: Record<string, string> = { sent: "sent", pending_manager: "to the line manager", approved_waiting: "wait for their order" };

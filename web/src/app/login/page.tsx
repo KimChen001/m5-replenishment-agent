@@ -2,9 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import useSWR from "swr";
 import { BrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui";
-import { post, setToken } from "@/lib/api";
+import { fetcher, post, setToken, switchTo, type DemoAccount } from "@/lib/api";
 
 export default function Login() {
   const router = useRouter();
@@ -12,6 +13,7 @@ export default function Login() {
   const [p, setP] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const { data: demo } = useSWR<DemoAccount[]>("/demo/accounts", fetcher);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -60,6 +62,18 @@ export default function Login() {
             className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[14px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
           {err && <div className="text-[13px] text-risk-700 mt-3">{err}</div>}
           <Button variant="primary" className="w-full mt-6 py-2.5" loading={busy} type="submit">Sign in</Button>
+          {!!demo?.length && (
+            <div className="mt-8 pt-5 border-t border-line">
+              <div className="text-[12.5px] text-mute mb-2">Demo: sign in as</div>
+              <div className="flex flex-wrap gap-2">
+                {demo.map((a) => (
+                  <Button key={a.username} type="button" onClick={() => switchTo(a.username).catch((x) => setErr((x as Error).message))}>
+                    {a.display_name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
         </form>
       </div>
     </div>
