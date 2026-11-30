@@ -1015,6 +1015,11 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     ordered = lines.groupby("item_id").order_units.sum()
     cls["changes"] = [c for c in cls["changes"] if int(c["units"]) < int(ordered.get(c["item_id"], 10**9))]
     uncounted = cls["intent"] == "quantity_change" and not cls["changes"]      # a cut the reader couldn't count
+    said, said_date = list(cls["changes"]), cls["new_date"]     # what this reply itself says (kept on the reply row)
+    builds = cls["intent"] in ("quantity_change", "delay", "cannot_supply")
+    carried = _earlier_cuts(int(m["id"]), {c["item_id"] for c in said}) if builds else []
+    cls["changes"] = said + carried
+    date_carried = None
     unreadable = any(t is None for t, _ in read) if atts else False
     reliable = method == "llm" and exact and not mentions and not uncounted and not unreadable
     told = facts.get("store_dates") or {}          # the date each store was last told (by a store update that went out)
@@ -1024,6 +1029,10 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
         if len(run_msgs) else {}
     last_told = lambda st: str(told.get(st) or arrival.get(st) or facts["delivery_by"])[:10]   # noqa: E731
     stores_ = [str(x) for x in lines.store_id.unique()]
+    if builds and not cls["new_date"]:            # "one more change: ..." keeps the date their earlier reply gave
+        d_ = _earlier_date(int(m["id"]))
+        if d_ and any(d_ != last_told(st) for st in stores_):
+            cls["new_date"] = date_carried = d_
     # compare with the dates first planned, not with later updates: a supplier who pulls a delayed date back in
     # (12 April, then 7 April) still moves the stores, while their original date is never "new"
     planned = lambda st: str(arrival.get(st) or facts["delivery_by"])[:10]   # noqa: E731
@@ -1091,7 +1100,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
         if int(round(max(0.0, need - tin - got))) > 0:
             short[(i, st)] = int(round(max(0.0, need - tin - got)))
     tied = {c["item_id"] for c in cls["changes"] if str(c.get("store_id") or "") in stores_}
-    split_guessed = [i for i in can_ship if i not in tied and lines[lines.item_id == i].store_id.nunique() > 1
+    said_items = {c["item_id"] for c in said}
+    split_guessed = [i for i in can_ship if i in said_items and i not in tied and lines[lines.item_id == i].store_id.nunique() > 1
                      and not set(lines[lines.item_id == i].store_id) <= named]
     covers, no_cover = _cover_shortfall(run_id, int(m["id"]), m["ref"], supplier, lines, short, contacts, use_llm)
     for i in covers:
@@ -1105,9 +1115,16 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     hold = set()                                  # store updates a person should look at before they go out
     late_days = ((pd.Timestamp(cls["new_date"]) - pd.Timestamp(str(facts["delivery_by"])[:10])).days
                  if cls["new_date"] else 0)
+    kept = "; ".join(([_cut_text(carried)] if carried else []) + ([f"delivery on {date_carried}"] if date_carried else []))
+    unmentioned = sorted({c["item_id"] for c in carried}) + (["the delivery date"] if date_carried else [])
+    unmentioned = " or ".join([", ".join(unmentioned[:-1])] + unmentioned[-1:]) if len(unmentioned) > 1 else \
+        "".join(unmentioned)
     store_hold = (f"Held: the new date {cls['new_date']} is {late_days} days after the order's date; check it with the "
                   "supplier before the stores are told."
                   if late_days > FAR_DAYS else
+                  f"Held: this reply doesn't mention {unmentioned}, so I kept what their earlier reply said ({kept}). "
+                  "Check that still holds before the stores are told."
+                  if kept else
                   "Held: the supplier didn't say which stores get the units of " + ", ".join(split_guessed)
                   + "; I split them by which store runs out first. Check the split before the stores are told."
                   if split_guessed else
@@ -1171,10 +1188,16 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     if cls["intent"] in ("delay", "quantity_change", "cannot_supply"):
         addr, name = emails.find_contact(contacts, "manager")
         ordered = lines.groupby("item_id").order_units.sum()
-        ch = {c["item_id"]: c["units"] for c in cls["changes"]}
+        ch, where = {}, {}                        # a cut tied to one store leaves the item's other stores whole
+        for i in dict.fromkeys(c["item_id"] for c in cls["changes"]):
+            rows = list(lines[lines.item_id == i].itertuples())
+            ch[i] = int(sum(alloc.get((i, r.store_id), int(r.order_units)) for r in rows))
+            where[i] = ", ".join(f"{r.store_id} {alloc[(i, r.store_id)]} of {int(r.order_units)}" for r in rows
+                                 if alloc.get((i, r.store_id), int(r.order_units)) < int(r.order_units))
         tbl = pd.DataFrame({"Item": ordered.index, "Ordered": ordered.astype(int).values})
         if ch:                                    # only the lines that change
-            tbl = tbl[tbl.Item.isin(ch)].assign(**{"Supplier can ship": [ch[i] for i in tbl.Item if i in ch]})
+            tbl = tbl[tbl.Item.isin(ch)]
+            tbl = tbl.assign(**{"Supplier can ship": [ch[i] for i in tbl.Item], "Short at": [where[i] for i in tbl.Item]})
         h, t = emails.table(tbl)
         which = ("" if ch or cls["intent"] == "delay" else
                  " Which lines: not stated in the reply, so every line is listed; check the supplier's words.")
@@ -1192,6 +1215,7 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             opening=(f"Hi {name},\n\n{supplier} replied to {m['ref']}: \u201c{cls['summary']}\u201d"
                      + (f" The new delivery date is {cls['new_date']}." if cls["new_date"] else "")
                      + (" The lines on the order are below." if cls["intent"] == "delay" else " The affected items are below.")
+                     + (f" Still in force from their earlier reply: {kept}." if kept else "")
                      + which
                      + ((f" To cover part of the gap I drafted store-to-store transfers ({cover_text}); they wait for "
                          "your approval." if covers else "")
@@ -1260,13 +1284,54 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     auto = autopilot(ids=[a_ for a_ in actions if a_ not in hold]) if reliable else []
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                           body=reply.get("body"), email_message_id=reply.get("email_message_id"),
-                          matched_message=int(m["id"]), intent=cls["intent"], new_date=cls["new_date"],
-                          changes=json.dumps(cls["changes"]), summary=cls["summary"], method=method,
+                          matched_message=int(m["id"]), intent=cls["intent"], new_date=said_date,
+                          changes=json.dumps(said), summary=cls["summary"], method=method,
                           actions=json.dumps(actions))
     _keep_reply(reply, source, rid, int(m["id"]), atts, read)
     store.log(user, f"supplier reply: {cls['intent']}", message_id=int(m["id"]), run_id=run_id,
               detail=f"reply {rid}; drafts {actions}")
-    return {"reply_id": rid, "po": m["ref"], **cls, "method": method, "actions": actions, "auto": auto}
+    return {"reply_id": rid, "po": m["ref"], **cls, "carried": carried, "date_carried": date_carried,
+            "method": method, "actions": actions,
+            "auto": auto}
+
+
+def _earlier_cuts(po_msg_id: int, now_items: set) -> list[dict]:
+    """The quantity cuts from the supplier's earlier replies to this order that this reply doesn't touch. A second
+    email ("one more change: ... everything else as in my last email") builds on the first; read alone it would tell
+    the stores they get the full quantity of a line the supplier already cut. What a later reply says about an item
+    replaces what an earlier one said about it."""
+    reps = store.replies()
+    if not len(reps):
+        return []
+    mine = reps[(pd.to_numeric(reps.matched_message, errors="coerce") == po_msg_id)
+                & reps.intent.isin(["quantity_change", "delay", "cannot_supply"])].sort_values("id")
+    held = []
+    for raw in mine.changes:
+        try:
+            ch = json.loads(raw) if isinstance(raw, str) and raw else []
+        except ValueError:
+            ch = []
+        ch = [c for c in ch if isinstance(c, dict) and c.get("item_id")]
+        items = {c["item_id"] for c in ch}
+        held = [c for c in held if c["item_id"] not in items] + ch
+    return [c for c in held if c["item_id"] not in now_items]
+
+
+def _earlier_date(po_msg_id: int) -> str | None:
+    """The newest delivery date the supplier gave in an earlier reply to this order (None if none did)."""
+    reps = store.replies()
+    if not len(reps) or "new_date" not in reps:
+        return None
+    mine = reps[(pd.to_numeric(reps.matched_message, errors="coerce") == po_msg_id)
+                & reps.intent.isin(["quantity_change", "delay", "cannot_supply"])].sort_values("id")
+    dates = [str(d)[:10] for d in mine.new_date if str(d or "").strip() not in ("", "nan", "None", "NaT")]
+    return dates[-1] if dates else None
+
+
+def _cut_text(cuts: list[dict]) -> str:
+    """'FOODS_1_218: 300 units; FOODS_1_085 at CA_1: 200 units'."""
+    return "; ".join(f"{c['item_id']}" + (f" at {c['store_id']}" if c.get("store_id") else "") + f": {int(c['units'])} units"
+                     for c in cuts)
 
 
 def _past_sales(fc: pd.DataFrame, snap) -> pd.DataFrame:
@@ -1380,11 +1445,14 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, short, contacts
     mine = tm[tm.ref.str.startswith(f"{po_ref}/cover/").fillna(False)] if len(tm) else tm
     for old in mine[mine.status.isin(["draft", "returned"])].id.astype(int) if len(mine) else []:
         store.update_message(int(old), status="superseded", comment="replaced by a newer reading of the supplier's reply")
-    taken = {}                                    # (item, store) -> units already asked of that store
+    taken, given = {}, {}                         # (item, store) -> units already asked of / sent to that store
     for x in mine[mine.status.isin(["sent", "pending_manager", "approved_waiting"])].to_dict("records") if len(mine) else []:
         fx_ = _facts(x)
         k = (fx_.get("item"), fx_.get("from_store"))
         taken[k] = taken.get(k, 0) + float(fx_.get("units", 0))
+        g_ = (fx_.get("item"), (fx_.get("to_stores") or [None])[0])
+        given[g_] = given.get(g_, 0) + float(fx_.get("units", 0))
+    short = {k: v - given.get(k, 0) for k, v in short.items()}
     order = lines.set_index(["item_id", "store_id"]).stockout_date.to_dict() if "stockout_date" in lines else {}
     for (item, dest), gap in sorted(short.items(), key=lambda kv: str(order.get(kv[0]) or "9999")):
         if gap < 2:
