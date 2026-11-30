@@ -1074,8 +1074,14 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     actions = []
     supplier = facts["supplier"]
     # one reply can carry a new date, a shortfall and a question: each gets its own follow-up
-    date_moved = bool(cls["new_date"]) and any(cls["new_date"] != last_told(st) for st in stores_)
-    if cls["intent"] == "delay" and cls["new_date"] and not date_moved and not cls["changes"]:
+    # a split delivery that doesn't say which lines come when ("half on 04-05, the rest on 04-12"): no store can be
+    # told a date yet, so nothing moves and a draft asks the supplier which lines arrive when
+    vague_split = (cls["intent"] == "delay" and applies == "partial" and not named and not items_named
+                   and not cls["changes"])
+    move_only = named if partial and named else None     # "CA_1's delivery moves": the other stores keep their date
+    date_moved = (bool(cls["new_date"]) and not vague_split
+                  and any(cls["new_date"] != last_told(st) for st in (move_only or stores_)))
+    if cls["intent"] == "delay" and cls["new_date"] and not date_moved and not cls["changes"] and not vague_split:
         cls["intent"] = "confirmed"               # the date every store already has: nothing moves
     can_ship = {c["item_id"]: c["units"] for c in cls["changes"]}
     alloc = {}                                    # a cut the supplier tied to a store applies to that line only;
@@ -1140,7 +1146,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             g["order_units"] = g.order_units.astype(int)
             g["units"] = [alloc.get((i, st_id), u) for i, u in zip(g.item_id, g.order_units)]
             store_date = last_told(st_id)
-            moved_here = bool(cls["new_date"]) and cls["new_date"] != store_date
+            moved_here = (bool(cls["new_date"]) and cls["new_date"] != store_date
+                          and (move_only is None or st_id in move_only))
             if not moved_here and (g.units == g.order_units).all():
                 continue                          # nothing changes for this store
             notes = []
@@ -1238,16 +1245,22 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
                      "[ANSWER: the planner writes the answer here]"),
             closing="Kind regards,\nReplenishment team"), use_llm))
         _thread(actions[-1], m)
-    if no_date and not (cls["intent"] == "question" or cls.get("question")):
-        f = {"po_id": m["ref"], "supplier": supplier, "ask_date": True,
+    if (no_date or vague_split) and not (cls["intent"] == "question" or cls.get("question")):
+        f = {"po_id": m["ref"], "supplier": supplier, "ask_date": True, "split": vague_split,
              "delivery_by": facts["delivery_by"], "units": facts["units"], "total": facts["total"]}
         actions.append(_draft(run_id, int(m["id"]), dict(
             kind="supplier_answer", ref=f"{m['ref']}/answer", recipient_role="supplier", to_addr=m["to_addr"],
             to_name=m["to_name"], facts=f, table_html="", table_text="", subject=f"Re: {m['subject']}",
-            opening=(f"Dear {m['to_name']},\n\nThank you for letting us know that {m['ref']} will be late. Could you "
+            opening=(f"Dear {m['to_name']},\n\nThank you for letting us know that part of {m['ref']} will come later. "
+                     "Could you please reply with which lines (item and store) arrive on which date, so we can tell "
+                     "our stores?" if vague_split else
+                     f"Dear {m['to_name']},\n\nThank you for letting us know that {m['ref']} will be late. Could you "
                      "please reply with the new delivery date (by store, if they differ), so we can tell our stores?"),
             closing="Kind regards,\nReplenishment team"), use_llm))
         _thread(actions[-1], m)
+        if vague_split:
+            store.update_message(int(actions[-1]), comment="Held: they split the delivery without saying which lines "
+                                                           "come when; this asks them before any store is told.")
     if no_doc:
         f = {"po_id": m["ref"], "supplier": supplier, "total": facts.get("total", 0)}
         actions.append(_draft(run_id, int(m["id"]), dict(

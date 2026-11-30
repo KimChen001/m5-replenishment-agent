@@ -202,8 +202,10 @@ def describe(r: dict, s: dict | None = None) -> dict:
                  why=f"They wrote: “{' '.join(str(f.get('question', '')).split())[:160]}” I couldn't read it reliably. "
                      "Reply if it needs an answer, or choose No reply needed.")
     elif k == "supplier_answer" and f.get("ask_date"):
-        c.update(icon="chat", title=f"Ask {f.get('supplier')} for the new delivery date", rank=1e9,
-                 why=f"They say {f.get('po_id')} will be late but gave no date, so no store is told yet. "
+        c.update(icon="chat", title=f"Ask {f.get('supplier')} " + ("which lines arrive when" if f.get("split") else
+                                                                   "for the new delivery date"), rank=1e9,
+                 why=(f"They split {f.get('po_id')} without saying which lines come when" if f.get("split") else
+                      f"They say {f.get('po_id')} will be late but gave no date") + ", so no store is told yet. "
                      "This draft asks them for it.")
     elif k == "supplier_answer":
         c.update(icon="chat", title=f"{f.get('supplier')} asked a question", rank=1e9,
