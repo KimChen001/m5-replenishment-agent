@@ -211,7 +211,7 @@ def tiny(on_hand, daily, lt=3, moq=1, case=1, on_order=0, eta=None, items=None, 
 def eval_engine():
     say("## 2. Replenishment logic", "", "Small hand-checked scenarios with a known right answer. Rules: safety stock "
         "6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, "
-        "move stock from overstocked stores when that is cheaper than buying.", "")
+        "move stock from another store above 10 days of stock (the team's fixed line) when that is cheaper than buying.", "")
     checks = []
     def check(name, cond, detail):
         checks.append({"scenario": name, "pass": bool(cond), "detail": detail})
@@ -240,7 +240,7 @@ def eval_engine():
           f"gap {l.need_units}, order {l.order_units}")
     o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S1", "S2", 0.2)]))
     tr = o["transfers"]
-    check("Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy",
+    check("Another store above 10 days of stock covers the gap: move it, don't buy",
           len(tr) == 1 and tr.iloc[0].from_store == "S1" and tr.iloc[0].units == 168 and o["order_lines"].empty,
           f"transfers {tr[['from_store', 'to_store', 'units']].to_dict('records')}, order lines {len(o['order_lines'])}")
     o = plan(tiny([600, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), transport=[("S1", "S2", 5.0)]))
@@ -269,9 +269,16 @@ def eval_engine():
           p.stock_at_delivery == 20 - 4 * 2 + 100, f"stock at delivery {p.stock_at_delivery} (20 - 4 days x 2 + 100 on order)")
     o = plan(tiny([400, 1], [1.0, 4.0], lt=3, stores=("S1", "S2"), on_order=300, transport=[("S1", "S2", 0.2)]))
     sp = o["positions"].set_index("store_id").loc["S1"]
-    check("A store gives only stock on its shelf, above its own safety stock",
-          sp.spare_on_shelf == 400 - 42 and (o["transfers"].units.sum() <= sp.spare_on_shelf if len(o["transfers"]) else True),
-          f"S1: 400 on hand + 300 on order; spare on shelf {sp.spare_on_shelf} (400 - 6 x 7 x 1)")
+    check("A store gives only stock on its shelf, above the 10-day line",
+          sp.can_give == 400 - 10 and (o["transfers"].units.sum() <= sp.can_give if len(o["transfers"]) else True),
+          f"S1: 400 on hand + 300 on order, 1 a day; can give {sp.can_give} (400 - 10 days x 1)")
+    o = plan(tiny([1, 600, 30], [4.0, 1.0, 1.0], lt=3, stores=("S1", "S2", "S3"), hold=100.0,
+                  transport=[("S3", "S1", 0.2), ("S2", "S3", 0.2)]))
+    tr = o["transfers"]
+    check("A store that gives an item does not also receive it in the same plan (no loop)",
+          len(tr) == 1 and tr.iloc[0].from_store == "S3" and tr.iloc[0].to_store == "S1" and tr.iloc[0].units == 20,
+          f"S3 (30 units, 1 a day) gives its 20 above 10 days to S1, then gets nothing from S2; transfers "
+          f"{tr[['from_store', 'to_store', 'units']].to_dict('records')}")
     l = plan(tiny(0, 1.0, lt=3))["order_lines"].iloc[0]
     check("EOQ never fills a store past 26 weeks of supply", l.order_units <= 26 * 7 + 1 and l.order_basis == "EOQ",
           f"EOQ capped at {l.eoq} (26 weeks = 182 units), order {l.order_units}")

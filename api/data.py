@@ -240,7 +240,7 @@ def _lead(p, fallback):
     return int(fallback) if fallback is not None and pd.notna(fallback) else None
 
 
-STATUS_WORD = {"draft": "Needs you", "returned": "Returned", "pending_manager": "Waiting for line manager",
+STATUS_WORD = {"draft": "Waits for approval", "returned": "Returned", "pending_manager": "Waiting for line manager",
                "approved_waiting": "Approved, waits for its order", "sent": "Sent", "rejected": "Rejected",
                "send_failed": "Send failed", "superseded": "Replaced by a newer plan", "sending": "Sending"}
 
@@ -272,7 +272,7 @@ def suppliers(rid) -> dict:
                                "total": float(p.iloc[0].total), "delivery": str(p.iloc[0].delivery_date)[:10],
                                "status": msg.iloc[0].status if len(msg) else "draft",
                                "status_label": STATUS_WORD.get(msg.iloc[0].status, msg.iloc[0].status) if len(msg)
-                               else "Needs you",
+                               else "Waits for approval",
                                "supplier_status": msg.iloc[0].supplier_status if len(msg) else None,
                                "note": msg.iloc[0].supplier_note if len(msg) else None} if len(p) else None)})
     return {"suppliers": out}

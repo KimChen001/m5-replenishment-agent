@@ -1,14 +1,15 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowUp, Check, Loader2, Upload } from "lucide-react";
+import { ArrowUp, Loader2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import { fmtDay, StockAlerts } from "@/components/alerts";
 import { ProposalCard, RichText, ToolSteps, ToolTableView } from "@/components/chat";
 import { doneNote, UploadModal, type RunResult } from "@/components/upload";
-import { AgentAvatar, Button, Card, IconTile, Spinner } from "@/components/ui";
-import { agoText, fetcher, money, post, type Card as CardT, type ChatReply, type Me, approveMany } from "@/lib/api";
+import { AgentAvatar, Button, Card, Spinner } from "@/components/ui";
+import { agoText, fetcher, post, type Card as CardT, type ChatReply, type Me } from "@/lib/api";
 
 type Need = CardT & { reply_id?: number | null; type?: string; supplier?: string; po?: string; intent_label?: string;
   summary?: string; ask?: string };
@@ -23,88 +24,18 @@ type Agent = {
   notes?: string[];
   outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
   forecast?: { used: string; why: string; models: number; disagree: number } | null;
+  dates?: { moved: number; file: string | null };
   auto_enabled?: boolean;
 };
 type Turn = { role: "user" | "assistant"; content: string; reply?: ChatReply; pending?: boolean };
 
 const SUGGEST = ["What if Supplier C is 3 days late?", "Where is the most sales at risk?"];
-// several of these at once fold into one row with "Approve all"
-const GROUP: Record<string, [string, string]> = {
-  transfer: ["Move stock between stores", "transfers"], store_arrival: ["Delivery notices to stores", "notices"],
-  store_update: ["Delivery changes to stores", "notices"], doc_request: ["Requests for confirmation documents", "requests"],
-  supplier_reminder: ["Reminders to suppliers", "reminders"],
-};
-
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-
-function ReplyRow({ c }: { c: Need }) {
-  const href = `/inbox#reply-${c.id}`;
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <IconTile name="chat" size={40} tone="blue" />
-      <Link href={href} className="flex-1 min-w-0 group">
-        <div className="text-[14.5px] font-medium group-hover:text-brand-700">{c.supplier} replied<span className="text-mute font-normal"> · {c.po} · {c.intent_label}</span></div>
-        <div className="text-[12.5px] text-mute line-clamp-1">{c.summary}</div>
-      </Link>
-      <Link href={href}><Button variant={c.ask === "answer" ? "primary" : "secondary"}>{c.ask === "answer" ? "Answer" : "Review"}</Button></Link>
-    </div>
-  );
-}
-
-function NeedRow({ items, onDone }: { items: Need[]; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [sure, setSure] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [failed, setFailed] = useState(false);
-  const c = items[0];
-  const many = items.length > 1;
-  const answer = c.kind === "supplier_answer" && ["draft", "returned"].includes(c.status);   // only the operator writes it
-  const href = c.reply_id ? `/inbox#reply-${c.reply_id}` : `/inbox#${c.id}`;
-  const total = items.reduce((a, x) => a + Number(String(x.value || "").replace(/[$,]/g, "") || 0), 0);
-
-  async function approve() {
-    if (many && !sure) { setSure(true); return; }
-    setBusy(true);
-    try {
-      const r = await approveMany(items.map((x) => ({ id: x.id, status: x.status })));
-      setMsg(r.text);
-      setFailed(r.failed.length > 0);
-      setTimeout(onDone, r.failed.length ? 2500 : 1200);
-    } catch (e) {
-      setMsg((e as Error).message);
-      setFailed(true);
-      setTimeout(onDone, 2500);
-    } finally {
-      setBusy(false);
-      setSure(false);
-    }
-  }
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <IconTile name={c.kind} size={40} tone={answer ? "blue" : c.kind === "overstock_plan" ? "amber" : "green"} />
-      <Link href={many ? "/inbox" : href} className="flex-1 min-w-0 group">
-        <div className="text-[14.5px] font-medium group-hover:text-brand-700">
-          {many ? `${GROUP[c.kind]?.[0] ?? c.title} · ${items.length} ${GROUP[c.kind]?.[1] ?? "items"}` : c.title}
-          {(many ? total > 0 : !!c.value) && <span className="text-mute font-normal"> · {many ? money(total) : c.value}{c.kind === "transfer" ? " transport" : ""}</span>}
-        </div>
-        <div className={clsx("text-[12.5px] line-clamp-1", failed ? "text-risk-700" : "text-mute")}>{msg || (many ? items.map((x) => x.title).join(" · ") : c.why)}</div>
-      </Link>
-      {msg && !failed ? <Check className="size-5 text-brand-600 shrink-0" />
-        : items.some((x) => x.has_address === false) ? <Link href={href}><Button>Review</Button></Link>
-        : answer ? <Link href={href}><Button variant="primary">Answer</Button></Link>
-        : c.kind === "overstock_plan" ? <Link href={href}><Button>Review</Button></Link>
-        : <Button variant={sure ? "dark" : "primary"} loading={busy} onClick={approve} className="whitespace-nowrap"
-            title={c.needs_manager && c.status !== "pending_manager" ? "Goes to the line manager next" : undefined}>
-            {sure ? `Confirm: approve ${items.length}` : many ? `Approve all ${items.length}` : "Approve"}
-          </Button>}
-    </div>
-  );
-}
 
 export default function HomePage() {
   const { data, mutate, isLoading } = useSWR<Agent>("/agent", fetcher);
@@ -153,13 +84,9 @@ export default function HomePage() {
   const p = data?.plan;
   const o = data?.outcome;
   const decide = data?.decide ?? [];
-  const latest = data?.events?.find((e) => e.intent !== "confirmed") ?? data?.events?.[0];   // the one that changed something
+
   // fold several of the same kind into one row; orders and questions stay one per row
-  const rows: Need[][] = [];
-  for (const c of decide) {
-    const g = c.type !== "reply" && GROUP[c.kind] ? rows.find((r) => r[0].kind === c.kind && r[0].type !== "reply") : undefined;
-    if (g) g.push(c); else rows.push([c]);
-  }
+  const waiting = decide.filter((c) => c.type !== "reply" && c.kind !== "supplier_answer").length;   // emails stay in the Inbox
 
   return (
     <div className="h-full flex flex-col">
@@ -172,7 +99,8 @@ export default function HomePage() {
                 <div className="text-[13px] text-mute mt-1 flex items-center gap-2 flex-wrap">
                   <span className={clsx("size-1.5 rounded-full", data.auto_enabled ? "bg-brand-500" : "bg-warn-700")} />
                   {data.auto_enabled ? "Agent on" : <Link href="/settings" className="text-warn-700 font-medium">Automatic sending is off: everything waits for you</Link>}
-                  <span><span className="max-sm:hidden">· </span>last run {agoText(data.run.at)} · stock count of {data.run.snapshot}</span>
+                  <span><span className="max-sm:hidden">· </span>last run {agoText(data.run.at)} · stock count of {fmtDay(data.run.snapshot)}
+                    {data.dates?.moved ? <span title={`The file's stock count is dated ${data.dates.file}; every date was moved forward so the plan starts today.`}> (file dated {data.dates.file}, moved to today)</span> : null}</span>
                 </div>
               )}
             </div>
@@ -201,53 +129,32 @@ export default function HomePage() {
 
           {data?.run && s && p && o && (
             <>
-              {/* the week's plan, in one card */}
-              <div className="mt-7 flex gap-3.5">
-                <AgentAvatar />
-                <Card className="flex-1 rounded-tl-md px-5 py-4">
-                  <div className="text-[12px] font-semibold text-mute uppercase tracking-wide">This week&apos;s plan</div>
-                  <div className="text-[15px] leading-7 mt-1">
-                    {!p.orders && !p.transfers && !p.notices && !p.overstock && p.already_sent
-                      ? <>Nothing new: this stock count matches what already went out ({plural(p.already_sent, "message")}).</>
-                      : <>{plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "transfer")}
-                    {p.transfer_saving ? <span className="text-mute"> (save {p.transfer_saving} vs buying)</span> : null}
-                    {p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}</>}
-                  </div>
-                  <div className="text-[14px] text-ink/80 leading-6">
-                    <Link href="/inbox#done" className="font-semibold hover:text-brand-700">{o.auto} went out under your rules</Link>; <b className="font-semibold">{decide.length} need you</b>.
-                    {p.already_sent && (p.orders || p.transfers || p.notices || p.overstock)
-                      ? <span className="text-mute"> {plural(p.already_sent, "message")} already went out earlier for this stock count.</span> : null}
-                    {s.critical > 0 && <> {s.critical} item-store positions would run out before an order can arrive ({money(s.risk)} of sales)
-                      {s.covered ? <>; tomorrow&apos;s transfers cover {s.covered}, leaving {money(s.risk_after ?? 0)} at risk.</> : "."}</>}
-                  </div>
-                  {data.forecast && (
-                    <Link href="/data?tab=forecast" className="block text-[13px] text-mute mt-2 leading-5 hover:text-ink">
-                      Forecast: <span className="text-ink/80 font-medium">{data.forecast.used}</span>{data.forecast.models > 1 ? `, ${data.forecast.why}` : ""}.
-                      {data.forecast.disagree > 0 && <span className="text-warn-700"> Forecasts disagree on {data.forecast.disagree} item-store positions.</span>}
-                    </Link>
-                  )}
-                  {data.notes?.map((n) => <div key={n} className="text-[13px] text-warn-700 mt-1 leading-5">{n}</div>)}
-                  {latest && <div className="text-[13.5px] text-mute mt-2 leading-6">Latest from suppliers: {latest.text}</div>}
-                </Card>
-              </div>
+              {/* one line: what waits for a person; the list itself is in the Inbox */}
+              {waiting > 0 && (
+                <Link href="/inbox" className="mt-6 flex items-center gap-3 rounded-2xl bg-white border border-line px-4 py-3 hover:border-brand-200">
+                  <span className="size-2 rounded-full bg-[#f5a524] shrink-0" />
+                  <span className="flex-1 text-[14px]"><b className="font-semibold">{waiting}</b> {waiting === 1 ? "item waits" : "items wait"} for your approval
+                    <span className="text-mute"> · nothing goes out until you approve</span></span>
+                  <span className="text-[13px] font-medium text-brand-700 whitespace-nowrap">Review in Inbox →</span>
+                </Link>
+              )}
+              <StockAlerts />
 
-              {/* what needs you: a preview of the Inbox, similar items folded */}
-              <div className="mt-8 flex items-baseline justify-between">
-                <div className="text-[16px] font-semibold">Needs you <span className="text-mute font-normal">· {decide.length}</span></div>
-                <Link href="/inbox" className="text-[13px] text-brand-700 font-medium">See all in Inbox</Link>
+              {/* about this plan, in two lines */}
+              <div className="mt-9 text-[13px] text-mute leading-6">
+                <div>
+                  This plan: {plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "store")} sending stock to others
+                  {p.transfer_saving ? ` (saves ${p.transfer_saving} vs buying)` : ""}{p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}.{" "}
+                  <Link href="/inbox#done" className="hover:text-ink">{plural(o.auto, "email")} went out on their own under your rules.</Link>
+                </div>
+                {data.forecast && (
+                  <Link href="/data?tab=forecast" className="block hover:text-ink">
+                    Forecast: <span className="text-ink/80 font-medium">{data.forecast.used}</span>{data.forecast.models > 1 ? `, ${data.forecast.why}` : ""}.
+                    {data.forecast.disagree > 0 && <span className="text-warn-700"> Forecasts disagree on {data.forecast.disagree} item-store positions.</span>}
+                  </Link>
+                )}
+                {data.notes?.map((n) => <div key={n} className="text-warn-700">{n}</div>)}
               </div>
-              {rows.length ? (
-                <Card className="mt-3 divide-y divide-line">
-                  {rows.slice(0, 5).map((r) => r[0].type === "reply" ? <ReplyRow key={`r${r[0].id}`} c={r[0]} />
-                    : <NeedRow key={r.map((x) => x.id).join("-")} items={r} onDone={reload} />)}
-                  {rows.length > 5 && (
-                    <Link href="/inbox" className="block px-5 py-3 text-[13px] text-brand-700 font-medium">
-                      + {rows.slice(5).reduce((a, r) => a + r.length, 0)} more in the Inbox
-                    </Link>
-                  )}
-                </Card>
-              ) : <Card className="mt-3 px-5 py-6 text-[14px] text-mute">Nothing right now. I&apos;ll bring you the next thing that needs a person.</Card>}
-
             </>
           )}
 

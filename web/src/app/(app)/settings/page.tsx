@@ -9,7 +9,7 @@ import { Button, Card, Spinner } from "@/components/ui";
 import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 
 type Settings = {
-  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; safety_weeks: number; overstock_weeks: number;
+  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; safety_weeks: number; overstock_weeks: number; transfer_keep_days?: number;
   holding_rate: number; forecast_model: string; approval_threshold: number; keep_months: number; read_attachments: number; ask_for_document: number;
   ask_document_over: number; demo_switch?: number;
 };
@@ -248,7 +248,7 @@ export default function SettingsPage() {
         <H>Planning</H>
         <Card className="text-[14px]">
           {!planning ? (
-            <div className="px-5 py-4 text-mute">Safety stock {s.safety_weeks} weeks · overstock above {s.overstock_weeks} weeks · order size by EOQ
+            <div className="px-5 py-4 text-mute">Safety stock {s.safety_weeks} weeks · overstock above {s.overstock_weeks} weeks · stores give stock above {s.transfer_keep_days ?? 10} days · order size by EOQ
               · forecast: {s.forecast_model && s.forecast_model !== "auto" ? s.forecast_model : `best in backtest${fc?.used ? ` (${fc.used})` : ""}`}
               <button onClick={() => setPlanning(true)} className="text-brand-700 font-medium ml-3">{ro ? "Details" : "Change"}</button></div>
           ) : (
@@ -257,7 +257,11 @@ export default function SettingsPage() {
                 <div className="text-[12.5px] text-mute mt-1">Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts.
                   The order is the largest of EOQ (the cheapest order size given the order fee and holding cost), the minimum order and the amount short of safety stock, in whole cases.</div></div>
               <div className="px-5 py-3.5">Call it overstock above<Num value={s.overstock_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("overstock_weeks", v)} />of supply
-                <div className="text-[12.5px] text-mute mt-1">Stock above this line can move to a store that is short, when moving costs less than buying.</div></div>
+                <div className="text-[12.5px] text-mute mt-1">Overstock goes to merchandising in the overstock plan (discount, promotion or other stores).</div></div>
+              <div className="px-5 py-3.5">A store can give another store its stock above<Num value={s.transfer_keep_days ?? 10} suffix=" days" disabled={ro} onChange={(v) => set("transfer_keep_days", v)} />of stock
+                <div className="text-[12.5px] text-mute mt-1">When a store is short, the agent looks at the other stores first, then the supplier. Days of stock = units on the shelf ÷ average daily forecast
+                  over the next 4 weeks; a store gives (days of stock − this line) × daily forecast, and only when moving costs less than buying.
+                  The line is fixed, so stores never feed each other in a loop: a store does not give and receive in the same plan, and one that gives is reordered on the next stock count if it needs to be.</div></div>
               <div className="px-5 py-3.5">Plan with
                 <select value={s.forecast_model || "auto"} disabled={ro} onChange={(e) => set("forecast_model", e.target.value)}
                   className="mx-1.5 px-2 py-1 rounded-md border border-line bg-canvas font-medium">

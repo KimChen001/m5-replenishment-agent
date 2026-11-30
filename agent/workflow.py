@@ -87,6 +87,7 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
                                 "no shared forecast has been sent. Add a forecast sheet, or send the forecast first."))
         tables = {**tables, "forecast": rows}
         source_fc = f"the shared forecast sent {fi['uploaded_at']} by {fi['uploaded_by']}"
+    tables, moved, file_day = forecasts.move_to_today(tables)
     snap0 = forecasts.snapshot_of(tables)
     day0, sups = str(pd.Timestamp(snap0).date()), set(tables["suppliers"].supplier_id.astype(str))
     later = [(str(r.snapshot_date)[:10], int(r.id)) for r in store.runs().itertuples()
@@ -109,7 +110,7 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
                "no_data": int((pos.status == "NO DATA").sum()),
                "po_total": round(float(out["purchase_orders"].total.sum()), 2) if len(out["purchase_orders"]) else 0.0,
                "sales_at_risk": round(float(pos.get("lost_sales_risk", pd.Series(dtype=float)).sum()), 2),
-               "mapping": mapping_stats or {},
+               "mapping": mapping_stats or {}, "moved_days": moved, "file_date": file_day,
                "forecast": {"used": fx.used, "why": fx.why, "models": int(len(fx.scores)) or 1, "source": source_fc,
                             "disagree": int(pos.get("models_disagree", pd.Series(dtype=bool)).fillna(False).sum())}}
     snap = out["snapshot"].snapshot_date.iloc[0]
@@ -130,6 +131,9 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
                   + (f"; {ms_.get('llm')} by the LLM" if ms_.get("llm") else "")
                   + (f"; {ms_.get('confirmed')} confirmed by a person" if ms_.get("confirmed") else ""))
         trace.log(rid, "intake", "screen_text", "names and emails checked for hidden instructions: none found")
+        if moved:
+            trace.log(rid, "intake", "move_dates", f"stock count dated {file_day}: every date moved {moved} days "
+                      "forward so the plan starts today")
         sc = fx.scores
         trace.log(rid, "stock", "choose_forecast", f"{len(sc) or 1} forecasts compared"
                   + (f" on {sc.weeks.max():g} weeks of past sales: " + ", ".join(f"{r.model} WAPE {r.wape:.0%}"
@@ -1600,7 +1604,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, short, contacts
     if not short:
         return [], []
     params = json.loads(store.runs().set_index("id").loc[run_id, "params"])
-    healthy = float(params.get("overstock_weeks", 26)) * 7
+    keep = float(params.get("transfer_keep_days", 10))   # a store gives only what it holds above this many days
     pos = store.run_table(run_id, "positions")
     planned = store.run_table(run_id, "transfers")
     routes = _routes(store.run_table(run_id, "input_transport"))
@@ -1635,7 +1639,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, short, contacts
             why.append(f"{item} at {dest}: no other store stocks it")
             continue
         out_plan = planned[planned.item_id == item].groupby("from_store").units.sum() if len(planned) else pd.Series(dtype=float)
-        p["spare"] = (p.on_hand - p.avg_daily_forecast * healthy - p.store_id.map(out_plan).fillna(0)
+        p["spare"] = (p.on_hand - p.avg_daily_forecast * keep - p.store_id.map(out_plan).fillna(0)
                       - [taken.get((item, x), 0) for x in p.store_id]).clip(lower=0).astype(int)
         p["route"] = [store_routes.get((str(x), str(dest))) for x in p.store_id]
         need_ = lines[(lines.item_id == item) & (lines.store_id == dest)]
@@ -1667,8 +1671,8 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, short, contacts
         d = dict(kind="transfer", ref=f"{po_ref}/cover/{item}/{dest}", recipient_role="store_team", to_addr=addr,
                  to_name=name, facts=f, table_html=h, table_text=t,
                  subject=f"{src.store_id}: please send {qty} units of {item} to {dest}",
-                 opening=(f"Hi {name},\n\n{f['reason']} on {po_ref}. {src.store_id} holds more than "
-                          f"{int(healthy // 7)} weeks of it, so please send {qty} units to {dest}."),
+                 opening=(f"Hi {name},\n\n{f['reason']} on {po_ref}. {src.store_id} has more than "
+                          f"{keep:g} days of stock of it, so please send {qty} units to {dest}."),
                  closing="Thanks,\nReplenishment team")
         if use_llm:
             d = emails.polish(d)
@@ -1833,9 +1837,7 @@ def draft_transfer(user, run_id: int, item_id: str, from_store: str, to_store: s
     if len(planned):
         out_now += int(planned[(planned.item_id == item_id) & (planned.from_store == from_store)].units.sum())
     r0 = src.iloc[0]
-    spare = int(max(0, min(float(r0.on_hand) - float(r0.get("safety_stock", 0) or 0),
-                           float(r0.on_hand) - float(r0.avg_daily_forecast) * 7 * float(
-                               brief.run_params(run_id).get("safety_weeks", 6)))) - out_now)
+    spare = int(max(0, float(r0.on_hand) - float(r0.avg_daily_forecast) * brief.keep_days(run_id)) - out_now)
     if units > spare:
         raise NotAllowed(f"{from_store} can spare at most {max(spare, 0)} units of {item_id} after what is already moving")
     routes = _routes(store.run_table(run_id, "input_transport"))

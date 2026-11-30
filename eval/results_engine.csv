@@ -7,7 +7,7 @@ EOQ sets the order when it is the largest,True,"gap 340.0, EOQ 764.2 = sqrt(2 x 
 MOQ sets the order when it is the largest,True,"gap 42.0, EOQ 17.1, MOQ 48, order 48"
 Never orders less than the gap back to safety stock,True,"gap 840.0, EOQ 76.4, order 840"
 Order rounded up to whole cases,True,"gap 126.0, order 130"
-"Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy",True,"transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 168.0}], order lines 0"
+"Another store above 10 days of stock covers the gap: move it, don't buy",True,"transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 168.0}], order lines 0"
 Moving costs more than buying: buy instead,True,"transport $5.00/unit vs buying $2.10/unit; transfers 0, order lines 1"
 "No store-to-store costs in the file: no transfers, and the plan says so",True,"transfers 0; note: No store-to-store transport costs in the file, so no transfers were pl"
 Only store pairs listed in the transport sheet can transfer,True,only S2 -> S1 listed; transfers 0
@@ -15,7 +15,8 @@ Only store pairs listed in the transport sheet can transfer,True,only S2 -> S1 l
 A supplier with no lanes listed serves every store at its flat freight,True,"order lines at ['S1', 'S2'], freight [0.1]"
 A delivery due tomorrow prevents a stock-out,True,status REORDER
 Stock on order with no arrival date counts by the time a new order would land,True,stock at delivery 112.0 (20 - 4 days x 2 + 100 on order)
-"A store gives only stock on its shelf, above its own safety stock",True,S1: 400 on hand + 300 on order; spare on shelf 358.0 (400 - 6 x 7 x 1)
+"A store gives only stock on its shelf, above the 10-day line",True,"S1: 400 on hand + 300 on order, 1 a day; can give 390.0 (400 - 10 days x 1)"
+A store that gives an item does not also receive it in the same plan (no loop),True,"S3 (30 units, 1 a day) gives its 20 above 10 days to S1, then gets nothing from S2; transfers [{'from_store': 'S3', 'to_store': 'S1', 'units': 20.0}]"
 EOQ never fills a store past 26 weeks of supply,True,"EOQ capped at 182.0 (26 weeks = 182 units), order 182"
 Missing forecast days are not counted as zero demand,True,"14 of 28 days given at 3 a day: average 3.0, weekly 21.0"
 A store's own lead time overrides the item's,True,"status CRITICAL, lead time 10.0 days (item says 3)"

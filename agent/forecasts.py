@@ -44,6 +44,31 @@ def snapshot_of(tables: dict) -> pd.Timestamp:
     return pd.Timestamp(d.min()).normalize() - pd.Timedelta(days=1)
 
 
+OLD_DAYS = 30                               # a stock count older than this is sample or historical data
+
+
+def move_to_today(tables: dict, today=None) -> tuple[dict, int, str | None]:
+    """Sample and historical files (the M5 sample is from 2016) are planned as if the stock count were taken
+    today: every date moves forward by the same number of days, so alerts, order dates and deliveries read as
+    this week's. A recent stock count is left as it is. Returns the tables, the days moved and the file's date."""
+    snap = snapshot_of(tables)
+    today = pd.Timestamp(today or pd.Timestamp.now()).normalize()
+    days = int((today - snap).days)
+    if days <= OLD_DAYS:
+        return tables, 0, None
+    shift, out = pd.Timedelta(days=days), dict(tables)
+    for name, cols in (("inventory", ("snapshot_date", "on_order_eta")), ("forecast", ("date",))):
+        t = out.get(name)
+        if t is None:
+            continue
+        t = t.copy()
+        for c in cols:
+            if c in t:
+                t[c] = pd.to_datetime(t[c], errors="coerce") + shift
+        out[name] = t
+    return out, days, str(snap.date())
+
+
 def _clean(fc: pd.DataFrame) -> pd.DataFrame:
     fc = fc.copy()
     fc["date"] = pd.to_datetime(fc["date"]).dt.normalize()

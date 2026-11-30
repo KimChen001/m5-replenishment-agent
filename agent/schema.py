@@ -126,6 +126,7 @@ DEFAULTS = {
     "holding_rate": 0.25,       # yearly holding cost as a share of unit cost, when the workbook gives none (EOQ)
     "forecast_model": "auto",   # which forecast the plan uses: "auto" = lowest backtest error, or a model's name
     "horizon_days": 28,         # forecast horizon from Project 1
+    "transfer_keep_days": 10,    # a store can give another store only its stock above this many days (team board)
     "approval_threshold": 1000,  # purchase orders above this many dollars need line-manager approval
     # what the agent may send without a person (admin setting)
     "auto_enabled": 1,           # master switch: 0 = the agent sends nothing on its own

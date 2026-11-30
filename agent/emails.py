@@ -184,8 +184,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                 kind="transfer", ref=f"TR-{snap.replace('-', '')}-{frm}", recipient_role="store_team", to_addr=addr,
                 to_name=name, facts=f3, table_html=h, table_text=tt, needs_manager=True,
                 subject=f"{frm}: please transfer {f3['units']} units to {', '.join(f3['to_stores'])}",
-                opening=(f"Hi {name},\n\n{frm} holds more of these items than it will sell in the next "
-                         f"{params['overstock_weeks']:g} weeks, while {', '.join(f3['to_stores'])} "
+                opening=(f"Hi {name},\n\n{frm} has more than {float(params.get('transfer_keep_days', 10)):g} days "
+                         f"of stock of these items, while {', '.join(f3['to_stores'])} "
                          f"{'is' if len(f3['to_stores']) == 1 else 'are'} running short. Please send the units below "
                          f"so they arrive by {arrive_by}; the receiving stores get a copy of this email."),
                 closing="Thanks,\nReplenishment team"))
@@ -266,7 +266,7 @@ def escalation_text(name: str, f: dict) -> tuple[str, str]:
     opening += (f" After the operator's review, {f['need_approval']} will need your approval: "
                 f"{_pl(f['orders_over'], 'order')} over the limit, {_pl(f['transfer_mails'], 'transfer request')}"
                 + (" and the overstock plan" if f.get("overstock_plan") else "") + ". You approve them in the "
-                "replenishment app under Needs you; a reply to this email doesn't approve anything."
+                "replenishment app (Inbox, To do); a reply to this email doesn't approve anything."
                 if f.get("need_approval") else " None of it needs your approval.")
     return subject, opening
 

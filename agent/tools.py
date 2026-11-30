@@ -7,6 +7,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from . import brief, forecasts, store
@@ -211,10 +212,10 @@ def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
     p = p[p.item_id == item_id.upper()]
     if p.empty:
         return {"summary": f"{item_id} is not in this run."}
-    healthy = float(_params(rid).get("overstock_weeks", 26)) * 7
+    keep = float(_params(rid).get("transfer_keep_days", 10))      # the team's fixed line, in days of stock
     tr = store.run_table(rid, "transfers")
     out_ = tr[tr.item_id == item_id.upper()].groupby("from_store").units.sum() if len(tr) else pd.Series(dtype=float)
-    p = p.assign(spare=(p.on_hand + p.on_order - p.avg_daily_forecast * healthy - p.store_id.map(out_).fillna(0))
+    p = p.assign(spare=(p.on_hand - p.avg_daily_forecast * keep - p.store_id.map(out_).fillna(0))
                  .clip(lower=0).astype(int))
     dest = (to_store or "").upper()
     routes = _store_routes(rid)
@@ -224,10 +225,11 @@ def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
         cut = p[p.route.isna() & (p.spare > 0)]
         p = p[p.route.notna()]
     rows = [[r.store_id, int(r.on_hand), round(float(r.avg_daily_forecast), 1),
-             round(float(r.days_of_supply) / 7, 1) if pd.notna(r.days_of_supply) else None, int(r.spare)]
+             round(float(r.days_of_supply)) if pd.notna(r.days_of_supply) and np.isfinite(r.days_of_supply) else None,
+             int(r.spare)]
             + ([round(float(r.route), 2)] if dest else [])
             for r in p.sort_values("spare", ascending=False).itertuples()]
-    head = f"Spare stock of {item_id} (above {healthy / 7:g} weeks of supply, after planned transfers)"
+    head = f"Spare stock of {item_id} (on the shelf above {keep:g} days of stock, after planned transfers)"
     if dest:
         head += f" in stores with a transport route to {dest}"
         if not rows:
@@ -237,7 +239,7 @@ def find_spare_stock(item_id, to_store=None, run_id=None) -> dict:
         summary += (" Not reachable (no route, e.g. another state): "
                     + ", ".join(f"{r.store_id} {int(r.spare)}" for r in cut.sort_values("spare", ascending=False).itertuples())
                     + ".")
-    cols = ["Store", "On hand", "Sells/day", "Weeks of stock", "Spare units"] + (["Transport $/unit"] if dest else [])
+    cols = ["Store", "On hand", "Sells/day", "Days of stock", "Spare units"] + (["Transport $/unit"] if dest else [])
     return {"summary": summary, "table": _table(f"Spare {item_id}", cols, rows)}
 
 
@@ -347,13 +349,13 @@ def propose_transfer(item_id, from_store, to_store, units, reason="", run_id=Non
     value = round(units * float(route), 2)                 # what moving them costs, as the drafted transfer records
     tr = store.run_table(rid, "transfers")
     planned_out = int(tr[(tr.item_id == item_id.upper()) & (tr.from_store == from_store.upper())].units.sum()) if len(tr) else 0
-    left = float(s.on_hand + s.on_order - planned_out - units)
-    weeks_left = left / max(float(s.avg_daily_forecast), 0.01) / 7
-    healthy = float(_params(rid).get("overstock_weeks", 26))
-    spare = max(0, int(s.on_hand + s.on_order - planned_out - float(s.avg_daily_forecast) * healthy * 7))
-    check = (f"{from_store.upper()} keeps {weeks_left:.1f} weeks of supply afterwards"
+    left = float(s.on_hand - planned_out - units)
+    days_left = left / max(float(s.avg_daily_forecast), 0.01)
+    keep = float(_params(rid).get("transfer_keep_days", 10))
+    spare = max(0, int(s.on_hand - planned_out - float(s.avg_daily_forecast) * keep))
+    check = (f"{from_store.upper()} keeps {days_left:.0f} days of stock afterwards"
              + (f"; this is {units - spare} units more than its spare stock ({spare}), so it would dip below "
-                f"{healthy:g} weeks" if units > spare else "; within its spare stock"))
+                f"{keep:g} days" if units > spare else "; within its spare stock"))
     return {"summary": f"Proposal ready (not done): move {units} units of {item_id} from {from_store} to {to_store} "
                        f"(${value:,.2f} in transport). {check}. The person must confirm; then the line manager approves.",
             "proposal": {"action": "draft_transfer", "title": f"Draft a transfer: {units} units of {item_id.upper()} "

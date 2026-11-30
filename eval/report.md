@@ -35,7 +35,7 @@ Headers most often left unmatched (sent to the reviewer):
 
 ## 2. Replenishment logic
 
-Small hand-checked scenarios with a known right answer. Rules: safety stock 6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, move stock from overstocked stores when that is cheaper than buying.
+Small hand-checked scenarios with a known right answer. Rules: safety stock 6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, move stock from another store above 10 days of stock (the team's fixed line) when that is cheaper than buying.
 
 | Scenario | Result | Detail |
 |---|---|---|
@@ -47,7 +47,7 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | MOQ sets the order when it is the largest | pass | gap 42.0, EOQ 17.1, MOQ 48, order 48 |
 | Never orders less than the gap back to safety stock | pass | gap 840.0, EOQ 76.4, order 840 |
 | Order rounded up to whole cases | pass | gap 126.0, order 130 |
-| Spare stock above 26 weeks elsewhere covers the gap: move it, don't buy | pass | transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 168.0}], order lines 0 |
+| Another store above 10 days of stock covers the gap: move it, don't buy | pass | transfers [{'from_store': 'S1', 'to_store': 'S2', 'units': 168.0}], order lines 0 |
 | Moving costs more than buying: buy instead | pass | transport $5.00/unit vs buying $2.10/unit; transfers 0, order lines 1 |
 | No store-to-store costs in the file: no transfers, and the plan says so | pass | transfers 0; note: No store-to-store transport costs in the file, so no transfers were pl |
 | Only store pairs listed in the transport sheet can transfer | pass | only S2 -> S1 listed; transfers 0 |
@@ -55,7 +55,8 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | A supplier with no lanes listed serves every store at its flat freight | pass | order lines at ['S1', 'S2'], freight [0.1] |
 | A delivery due tomorrow prevents a stock-out | pass | status REORDER |
 | Stock on order with no arrival date counts by the time a new order would land | pass | stock at delivery 112.0 (20 - 4 days x 2 + 100 on order) |
-| A store gives only stock on its shelf, above its own safety stock | pass | S1: 400 on hand + 300 on order; spare on shelf 358.0 (400 - 6 x 7 x 1) |
+| A store gives only stock on its shelf, above the 10-day line | pass | S1: 400 on hand + 300 on order, 1 a day; can give 390.0 (400 - 10 days x 1) |
+| A store that gives an item does not also receive it in the same plan (no loop) | pass | S3 (30 units, 1 a day) gives its 20 above 10 days to S1, then gets nothing from S2; transfers [{'from_store': 'S3', 'to_store': 'S1', 'units': 20.0}] |
 | EOQ never fills a store past 26 weeks of supply | pass | EOQ capped at 182.0 (26 weeks = 182 units), order 182 |
 | Missing forecast days are not counted as zero demand | pass | 14 of 28 days given at 3 a day: average 3.0, weekly 21.0 |
 | A store's own lead time overrides the item's | pass | status CRITICAL, lead time 10.0 days (item says 3) |
@@ -70,7 +71,7 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | PO below the $1,000 threshold skips the line manager | pass | total $919.90, needs approval False |
 | PO above the $1,000 threshold needs the line manager | pass | total $1,176.10, needs approval True |
 
-30 of 30 passed.
+31 of 31 passed.
 
 ## 3. Email drafting guard
 

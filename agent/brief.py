@@ -118,6 +118,11 @@ def run_params(run_id: int) -> dict:
     return json.loads(_params_json(int(run_id)))
 
 
+def keep_days(run_id: int) -> float:
+    """A store gives another store only the stock above this many days (the team's fixed line)."""
+    return float(run_params(run_id).get("transfer_keep_days", 10))
+
+
 def _over_weeks(run_id: int) -> float:
     p = run_params(run_id)
     return float(p.get("overstock_weeks", p.get("healthy_weeks", 26)))
@@ -184,7 +189,7 @@ def describe(r: dict, s: dict | None = None) -> dict:
                  value=money(f["transport_cost"]) if f.get("buy_cost") else money(f.get("value", 0)),
                  rank=float(f.get("value", 0)) + 1,
                  why=(f"{f['reason']}; {f.get('from_store')} has spare stock." if f.get("reason") else
-                      f"{f.get('from_store')} holds more than {_over_weeks(int(r['run_id'])):g} weeks of these items. "
+                      f"{f.get('from_store')} has more than {keep_days(int(r['run_id'])):g} days of stock of these items. "
                       + (f"Moving them costs {money(f['transport_cost'])} in transport; buying the same units would "
                          f"cost {money(f['buy_cost'])}." if f.get("buy_cost") else "So no new order is needed.")))
     elif k == "overstock_plan":

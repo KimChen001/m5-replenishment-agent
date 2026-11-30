@@ -22,7 +22,7 @@ type Ask = "approve" | "answer" | "fyi";
 type Item = (CardT & { type: "message"; counterpart: string; at: string; ask: Ask; audit: string })
   | (InCard & { type: "reply"; at: string; open_for_me: number; ask: Ask });
 type Sel = { kind: "message" | "reply" | "order"; id: number } | null;
-const TABS = [["needs", "Needs you"], ["waiting", "Waiting"], ["done", "Done"], ["problems", "Problems"]] as const;
+const TABS = [["needs", "To do"], ["waiting", "Waiting on others"], ["done", "Done"], ["problems", "Problems"]] as const;
 const ASK: Record<Ask, [string, "green" | "blue" | "gray"]> = { approve: ["Approve", "green"], answer: ["Answer", "blue"], fyi: ["FYI", "gray"] };
 const KIND_PLURAL: Record<string, string> = { transfer: "transfers", store_arrival: "store notices", store_update: "store notices", doc_request: "document requests", supplier_reminder: "reminders" };
 
@@ -286,7 +286,7 @@ export default function InboxPage() {
         </div>
         <ul className="flex-1 overflow-y-auto no-scrollbar text-[13.5px]">
           {!list.data ? <Spinner /> : !list.data.items.length ? (
-            <div className="px-5 py-12 text-center text-mute">{tab === "needs" ? "Nothing needs you. The agent will bring you the next thing." : "Nothing here."}</div>
+            <div className="px-5 py-12 text-center text-mute">{tab === "needs" ? "Nothing to do. The agent will bring you the next thing that needs a person." : "Nothing here."}</div>
           ) : list.data.items.map((i) => {
             const on = current?.kind === i.type && current.id === i.id;
             const tag = tab === "needs" ? ASK[i.ask] : null;

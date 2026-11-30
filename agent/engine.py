@@ -11,10 +11,13 @@ For each item and store:
      below the safety stock (6 weeks); OVERSTOCK if stock on hand and on order is above 26 weeks;
      otherwise healthy, no action;
   4. close the gap back to safety stock in whichever way costs less per unit:
-       a. move stock from another store that holds more than 26 weeks of the item (transport
-          cost between the two stores, from the transport sheet; without such costs there are no
-          transfers), giving only stock on its shelf above its own safety stock, when that covers
-          the whole gap or replaces buying;
+       a. move stock from another store (the team's board, 2026-11-30): a store holding more than a
+          fixed number of days of stock (10 by default, Settings) can give the rest,
+          (days of stock - 10) x average daily demand, when the transport cost between the two stores
+          (transport sheet; without such costs there are no transfers) is below the cost of buying and
+          the move covers the whole gap or replaces buying. The line is fixed on purpose: the giving
+          store is not re-planned in the same run (a store never gives and receives in one plan), so
+          there is no loop of stores feeding each other; it is reordered on the next stock count;
        b. order from the supplier: max(EOQ, MOQ, gap), rounded up to whole cases, where
           EOQ = sqrt(2 x annual demand x ordering cost / holding cost per unit per year) and the
           cost per unit is the unit cost + freight from the supplier to that store;
@@ -22,6 +25,8 @@ For each item and store:
           order fee split across the lines that still need an order after transfers; EOQ never
           fills a store past the overstock line (a minimum order still may, and is flagged);
   5. group order lines into one purchase order per supplier.
+
+Days of stock (DOS) = stock on hand / average daily forecast of the next 28 days, as in the drawing.
 
 Changes to the drawing: WOS divides by weekly demand (dividing by daily demand gives days), stock
 already on order counts, an order is never smaller than the gap back to safety stock, and the order
@@ -81,6 +86,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     stores = set(inv.store_id.astype(str))
     store_routes = {k: v for k, v in routes.items() if k[0] in stores}
     safety_w, over_w, rate = float(p["safety_weeks"]), float(p["overstock_weeks"]), float(p["holding_rate"])
+    keep_days = float(p.get("transfer_keep_days", 10))
 
     snap = pd.Timestamp(pd.to_datetime(inv["snapshot_date"]).max()) if "snapshot_date" in inv \
         and inv["snapshot_date"].notna().any() else pd.Timestamp(pd.to_datetime(fc["date"]).min()) - pd.Timedelta(days=1)
@@ -175,8 +181,8 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             "stockout_date": first(lost > 1e-6), "below_safety_date": first(end < safety) if week > 0 else pd.NaT,
             "need_units": round(gap, 1) if status in NEEDS else 0.0,
             "excess_units": float(floor(max(0.0, position - over_line))) if status == "OVERSTOCK" else 0.0,
-            "spare_on_shelf": float(floor(max(0.0, min(position - over_line, on_hand - safety))))
-            if status == "OVERSTOCK" else 0.0,
+            # what this store could give another one: the stock on its shelf above the fixed line
+            "can_give": float(floor(max(0.0, on_hand - keep_days * avg))) if avg > 0 else float(floor(on_hand)),
             "short_units_before_order": round(short, 1), "forecast_days": n_fc,
             "unit_cost": unit_cost, "unit_price": price, "holding_cost": round(hold, 4),
             "case_pack": int(_f(it.get("case_pack"), 1)) or 1, "moq": int(_f(it.moq, 1)),
@@ -199,11 +205,12 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     ok["eoq"] = np.where((ok.holding_cost > 0) & (ok.order_cost_share > 0) & (d > 0),
                          np.sqrt(2 * d * ok.order_cost_share / ok.holding_cost.where(ok.holding_cost > 0, 1)), 0.0).round(1)
 
-    # 4a. move spare stock (above the overstock line) where it is cheaper than buying
+    # 4a. move stock from stores above the fixed line where it is cheaper than buying
     transfers = []
     ok["transfer_in"] = 0.0
-    give = {(a, b): e for a, b, e in zip(ok.item_id, ok.store_id, ok.spare_on_shelf) if e >= 2}
-    if not store_routes and (ok.status == "OVERSTOCK").any() and ok.status.isin(NEEDS).any():
+    give = {(a, b): e for a, b, e in zip(ok.item_id, ok.store_id, ok.can_give) if e >= 2}
+    got: set[tuple[str, str]] = set()               # a store that receives an item does not give it in this plan
+    if not store_routes and ok.status.isin(NEEDS).any() and len(give):
         notes.append("No store-to-store transport costs in the file, so no transfers were planned.")
     order = ok[ok.status.isin(NEEDS)].assign(_rank=lambda d: (d.status != "CRITICAL").astype(int)) \
         .sort_values(["_rank", "lost_sales_risk", "need_units"], ascending=[True, False, False])
@@ -211,24 +218,27 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         gap = r.need_units
         if gap <= 0:
             continue
+        if any(t["from_store"] == r.store_id and t["item_id"] == r.item_id for t in transfers):
+            continue                                     # it already gave this item: it does not also receive it
         donors = []
         for (item, frm), spare in give.items():
-            if item != r.item_id or frm == r.store_id or spare < 2:
+            if item != r.item_id or frm == r.store_id or spare < 2 or (item, frm) in got:
                 continue
             cost = store_routes.get((str(frm), str(r.store_id)))
             if cost is None or cost >= r.buy_unit_cost:        # no route (or no costs at all), or buying is cheaper
                 continue
-            donors.append((cost, frm))
+            donors.append((cost, -spare, frm))
         if not donors:
             continue
-        avail = sum(floor(give[(r.item_id, frm)]) for _, frm in donors)
+        avail = sum(floor(give[(r.item_id, frm)]) for _, _, frm in donors)
         smallest_order = max(r.eoq, r.moq)
         # covering the whole gap avoids an order; otherwise move only what an order would not cover anyway
         want = ceil(gap) if avail >= ceil(gap) else floor(max(0.0, gap - smallest_order))
-        for cost, frm in sorted(donors):
+        for cost, _, frm in sorted(donors):
             q = float(min(floor(give[(r.item_id, frm)]), want))
             if q < 2:                                    # not worth a truck stop
                 continue
+            got.add((r.item_id, r.store_id))
             transfers.append({"item_id": r.item_id, "from_store": frm, "to_store": r.store_id, "units": q,
                               "value": round(q * r.unit_cost, 2), "cost_per_unit": cost,
                               "transport_cost": round(q * cost, 2),

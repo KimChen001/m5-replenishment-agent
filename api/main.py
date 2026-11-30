@@ -30,7 +30,7 @@ from agent.emails import KIND_LABEL
 from agent.mapping import map_workbook, read_sheets, summary as map_summary
 from agent.workflow import NotAllowed
 
-from . import data as datasets
+from . import alerts as stock_alerts, data as datasets
 
 ROOT = Path(__file__).resolve().parents[1]
 llm.load_env()
@@ -140,7 +140,7 @@ def _not_allowed(_req, e: NotAllowed):
     return JSONResponse(status_code=403, content={"detail": f"Your role can't do this ({e})."})
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("WEB_ORIGINS", "http://localhost:3000").split(","),
                    allow_methods=["*"], allow_headers=["*"])
-STATUS = {"draft": "Needs you", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
+STATUS = {"draft": "Waits for approval", "returned": "Returned to you", "pending_manager": "Waiting for line manager",
           "approved_waiting": "Approved, waits for its order", "sent": "Sent", "rejected": "Rejected",
           "send_failed": "Send failed", "superseded": "Replaced by a newer plan", "sending": "Sending"}
 
@@ -376,6 +376,8 @@ def agent_home(user=Depends(current_user)):
                   "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"], "done": done_counts(m),
                   "plan": plan_counts(m), "outcome": outcome_counts(m, user),
                   "forecast": json.loads(run.summary or "{}").get("forecast"),
+                  "dates": {"moved": json.loads(run.summary or "{}").get("moved_days", 0),
+                            "file": json.loads(run.summary or "{}").get("file_date")},
                   "notes": [n for n in store.run_table(rid, "notes").get("note", pd.Series(dtype=str)).tolist() if n],
                   "auto_enabled": bool(store.settings().get("auto_enabled", 1)),
                   "did": brief.did(rid), "decide": _home_needs(user), "noticed": brief.noticed(rid),
@@ -1253,6 +1255,23 @@ def insights(user=Depends(current_user)):
                   "suppliers": sup, "positions": len(pos)})
 
 
+@app.get("/api/alerts")
+def get_alerts(user=Depends(current_user)):
+    """Stock alerts of the latest plan: one sentence for the alarm, one for the action."""
+    rid = latest_run()
+    return {"run": None, "alerts": [], "counts": {}} if rid is None else clean(stock_alerts.alerts(rid))
+
+
+@app.get("/api/alerts/detail")
+def get_alert_detail(item: str, at: str, user=Depends(current_user)):
+    """The details behind one alert: days of stock, projected stock, the other stores and the supplier order."""
+    rid = latest_run()
+    d = stock_alerts.detail(rid, item, at) if rid is not None else None
+    if d is None:
+        raise HTTPException(404, "No such item and store in the latest plan.")
+    return clean(d)
+
+
 @app.get("/api/plan")
 def plan(user=Depends(current_user)):
     rid = latest_run()
@@ -1300,6 +1319,7 @@ class Rules(BaseModel):
     auto_po_limit: float | None = None
     safety_weeks: float | None = None
     overstock_weeks: float | None = None
+    transfer_keep_days: float | None = None
     holding_rate: float | None = None
     forecast_model: str | None = None
     approval_threshold: float | None = None
@@ -1326,7 +1346,7 @@ def put_rules(body: Rules, user=Depends(current_user)):
     workflow.require(user, "admin")
     changed = {k: v for k, v in body.model_dump().items() if v is not None}
     cur = {**store.settings(), **changed}
-    bounds = {"safety_weeks": (1, 26), "overstock_weeks": (2, 104), "holding_rate": (0.01, 1), "auto_po_limit": (0, 1e7),
+    bounds = {"safety_weeks": (1, 26), "overstock_weeks": (2, 104), "transfer_keep_days": (0, 365), "holding_rate": (0.01, 1), "auto_po_limit": (0, 1e7),
               "approval_threshold": (1, 1e7), "keep_months": (1, 120), "ask_document_over": (0, 1e7)}
     for k, (lo, hi) in bounds.items():
         if k in changed and not (isinstance(changed[k], (int, float)) and lo <= float(changed[k]) <= hi):
