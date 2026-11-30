@@ -135,8 +135,10 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                 closing="Thanks,\nReplenishment team"))
 
     if not tr.empty:
+        arrive_by = str((pd.Timestamp(snap[:10]) + pd.Timedelta(days=1)).date())   # the plan counts on them next day
         for frm, g in tr.groupby("from_store"):
             addr, name = contact("store_team", frm)
+            g = g.sort_values(["to_store", "item_id"])       # one block per receiving store: one parcel each
             t = pd.DataFrame({"Item": g.item_id, "Send to": g.to_store, "Units": g.units.astype(int),
                               "Value": g.value.map(money)})
             cost = float(g.transport_cost.sum()) if "transport_cost" in g else 0.0
@@ -144,7 +146,7 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
             h, tt = table(t)
             f3 = {"from_store": frm, "to_stores": sorted(g.to_store.unique().tolist()), "units": int(g.units.sum()),
                   "value": float(g.value.sum()), "lines": len(g), "transport_cost": round(cost, 2),
-                  "buy_cost": round(buy, 2),
+                  "buy_cost": round(buy, 2), "arrive_by": arrive_by,
                   "cc": sorted({contact("store_team", x)[0] for x in g.to_store} - {"", addr}),
                   "line_sig": sorted([str(a), str(b), int(c)] for a, b, c in zip(g.item_id, g.to_store, g.units))}
             drafts.append(dict(
@@ -153,8 +155,8 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
                 subject=f"{frm}: please transfer {f3['units']} units to {', '.join(f3['to_stores'])}",
                 opening=(f"Hi {name},\n\n{frm} holds more of these items than it will sell in the next "
                          f"{params['overstock_weeks']:g} weeks, while {', '.join(f3['to_stores'])} "
-                         f"{'is' if len(f3['to_stores']) == 1 else 'are'} running short. Please send the units below; "
-                         f"the receiving stores get a copy of this email."),
+                         f"{'is' if len(f3['to_stores']) == 1 else 'are'} running short. Please send the units below "
+                         f"so they arrive by {arrive_by}; the receiving stores get a copy of this email."),
                 closing="Thanks,\nReplenishment team"))
 
     if not over.empty:

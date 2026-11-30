@@ -165,10 +165,10 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
             n_tpl = len(drafts) - len(worded)
             trace.log(rid, "writer", "llm.word_emails", f"{llm_name()} worded {len(worded)} drafts in parallel",
                       ms=t_llm["ms"])
-            for d in drafts:
+            for d in worded:                          # one line per worded draft; routine notices are counted below
                 note = d.get("check_note", "template")
                 trace.log(rid, "writer", "check_numbers", f"{d['ref']}: {note}",
-                          status="ok" if d.get("llm_used") or d["kind"] in emails.TEMPLATE_ONLY else "warn")
+                          status="ok" if d.get("llm_used") else "warn")
             trace.log(rid, "writer", "summary", f"{ok} of {len(worded)} LLM drafts passed the number check"
                       + (f"; {len(worded) - ok} kept the template" if len(worded) > ok else "")
                       + (f"; {n_tpl} store notices use the template" if n_tpl else ""))
