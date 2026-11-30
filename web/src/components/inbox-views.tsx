@@ -364,6 +364,7 @@ export function AddSupplierMessage({ open, onClose, onDone, live }: { open: bool
         <input type="file" className="hidden" accept=".pdf,.xlsx,.xls,.csv,.txt,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </label>
       {msg && <div className="text-[13px] text-risk-700 mt-2">{msg}</div>}
+      {busy && <div className="text-[12.5px] text-mute mt-2">Reading it, checking it against the order and drafting the follow-ups. About 10 seconds.</div>}
       <div className="flex gap-2 mt-4">
         <Button variant="primary" loading={busy} disabled={(!text.trim() && !file) || !po} onClick={send}><Check className="size-4" />Read it</Button>
         <Button variant="ghost" onClick={onClose}>Cancel</Button>

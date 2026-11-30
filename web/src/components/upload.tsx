@@ -90,6 +90,7 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
             </div>
             <Button size="sm" variant="primary" className="whitespace-nowrap" loading={busy === "run"} onClick={() => run({ demo: "sample" })}>Run the sample</Button>
           </div>
+          {busy === "run" && <div className="text-[12.5px] text-mute mt-2">Planning the sample: scoring the forecasts, projecting stock, sizing orders, drafting the emails. About 20 seconds.</div>}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12.5px]">
             <button className="text-brand-700 hover:underline" onClick={() => download("/template", "upload_template.xlsx").catch((e) => setErr(e.message))}>Download the blank template</button>
             <button className="text-brand-700 hover:underline" onClick={() => download("/template?filled=true", "sample_data.xlsx").catch((e) => setErr(e.message))}>Download the sample</button>
@@ -132,6 +133,7 @@ export function UploadModal({ open, onClose, onDone }: { open: boolean; onClose:
               onClick={() => run({ upload_id: map.upload_id, name: map.name })}>Run the agent</Button>
             <Button variant="ghost" onClick={() => setMap(null)}>Choose another file</Button>
           </div>
+          {busy === "run" && <div className="text-[12.5px] text-mute mt-2">Planning: scoring the forecasts, projecting stock day by day, sizing orders and transfers, drafting the emails. About 20 seconds.</div>}
         </div>
       )}
     </Modal>

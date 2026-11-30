@@ -465,7 +465,7 @@ def _reply_card(x: dict, msgs: pd.DataFrame) -> dict:
     open_ = fu[fu.status.isin(["draft", "returned", "pending_manager"])] if len(fu) else fu
     status = ("unmatched" if po_row is None else "stranger" if x.get("method") == "-" else
               "needs" if len(open_) else "handled")
-    label = {"needs": f"{len(open_)} follow-up(s) need a person", "handled": "Handled",
+    label = {"needs": f"{len(open_)} follow-up{'s' if len(open_) != 1 else ''} need{'s' if len(open_) == 1 else ''} a person", "handled": "Handled",
              "unmatched": "Couldn't match it to an order",
              "stranger": "Not from the supplier: read it yourself"}[status]
     return {"id": int(x["id"]), "direction": "in", "received_at": x.get("received_at"), "source": x.get("source"),

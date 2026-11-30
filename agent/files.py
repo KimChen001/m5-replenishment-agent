@@ -84,7 +84,7 @@ def read_text(name: str, mime: str, data: bytes) -> tuple[str | None, str]:
             sheets = pd.read_excel(io.BytesIO(data), sheet_name=None)
             rows = sum(len(d) for d in sheets.values())
             text = "\n\n".join(f"Sheet {k}:\n{d.head(80).to_string(index=False)}" for k, d in sheets.items())
-            return text[:TEXT_LIMIT], f"read: {rows} row(s) in {len(sheets)} sheet(s)"
+            return text[:TEXT_LIMIT], f"read: {rows} row{'s' if rows != 1 else ''} in {len(sheets)} sheet{'s' if len(sheets) != 1 else ''}"
         if n.endswith(".csv"):
             d = None
             for enc in ("utf-8-sig", "gb18030", "big5"):       # Chinese ERP exports are often GBK or Big5
@@ -95,14 +95,14 @@ def read_text(name: str, mime: str, data: bytes) -> tuple[str | None, str]:
                     continue
             if d is None:
                 return None, "couldn't read this CSV's text encoding"
-            return d.head(80).to_string(index=False)[:TEXT_LIMIT], f"read: {len(d)} row(s)"
+            return d.head(80).to_string(index=False)[:TEXT_LIMIT], f"read: {len(d)} row{'s' if len(d) != 1 else ''}"
         if n.endswith(".pdf") or mime == "application/pdf":
             from pypdf import PdfReader
             pdf = PdfReader(io.BytesIO(data))
             text = "\n".join((p.extract_text() or "") for p in pdf.pages[:10]).strip()
             if len(text) < 20:
                 return None, "scanned PDF: kept for a person to look at (no OCR)"
-            return text[:TEXT_LIMIT], f"read: {len(pdf.pages)} page(s) of text"
+            return text[:TEXT_LIMIT], f"read: {len(pdf.pages)} page{'s' if len(pdf.pages) != 1 else ''} of text"
         if n.endswith((".txt", ".eml")) or (mime or "").startswith("text/"):
             for enc in ("utf-8", "gb18030", "big5"):
                 try:

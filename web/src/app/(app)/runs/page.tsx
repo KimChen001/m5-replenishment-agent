@@ -9,6 +9,8 @@ import { BrandIcon } from "@/components/brand-icon";
 import { Card, Pill, Spinner } from "@/components/ui";
 import { fetcher, type PipeNode, type Pipeline } from "@/lib/api";
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 type Trace = Pipeline & {
   run: { id: number; snapshot: string; source: string; by: string; at: string } | null;
   events: { id: number; agent: string; step: string; detail: string; status: string; ms: number | ""; at: string; actor: string }[];
@@ -66,7 +68,7 @@ export default function RunsPage() {
         <div className="flex items-end justify-between gap-4">
           <div>
             <div className="text-[22px] font-semibold">How run {data.run.id} ran</div>
-            <div className="text-[13px] text-mute mt-1">Stock count of {data.run.snapshot} · {data.run.source} · started by {data.run.by} · {secs(totalMs)} of agent work · {cp.operator + cp.manager} decision(s) waiting</div>
+            <div className="text-[13px] text-mute mt-1">Stock count of {data.run.snapshot} · {data.run.source} · started by {data.run.by} · {secs(totalMs)} of agent work · {plural(cp.operator + cp.manager, "decision")} waiting</div>
           </div>
           <div className="flex items-center gap-3 text-[12px] text-mute">
             <span className="flex items-center gap-1.5"><span className="size-3 rounded bg-white border border-line" />Agent</span>
@@ -88,7 +90,7 @@ export default function RunsPage() {
           <div className="grid grid-cols-2 gap-6 mt-5">
             <div className="rounded-xl bg-canvas p-4">
               <div className="text-[12px] font-semibold text-mute uppercase tracking-wide mb-2.5">Sent automatically</div>
-              <div className="flex items-center gap-3 text-[13.5px]"><BrandIcon name="truck" size={26} />{cp.auto_sent} message(s) went out under your rules{cp.auto_waiting ? `; ${cp.auto_waiting} go out when their order is approved` : ""}
+              <div className="flex items-center gap-3 text-[13.5px]"><BrandIcon name="truck" size={26} />{plural(cp.auto_sent, "message")} went out under your rules{cp.auto_waiting ? `; ${cp.auto_waiting} go out when their order is approved` : ""}
                 <Link href="/settings" className="ml-auto text-[12px] text-brand-700 font-medium">Settings</Link></div>
             </div>
             <div className="rounded-xl bg-warn-50/60 border border-warn-700/20 p-4">
@@ -122,7 +124,7 @@ export default function RunsPage() {
         <div className="grid grid-cols-5 gap-4 mt-4">
           <Card className="col-span-3 p-5">
             <div className="flex items-center justify-between"><div className="font-semibold text-[14.5px]">{node.name} · what it did</div>
-              <span className="text-[12px] text-mute">{ev.length} step(s){node.ms ? ` · ${secs(node.ms)}` : ""}</span></div>
+              <span className="text-[12px] text-mute">{plural(ev.length, "step")}{node.ms ? ` · ${secs(node.ms)}` : ""}</span></div>
             <div className="text-[12.5px] text-mute mt-0.5">{node.about}</div>
             <ol className="mt-3 text-[12.5px] space-y-1.5 max-h-[340px] overflow-y-auto no-scrollbar">
               {!ev.length && <li className="text-mute">Nothing yet.</li>}

@@ -71,7 +71,8 @@ def pipeline(run_id: int) -> dict:
              {**node("policy", f"{sent_} sent · {wait_} wait for their order · {hold} need a person"),
               "auto": auto, "hold": hold}]
     reply = node("reply", last("reply", "read_reply") or "Watching the inbox for supplier replies")
-    chat = node("chat", f"{int((ev.agent == 'chat').sum())} tool call(s) while answering questions")
+    n_chat = int((ev.agent == "chat").sum())
+    chat = node("chat", f"{n_chat} tool call{'s' if n_chat != 1 else ''} while answering questions")
     checkpoints = {"operator": int(m.status.isin(["draft", "returned"]).sum()) if len(m) else 0,
                    "manager": int((m.status == "pending_manager").sum()) if len(m) else 0,
                    "sent": int((m.status == "sent").sum()) if len(m) else 0,
