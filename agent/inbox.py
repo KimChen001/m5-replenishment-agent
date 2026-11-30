@@ -26,8 +26,11 @@ def short(t: str, n: int = 240) -> str:
 
 
 def strip_quoted(body: str) -> str:
-    """The new part of a reply: stop at quoted text, an Outlook separator or a forwarded header."""
+    """The new part of a reply: stop at quoted text, an Outlook separator or a forwarded header. Answers written
+    between the ">" quoted lines of our email ("> CA_3  FOODS_1_218  624" then "only 400") are kept, each under the
+    quoted line it answers; an Outlook-style original (not quoted line by line) is dropped as before."""
     out, lines = [], (body or "").splitlines()
+    cut = None
     for i, line in enumerate(lines):
         t = line.strip()
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
@@ -37,9 +40,34 @@ def strip_quoted(body: str) -> str:
                 or re.match(r"^(发件人|寄件者|發件人)\s*[:：]", t)
                 or re.fullmatch(r"_{10,}", t) or re.match(r"^-+ ?Forwarded message ?-+$", t, re.I)
                 or (re.match(r"^From:\s", t) and any(re.match(r"^(Sent|Date):\s", x.strip()) for x in lines[i + 1:i + 3]))):
+            cut = i
             break
         out.append(line)
-    return "\n".join(out).strip()
+    new = "\n".join(out).strip()
+    rest = lines[cut:] if cut is not None else []
+    if not any(x.startswith(">") for x in rest):
+        return new
+    inline, quote, said = [], None, set()
+    for line in rest:
+        t = line.strip()
+        if line.startswith(">"):
+            quote = line.rstrip()
+        elif t and quote and not re.match(r"^(.*wrote:|在.+写道[:：])\s*$", t):
+            if quote not in said:
+                inline.append(quote)
+                said.add(quote)
+            inline.append(t)
+    if not inline:
+        return new
+    return (new + "\n\n" if new else "") + "[Written between the quoted lines of our email]\n" + "\n".join(inline)
+
+
+def is_auto(msg) -> bool:
+    """An automatic reply (out of office, vacation responder, ticket robot), told by the headers mail systems add."""
+    sub = str(msg.get("Auto-Submitted", "") or "").strip().lower()
+    prec = str(msg.get("Precedence", "") or "").strip().lower()
+    return bool((sub and sub != "no") or msg.get("X-Autoreply") or msg.get("X-Autorespond")
+                or prec in ("auto_reply", "bulk", "junk"))
 
 
 def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
@@ -66,7 +94,8 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
                 body = re.sub(r"<[^>]+>", " ", body)
             atts = [(a.get_filename() or "attachment", a.get_content_type(), a.get_payload(decode=True) or b"")
                     for a in msg.iter_attachments()]
-            out.append({"from_addr": email.utils.parseaddr(msg.get("From", ""))[1], "subject": msg.get("Subject", ""),
+            out.append({"auto": is_auto(msg),
+                        "from_addr": email.utils.parseaddr(msg.get("From", ""))[1], "subject": msg.get("Subject", ""),
                         "body": strip_quoted(body), "email_message_id": mid,
                         # In-Reply-To first, then References newest first: the closest message wins
                         "in_reply_to": " ".join([str(msg.get("In-Reply-To", "") or "")]

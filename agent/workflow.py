@@ -1580,7 +1580,12 @@ def remind_silent_suppliers(hours: float | None = None) -> list[int]:
         store.log(AGENT, "drafted a reminder", message_id=aid, run_id=int(po["run_id"]), detail=po["ref"])
         made.append(aid)
     return made
-AUTO_REPLY = re.compile(r"out of (the )?office|automatic reply|auto-?reply|autoreply|vacation|自动回复", re.I)
+# without the headers: subjects mail systems give automatic replies, and words a person wouldn't write. "Vacation" or
+# "out of office" in a reply's text is not enough: "closed for vacation until 04-12, delivery moves to 2016-04-12" is
+# a real answer and was being dropped.
+AUTO_SUBJECT = re.compile(r"^\s*(automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office|"
+                          r"autoreply|自动回复)\b", re.I)
+AUTO_BODY = re.compile(r"automatic reply|auto-?reply|autoreply|this is an automated|自动回复", re.I)
 
 
 def check_mailbox(user) -> list[dict]:
@@ -1600,7 +1605,8 @@ def check_mailbox(user) -> list[dict]:
     for r in inbox.fetch_imap(store.known_reply_ids() | _SKIPPED):
         frm = (r.get("from_addr") or "").strip().lower()
         bounce = frm.split("@")[0] in ("mailer-daemon", "postmaster") or frm == mailer.config()["user"].lower()
-        auto_reply = bool(AUTO_REPLY.search(f"{r.get('subject', '')} {(r.get('body') or '')[:200]}"))
+        auto_reply = bool(r.get("auto") or AUTO_SUBJECT.search(r.get("subject") or "")
+                          or AUTO_BODY.search((r.get("body") or "")[:200]))
         if bounce or auto_reply or (inbox.match(r, pos) is None and frm not in ours):
             if r.get("email_message_id"):
                 _SKIPPED.add(r["email_message_id"])
