@@ -63,7 +63,8 @@ def plan_overview(run_id=None) -> dict:
     return {"summary": f"Run {rid}: {sm['positions']} positions, {sm['critical']} run out before delivery "
                        f"(${sm.get('risk_after', sm['risk']):,.0f} still at risk after the plan's transfers), {sm['pos']} orders (${sm['po_total']:,.0f}), "
                        f"{sm['transfers']} stores sending stock, {sm['auto']} messages sent automatically."
-                       + (f" Forecast used: {fc['used']} ({fc.get('why', '')})." if fc.get("used") else "") + rules
+                       + (f" Forecast used: {fc['used']}" + (f", from {fc['source']}" if fc.get("source") else "")
+                          + f" ({fc.get('why', '')})." if fc.get("used") else "") + rules
                        + _replay(run, sm),
             "run": rid, "status_counts": pos.status.value_counts().to_dict(),
             "table": _table("By store", ["Store", "Run out first", "Sales at risk after transfers",
