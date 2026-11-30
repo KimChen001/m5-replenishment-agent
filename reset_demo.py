@@ -34,3 +34,4 @@ with sqlite3.connect(db) as c:
         c.execute(f"delete from {t}")
 print(f"Backed up the database to {backup.name}; moved {moved} folder(s) of originals aside; cleared {', '.join(tables)}.")
 print("Users, settings and saved column layouts are kept. Start the API and click 'Try it with the sample data'.")
+print("Replies already in the mailbox are older than the new orders, so the agent leaves them alone.")

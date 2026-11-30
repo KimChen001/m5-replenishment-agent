@@ -94,7 +94,11 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
                 body = re.sub(r"<[^>]+>", " ", body)
             atts = [(a.get_filename() or "attachment", a.get_content_type(), a.get_payload(decode=True) or b"")
                     for a in msg.iter_attachments()]
-            out.append({"auto": is_auto(msg),
+            try:                                  # when they wrote it, in this machine's local time
+                sent_on = email.utils.parsedate_to_datetime(msg.get("Date")).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            except (TypeError, ValueError):
+                sent_on = None
+            out.append({"auto": is_auto(msg), "date": sent_on,
                         "from_addr": email.utils.parseaddr(msg.get("From", ""))[1], "subject": msg.get("Subject", ""),
                         "body": strip_quoted(body), "email_message_id": mid,
                         # In-Reply-To first, then References newest first: the closest message wins

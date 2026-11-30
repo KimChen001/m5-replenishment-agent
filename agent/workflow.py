@@ -1622,7 +1622,15 @@ def check_mailbox(user) -> list[dict]:
         bounce = frm.split("@")[0] in ("mailer-daemon", "postmaster") or frm == mailer.config()["user"].lower()
         auto_reply = bool(r.get("auto") or AUTO_SUBJECT.search(r.get("subject") or "")
                           or AUTO_BODY.search((r.get("body") or "")[:200]))
-        if bounce or auto_reply or (inbox.match(r, pos) is None and frm not in ours):
+        hit = inbox.match(r, pos) if len(pos) else None
+        if hit is not None and r.get("date") and str(hit.get("sent_at") or "") not in ("", "nan", "None") \
+                and pd.Timestamp(r["date"]) < pd.Timestamp(str(hit["sent_at"])) - pd.Timedelta(minutes=5):
+            # written before this order went out: an answer to an older email with the same order number (before a
+            # demo reset, a restored backup or an earlier run of the same day), not to this order
+            if r.get("email_message_id"):
+                _SKIPPED.add(r["email_message_id"])
+            continue
+        if bounce or auto_reply or (hit is None and frm not in ours):
             if r.get("email_message_id"):
                 _SKIPPED.add(r["email_message_id"])
             if auto_reply and not bounce:
