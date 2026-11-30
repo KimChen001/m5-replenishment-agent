@@ -210,10 +210,24 @@ def sales_history(item_id, weeks=8, run_id=None) -> dict:
 def waiting_for_people(run_id=None) -> dict:
     rid = _run(run_id)
     cards = brief.decide("admin", rid)
+    s = store.settings()
+    msgs = store.messages(run_id=rid)
+    by_id = {int(r["id"]): r for r in msgs.to_dict("records")} if len(msgs) else {}
+
+    def route(c) -> str:                          # who signs it off, in order, and why
+        if c["status"] == "pending_manager":
+            return "the line manager now (the operator already approved it)"
+        r = by_id.get(int(c["id"]))
+        if r is not None and brief.needs_mgr(r, s):
+            why = (f"over the ${float(s['approval_threshold']):,.0f} limit" if r.get("kind") == "supplier_po"
+                   else "transfers and overstock plans always need both")
+            return f"the operator, then the line manager ({why})"
+        return "the operator only"
     rows = [[c["id"], c["title"], c["value"], "line manager" if c["status"] == "pending_manager" else "operator", c["why"][:90]]
             for c in cards]
     return {"summary": f"{len(cards)} item(s) wait for a person in run {rid}.",
-            "items": [{k: c[k] for k in ("id", "title", "value", "status", "kind")} for c in cards],
+            "items": [{**{k: c[k] for k in ("id", "title", "value", "status", "kind", "why")}, "sign_off": route(c)}
+                      for c in cards],
             "table": _table("Waiting for a person", ["#", "What", "Amount", "Who", "Why"], rows)}
 
 

@@ -41,7 +41,9 @@ def run(history: list[dict], user: dict, run_id: int | None = None) -> dict:
         reply = llm.chat_tools(msgs, schemas)
         calls = reply.tool_calls or []
         if not calls:
-            return {"answer": reply.content or "", "steps": steps, "tables": tables, "proposals": proposals}
+            # a model that declines can come back with no words at all: never leave the person an empty bubble
+            return {"answer": (reply.content or "").strip() or _declined(), "steps": steps, "tables": tables,
+                    "proposals": proposals}
         msgs.append({"role": "assistant", "content": reply.content or "",
                      "tool_calls": [{"id": c.id, "type": "function",
                                      "function": {"name": c.function.name, "arguments": c.function.arguments}}
@@ -67,6 +69,14 @@ def run(history: list[dict], user: dict, run_id: int | None = None) -> dict:
             msgs.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out, default=str)[:6000]})
     return {"answer": "I needed more steps than allowed; here is what I found so far.", "steps": steps,
             "tables": tables, "proposals": proposals}
+
+
+def _declined() -> str:
+    from . import store
+    limit = float(store.settings().get("approval_threshold") or 1000)
+    return ("I can't do that. I never send or approve anything myself: every email goes out only after the operator "
+            f"approves it in the Inbox, and orders over ${limit:,.0f}, transfers and overstock plans also need the line "
+            "manager. I can show what is waiting, explain a number, or prepare approval cards for you to confirm.")
 
 
 def _latest():
