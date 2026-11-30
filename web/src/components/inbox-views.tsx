@@ -98,7 +98,9 @@ function AnswerBox({ id, supplier, onDone }: { id: number; supplier: string; onD
         <div className="mt-3 text-[13.5px] text-brand-700 flex items-center gap-1.5"><Check className="size-4" />{msg.text}</div>
       ) : (
         <>
-          <textarea value={value} onChange={(e) => setText(e.target.value)} rows={3} placeholder="e.g. Yes, ship the 48 now and the rest on 5 April."
+          <textarea value={value} onChange={(e) => setText(e.target.value)} rows={3}
+            placeholder={/^(Store|Line manager|Merchandising)/.test(supplier) ? "e.g. Thanks. We'll check with the supplier and let you know."
+              : "e.g. Yes, ship the 48 now and the rest on 5 April."}
             className="mt-2 w-full rounded-xl border border-line px-4 py-3 text-[14px] outline-none focus:border-brand-500" />
           {msg && <div className="text-[13px] text-risk-700 mt-1">{msg.text}</div>}
           <div className="flex items-center gap-2 mt-2">

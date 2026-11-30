@@ -380,7 +380,8 @@ def _keep_sent(m: dict):
 def _still_true(comment) -> str | None:
     """A note telling a person what to check before sending is done once the message has gone out."""
     c = str(comment or "")
-    return None if not c or c.startswith(brief.HOLD_PREFIXES) or ": check it" in c else c
+    return None if not c or c.startswith(brief.HOLD_PREFIXES) or any(
+        x in c for x in (": check it", "nothing changes on its own")) else c
 
 
 def _send(user, mid):
