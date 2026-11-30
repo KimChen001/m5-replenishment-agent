@@ -284,9 +284,39 @@ REDRAFT = ("You revise a retail operations email on a reviewer's instruction. Yo
            'in JSON: {"subject": ..., "opening": ..., "closing": ..., "refused": null or "..."}')
 
 
+ANSWER_FILL = ("A planner tells you, in their own words, how to answer a supplier's message. Write that answer as one or "
+               "two short, polite sentences in English for the email. Say only what the planner said: no new promises, "
+               "prices, dates or quantities. Return JSON {\"answer\": \"...\"}.")
+
+
+def fill_answer(d: dict, instruction: str) -> tuple[dict | None, str]:
+    """An answer draft waiting for a person ("[ANSWER: …]"): the planner's words are the answer. The LLM only words
+    them; numbers may come from the planner or the supplier's message, never from nowhere."""
+    ph = re.search(r"\[ANSWER[^\]]*\]", d["opening"])
+    said = " ".join(str(instruction).split())
+    if not ph or not said:
+        return None, "Tell me what to answer."
+    text = None
+    if llm.available():
+        try:
+            text = str(llm.chat_json(ANSWER_FILL, json.dumps({"SUPPLIER_WROTE": str(d["facts"].get("question") or ""),
+                                                              "PLANNER_SAYS": said[:500]}, ensure_ascii=False))
+                       .get("answer") or "").strip()
+        except Exception:
+            text = None
+    allowed = (numbers(" ".join(d[k] for k in ("subject", "opening", "closing"))) | numbers(said)
+               | numbers(str(d["facts"].get("question") or "")))
+    if not text or sorted(numbers(text) - allowed):
+        text = said                               # the planner's own words, as they wrote them
+    return ({"subject": d["subject"], "opening": d["opening"].replace(ph.group(0), text), "closing": d["closing"]},
+            "Wrote your answer into the email; read it, then approve.")
+
+
 def redraft(d: dict, instruction: str) -> tuple[dict | None, str]:
     """The reviewer says what to change; the LLM rewrites the wording and the number check still applies.
     Returns (new subject/opening/closing or None, a note for the reviewer)."""
+    if d.get("kind") == "supplier_answer" and "[ANSWER" in str(d.get("opening") or ""):
+        return fill_answer(d, instruction)
     if not llm.available():
         return None, "Rewriting needs the LLM, which isn't set up. Edit the wording yourself."
     try:
