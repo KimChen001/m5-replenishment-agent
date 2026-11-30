@@ -5,6 +5,7 @@ Every tool returns {"summary": str, ...}; an optional "table" ({"title", "column
 """
 import json
 from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 
@@ -62,11 +63,36 @@ def plan_overview(run_id=None) -> dict:
     return {"summary": f"Run {rid}: {sm['positions']} positions, {sm['critical']} run out before delivery "
                        f"(${sm.get('risk_after', sm['risk']):,.0f} still at risk after the plan's transfers), {sm['pos']} orders (${sm['po_total']:,.0f}), "
                        f"{sm['transfers']} stores sending stock, {sm['auto']} messages sent automatically."
-                       + (f" Forecast used: {fc['used']} ({fc.get('why', '')})." if fc.get("used") else "") + rules,
+                       + (f" Forecast used: {fc['used']} ({fc.get('why', '')})." if fc.get("used") else "") + rules
+                       + _replay(run, sm),
             "run": rid, "status_counts": pos.status.value_counts().to_dict(),
             "table": _table("By store", ["Store", "Run out first", "Sales at risk after transfers",
                                          f"Above {float(brief.run_params(rid).get('overstock_weeks', 26)):g} weeks"],
                             [[r.store_id, int(r.critical), f"${r.risk:,.0f}", f"${r.excess:,.0f}"] for r in by_store.itertuples()])}
+
+
+REPLAY = Path(__file__).resolve().parents[1] / "eval" / "results_replay.csv"
+
+
+def _replay(run, sm) -> str:
+    """The replay on what really sold (eval/replay.py), but only when this plan is the one it replayed: the sample
+    workbook, the same stock count and the same order total (other rules or another file would give other numbers)."""
+    try:
+        if str(run.get("source_name")) != "dummy_data_filled.xlsx" or str(run.get("snapshot_date"))[:10] != "2016-03-31":
+            return ""
+        df = pd.read_csv(REPLAY)
+        app = df[df.plan.str.contains("the app's choice", regex=False)].iloc[0]
+        if abs(float(app.ordered) - float(sm["po_total"])) > 1:
+            return ""
+        none = df[df.plan == "Do nothing"].iloc[0]
+        base = df[df.plan.str.contains("28-day", regex=False)].iloc[0]
+    except (OSError, IndexError, KeyError, ValueError):
+        return ""
+    return (f" Replay of this plan on what really sold in the 4 weeks after the stock count (M5 sales, eval/replay.md): "
+            f"doing nothing loses {int(none.lost_units):,} units (${none.lost_sales:,.0f}); this plan loses "
+            f"{int(app.lost_units):,} units (${app.lost_sales:,.0f}) ordering ${app.ordered:,.0f} plus ${app.transport:,.0f} "
+            f"of transport; the 28-day-average baseline loses {int(base.lost_units):,} units (${base.lost_sales:,.0f}) "
+            f"and orders ${base.ordered:,.0f}.")
 
 
 def _order_math(r, rid) -> str:
