@@ -423,17 +423,28 @@ def _send(user, mid):
             store.update_message(int(x), status="superseded", comment=f"Closed: {fc.get('cancels')} was cancelled")
         waiting = store.messages(status="approved_waiting")
         for wid in waiting[waiting.depends_on == m["ref"]].id:
-            if store.claim(int(wid), "approved_waiting"):
-                _send(user, int(wid))
+            _release(user, int(wid))
     if ok and m["kind"] == "supplier_po":                     # release the store notices for this PO (any run)
         waiting = store.messages(status="approved_waiting")
         for wid in waiting[waiting.depends_on == m["ref"]].id:
-            w = store.message(int(wid))
-            if not store.claim(int(wid), "approved_waiting"):
-                continue
-            store.update_message(int(wid), approved_by=w.get("submitted_by") or user["username"])
-            _send(user, int(wid))
+            _release(user, int(wid))
     return ok, note
+
+
+def _release(user, wid: int):
+    """Send a notice that waited for its order. One the agent approved by a rule the admin has switched off since
+    (e.g. automatic store notices) goes back to a person instead of out."""
+    w = store.message(int(wid))
+    if w.get("submitted_by") == AGENT["username"] and not auto_reason(w, store.settings()):
+        if store.claim(int(wid), "approved_waiting", "draft"):
+            store.update_message(int(wid), submitted_by=None, auto_reason=None,
+                                 comment="Held: the rule that approved it was switched off in Settings before its "
+                                         "order went out; approve it to send.")
+        return
+    if not store.claim(int(wid), "approved_waiting"):
+        return
+    store.update_message(int(wid), approved_by=w.get("submitted_by") or user["username"])
+    _send(user, int(wid))
 
 
 SAME_KEYS = ("units", "total", "lines", "value", "rows", "excess_value", "po_total", "critical")
