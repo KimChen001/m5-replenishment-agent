@@ -194,6 +194,10 @@ def rules(text: str, items: list[str] | None = None, after: str | None = None) -
         intent = "quantity_change"
     elif re.search(r"\bdelay|\blate\b|\blater\b|postpon|\bpush(?:ed)? back|reschedul|推迟|延迟", t):
         intent = "delay"
+    elif (re.search(r"\breceived\b|收到订单|got your order|will (?:confirm|get back|come back)|(?:明天|稍后|之后)确认", t)
+          and not re.search(r"\bconfirm(?:ed|s)?\b(?! (?:tomorrow|later|soon|by\b))|on track|as planned|as agreed|"
+                            r"will (?:ship|deliver)|按时|照常", t)):
+        intent = "other"                          # "we received your order, will confirm tomorrow": not confirmed yet
     elif re.search(r"confirm|\bok\b|okay|accepted|on track|noted|all good|looks good|see you|\bthanks?\b|thank you|"
                    r"as agreed|as planned|will ship|will deliver|确认|收到|谢谢", t):
         intent = "confirmed"
