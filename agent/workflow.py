@@ -1258,6 +1258,25 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             closing="Kind regards,\nReplenishment team"), use_llm))
         _thread(actions[-1], m)
         trace.log(run_id, "reply", "ask_for_document", f"{m['ref']} confirmed without a file; asked for one")
+    # two answers that change the deal but draft nothing for the operator would show as "Handled": a new price, and a
+    # whole order the supplier can't supply. One answer draft keeps each in front of a person.
+    price = PRICE_RE.search(reading["body"]) if cls["intent"] in ("other", "confirmed") else None
+    gone_all = cls["intent"] == "cannot_supply" and not cls["changes"]
+    if reliable and (price or gone_all) and not any(store.message(int(a_))["kind"] == "supplier_answer" for a_ in actions):
+        aid = _draft(run_id, int(m["id"]), dict(
+            kind="supplier_answer", ref=f"{m['ref']}/answer", recipient_role="supplier", to_addr=m["to_addr"],
+            to_name=m["to_name"], table_html="", table_text="", subject=f"Re: {m['subject']}",
+            facts={"po_id": m["ref"], "supplier": supplier, "question": (reply.get("body") or "")[:300], "check_only": True},
+            opening=(f"Dear {m['to_name']},\n\nThank you for your reply about {m['ref']}.\n\n"
+                     "[ANSWER: read what the supplier said and write the reply here, or choose No reply needed]"),
+            closing="Kind regards,\nReplenishment team"), False)
+        _thread(aid, m)
+        store.update_message(aid, comment=(
+            f"Held: they mention a price (“{inbox.short(price.group(0), 90)}”); the order went out at the prices "
+            "in its table. Check it before you answer or accept their invoice." if price else
+            "Held: they can't supply this order and name no lines. Nothing was changed: decide whether to cancel it "
+            "and order elsewhere, tell the stores, then answer."))
+        actions.append(aid)
     trace.log(run_id, "reply", "draft_follow_ups", f"{len(actions)} follow-up draft(s)")
     why_held = ("Read by keyword rules while the language model is off: check the dates and quantities against the "
                 "supplier's own words before sending." if method.split(";")[0] != "llm" else
@@ -1377,6 +1396,11 @@ def _summarise_answer(body: str, notice: dict, who: str) -> str | None:
     if not text or not set(re.findall(r"\d+", text.replace(",", ""))) <= allowed:
         return None                               # a number they didn't write: quote them instead
     return text[:300]
+
+
+_SENT = r"(?:[^.!?\n。]|\.(?=\d))*"              # within one sentence ("$0.80" doesn't end it)
+PRICE_RE = re.compile(_SENT + r"(?:price|cost|priced|单价|价格|涨价|降价)" + _SENT + r"?\d" + _SENT,
+                      re.I)                       # a sentence that names a price and a number
 
 
 NOTICE_NOUN = {"store_update": "delivery notice", "store_arrival": "delivery notice", "supplier_issue": "note on {po}",
