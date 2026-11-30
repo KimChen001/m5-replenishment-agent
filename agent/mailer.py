@@ -133,7 +133,7 @@ def send(m: dict) -> tuple[bool, str]:
         path.write_bytes(bytes(msg))
         m["_message_id"] = msg["Message-ID"]
         m["_raw"] = bytes(msg)
-        return True, f"dry run: saved {path.name}"
+        return True, "test mode: saved in outbox/, not sent"
     c = config()
     try:
         with smtplib.SMTP(c["smtp_host"], c["smtp_port"], timeout=30) as s:

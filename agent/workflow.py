@@ -377,6 +377,12 @@ def _keep_sent(m: dict):
                    po_message_id=po, message_id=int(m["id"]), read_note="the order as the supplier received it")
 
 
+def _still_true(comment) -> str | None:
+    """A note telling a person what to check before sending is done once the message has gone out."""
+    c = str(comment or "")
+    return None if not c or c.startswith(brief.HOLD_PREFIXES) or ": check it" in c else c
+
+
 def _send(user, mid):
     m = store.message(mid)
     try:
@@ -384,7 +390,7 @@ def _send(user, mid):
     except Exception as e:                        # never left in 'sending': it lands in Problems with the reason
         ok, note = False, f"sending failed: {str(e)[:160]}"
     store.update_message(mid, status="sent" if ok else "send_failed", sent_at=store.now() if ok else None,
-                         comment=(m.get("comment") or note) if ok else note, email_message_id=m.get("_message_id"),
+                         comment=(_still_true(m.get("comment")) or note) if ok else note, email_message_id=m.get("_message_id"),
                          supplier_status="awaiting reply" if ok and m["kind"] == "supplier_po" else m.get("supplier_status"))
     store.log(user, "sent" if ok else "send failed", message_id=mid, run_id=m["run_id"], detail=note)
     if ok:
