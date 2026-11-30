@@ -25,7 +25,7 @@ rules,"Can't deliver on 2016-04-07, how about 2016-04-08?",delay,delay,True,True
 rules,We will deliver on time but only 30 units of FOODS_3_332 are available.,quantity_change,quantity_change,True,True,False,True,,{},,False
 rules,We can only ship 24 units of FOODS_3_400 instead of 48. Everything else ships on 2016-04-09 because of a truck issue. Can you accept 6-unit cases for FOODS_3_241?,quantity_change/delay,quantity_change,True,True,True,True,2016-04-09,{'FOODS_3_400': 24},Can you accept 6-unit cases for FOODS_3_241?,True
 rules,Order confirmed for 2016-04-07. Could your team unload at the back door?,confirmed/question,confirmed,True,True,True,True,2016-04-07,{},Could your team unload at the back door?,True
-rules,我们只能发FOODS_3_241 60件，其余2016-04-09到货。可以接受吗？,quantity_change/delay,question,False,True,False,True,2016-04-09,{},我们只能发FOODS_3_241 60件，其余2016-04-09到货。可以接受吗？,False
+rules,我们只能发FOODS_3_241 60件，其余2016-04-09到货。可以接受吗？,quantity_change/delay,quantity_change,True,True,False,True,2016-04-09,{},我们只能发FOODS_3_241 60件，其余2016-04-09到货。可以接受吗？,False
 LLM,"Confirmed, all good. Delivery as planned.",confirmed,confirmed,True,True,True,True,,{},,True
 LLM,We confirm PO receipt and will deliver on 2016-04-07.,confirmed,confirmed,True,True,True,True,2016-04-07,{},,True
 LLM,"Noted with thanks, order is on track.",confirmed,confirmed,True,True,True,True,,{},,True

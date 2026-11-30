@@ -287,6 +287,7 @@ export default function SettingsPage() {
                   <span className="text-mute text-[13px]">{ROLE[m.role] ?? m.role}</span>
                 </div>
               ))}
+              <div className="px-5 py-3 text-[12.5px] text-mute">The admin adds people and resets passwords on the server: <code>python seed_users.py</code>, <code>python reset_password.py &lt;name&gt;</code>.</div>
             </div>
           )}
         </Card>

@@ -108,6 +108,9 @@ SHIP_ITEM_FIRST = re.compile(ITEM_RE + r"\s*[:：]\s*(?:only\s+)?(\d[\d,]*)\s*(?
 DATE_RE = re.compile(r"(?<!\d)(20\d\d-\d\d-\d\d)(?!\d)")
 SHIP_N_OF = re.compile(r"(?:send|ship|deliver|supply)\s+(\d[\d,]*)\s*(?:units?|pcs|pieces)?\s+of\s+" + ITEM_RE, re.I)
 ITEM_TIMES = re.compile(ITEM_RE + r"\s*[x×*]\s*(\d[\d,]*)\b", re.I)
+# "FOODS_1_027 这周缺货，只能发 48 件": the number wins over 缺货 (the item's first match is kept)
+ZH_ONLY = re.compile(ITEM_RE + r"[^。！？\n]{0,30}?(?:(?:只能|仅能|只可以|只)(?:发货?|供应?|送|交|出)|只有|仅有)\s*"
+                     r"(\d[\d,]*)\s*(?:件|个|箱|units?|pcs)?", re.I)
 GONE = re.compile(r"discontinued|out of stock|no longer|cannot supply|can't supply|unable to supply|unavailable|停产|缺货",
                   re.I)
 
@@ -138,7 +141,7 @@ def _new_date(text: str, after: str | None) -> str | None:
 def rules(text: str, items: list[str] | None = None, after: str | None = None) -> dict:
     t = text.lower()
     found = [(i, n) for rx in SHIP_ONLY for n, i in rx.findall(text)] + SHIP_ITEM_FIRST.findall(text)
-    found += [(i, n) for n, i in SHIP_N_OF.findall(text)] + ITEM_TIMES.findall(text)
+    found += [(i, n) for n, i in SHIP_N_OF.findall(text)] + ITEM_TIMES.findall(text) + ZH_ONLY.findall(text)
     for sent_ in re.split(r"(?<=[.!?。！？\n])\s*", text):           # "FOODS_2_241 is discontinued" -> 0 units
         if GONE.search(sent_):
             found += [(i, "0") for i in re.findall(ITEM_RE, sent_)]
@@ -152,9 +155,9 @@ def rules(text: str, items: list[str] | None = None, after: str | None = None) -
         intent = "delay"
     elif re.search(r"not confirmed|unconfirmed", t):
         intent = "other"
-    elif re.search(r"cannot|can't|unable|discontinued|no longer|out of stock", t):
+    elif re.search(r"cannot|can't|unable|discontinued|no longer|out of stock|停产|无法供应|不再供应", t):
         intent = "cannot_supply"
-    elif re.search(r"\bonly\b|\bshort(?:fall|age)?\b|\bpartial\b|\breduce", t):
+    elif re.search(r"\bonly\b|\bshort(?:fall|age)?\b|\bpartial\b|\breduce|只能|仅能|只有|部分", t):
         intent = "quantity_change"
     elif re.search(r"\bdelay|\blate\b|\blater\b|postpon|\bpush(?:ed)? back|reschedul|推迟|延迟", t):
         intent = "delay"

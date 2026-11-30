@@ -68,9 +68,9 @@ Scale test (dummy data for every FOODS item in all 10 stores, 14,370 item-store 
 |---|---|---|
 | Operator | Upload, confirm fields, run the agent, reword drafts, approve or reject, answer suppliers | Send anything over the threshold; change a number in a plan draft; approve at the manager step |
 | Line manager | Approve and send, or return with a comment | Edit quantities; approve an item they submitted |
-| Admin | Users, roles, safety-stock and overstock weeks, holding-cost rate, approval threshold, what the agent may send on its own | — |
+| Admin | Safety-stock and overstock weeks, holding-cost rate, approval threshold, what the agent may send on its own, the mailbox; accounts from the server (below) | — |
 
-Store delivery notices wait until their purchase order has been sent. Every action is in the audit log. Users sign in with their email or username and can change their own password; admins can deactivate accounts.
+Store delivery notices wait until their purchase order has been sent. Every action is in the audit log. Users sign in with their email or username. In the web app the admin adds accounts with `python seed_users.py` and resets a password with `python reset_password.py <name>` on the server; the Streamlit fallback also lets users change their own password and admins deactivate accounts.
 
 **Home is the agent's briefing.** One paragraph on what it checked and found; *Needs your decision* lists only the items waiting for this role, each in one line with its amount, the reason and an approve button; *What I did on my own* lists the automatic sends with the rule behind each; *I noticed* lists exceptions (unavoidable stock-outs, supplier changes, overstock, minimum-order rounding) and what the agent did about each.
 
@@ -145,7 +145,7 @@ The report also lists the problems the evaluation and end-to-end testing found a
 - Safety stock is a fixed number of weeks of supply for every item, not tied to forecast error; lead times are fixed; EOQ shares the order fee across the lines of one order; no supplier capacity or shelf space limits.
 - The LLM can still word an email awkwardly; the reviewer reads every draft. The number check does not catch a wrong *word* (e.g. "Tuesday" for a date), only numbers.
 - One Gmail inbox and a single SQLite file: fine for a pilot, not for many users at once.
-- At thousands of series the Data page loads slowly (14 s for 1,437 items) and every run adds tens of MB to the database (run tables are stored as JSON); a run over ~25,000 series takes longer than the web request allows and would need a background job.
+- At 14,370 series the Data page's SKU table takes about 3 s to open the first time (under 1 s after) and every run adds about 16 MB to the database (the sales history is stored as Parquet, other run tables as compressed JSON); a run over ~25,000 series takes longer than the web request allows and would need a background job.
 - The forecast feed is sent with an admin sign-in; a production setup would give the forecasting job its own API key. Which stores each planner looks after is not configured in the app yet.
 
 ## Files
