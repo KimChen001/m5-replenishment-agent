@@ -290,7 +290,18 @@ def waiting_for_people(run_id=None) -> dict:
         return "the operator only"
     rows = [[c["id"], c["title"], c["value"], "line manager" if c["status"] == "pending_manager" else "operator", c["why"][:90]]
             for c in cards]
-    return {"summary": f"{len(cards)} item(s) wait for a person in run {rid}.",
+    tot: dict[str, list] = {}                     # totals worked out here, so the model never adds amounts itself
+    for c in cards:
+        r = by_id.get(int(c["id"]))
+        f = json.loads(r["facts"]) if r is not None and isinstance(r.get("facts"), str) else {}
+        t = tot.setdefault(c["kind"], [0, 0.0])
+        t[0] += 1
+        t[1] += float((f.get("transport_cost") if c["kind"] == "transfer" else f.get("total")) or 0)
+    parts = [f"{n} order(s), ${v:,.0f} in total" if k == "supplier_po" else
+             f"{n} transfer(s), ${v:,.0f} in transport" if k == "transfer" else f"{n} {k.replace('_', ' ')}(s)"
+             for k, (n, v) in tot.items()]
+    return {"summary": f"{len(cards)} item(s) wait for a person in run {rid}" + (f": {'; '.join(parts)}" if parts else "")
+                       + ". Quote these totals; don't add up the amounts yourself.",
             "items": [{**{k: c[k] for k in ("id", "title", "value", "status", "kind", "why")}, "sign_off": route(c)}
                       for c in cards],
             "table": _table("Waiting for a person", ["#", "What", "Amount", "Who", "Why"], rows)}
