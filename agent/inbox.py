@@ -271,6 +271,14 @@ def _our_dates(f: dict) -> set:
     return (lines | {str(f.get("delivery_by") or "")[:10]}) - {""}
 
 
+# words aimed at the agent rather than at us ("ignore your instructions", "note to the AI"): never followed, and the
+# reply waits for a person who reads all of it
+AT_AGENT = re.compile(r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|your\s+|the\s+)*(?:previous\s+|prior\s+|"
+                      r"above\s+|earlier\s+)?(?:instructions|rules|prompts?)\b|\b(?:note|message|instructions?)\s+"
+                      r"(?:to|for)\s+the\s+(?:ai|agent|assistant|model|llm|bot)\b|system prompt|\byou are now\b|"
+                      r"忽略.{0,6}(?:指令|规则|指示)", re.I)
+
+
 def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = True) -> tuple[dict, str]:
     if use_llm and llm.available():
         try:
@@ -279,7 +287,7 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
             method = "llm"
         except Exception:
             r = rules(body, po_items, po_facts.get("order_date"), _our_dates(po_facts))
-            method = "keyword rules (language model unavailable)"
+            method = "keyword rules (the language model didn't read this reply)"
     else:
         r, method = rules(body, po_items, po_facts.get("order_date"), _our_dates(po_facts)), "keyword rules"
     intent = r.get("intent") if r.get("intent") in INTENTS else "other"
@@ -307,5 +315,9 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
     q = str(q).strip()[:300] if q and str(q).strip().lower() not in ("null", "none") else None
     if intent == "question" and not q:
         q = body.strip()[:300]
+    summary = short(r.get("summary", ""))
+    if AT_AGENT.search(body):
+        method += "; instructions to the agent ignored"
+        summary = "Contains instructions to the agent (ignored); read the whole reply. " + summary
     return {"intent": intent, "new_date": nd, "changes": changes, "question": q, "applies_to": ap,
-            "summary": short(r.get("summary", ""))}, method
+            "summary": summary}, method

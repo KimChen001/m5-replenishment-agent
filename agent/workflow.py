@@ -1043,7 +1043,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     date_carried = None
     unreadable = any(t is None for t, _ in read) if atts else False
     no_date = "without a date" in method          # late, but no day given: the stores can't be told anything yet
-    reliable = method.split(";")[0] == "llm" and not no_date and exact and not mentions and not uncounted and not unreadable
+    at_agent = "instructions to the agent" in method
+    reliable = method.split(";")[0] == "llm" and not no_date and exact and not mentions and not uncounted and not unreadable \
+        and not at_agent
     told = facts.get("store_dates") or {}          # the date each store was last told (by a store update that went out)
     run_msgs = store.messages(run_id=run_id)
     arrival = {str(_facts(x).get("store")): str(_facts(x).get("arrival") or "")[:10]
@@ -1312,7 +1314,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             "and order elsewhere, tell the stores, then answer."))
         actions.append(aid)
     trace.log(run_id, "reply", "draft_follow_ups", f"{len(actions)} follow-up draft(s)")
-    why_held = ("Read by keyword rules while the language model is off: check the dates and quantities against the "
+    why_held = ("Held: the reply contains instructions addressed to the agent; none were followed. Read the whole "
+                "reply before anything goes out." if at_agent else
+                "Read by keyword rules while the language model is off: check the dates and quantities against the "
                 "supplier's own words before sending." if method.split(";")[0] != "llm" else
                 "Held: they say the delivery is late but give no new date; ask them for it (the draft does) before "
                 "anyone is told a date." if no_date else
