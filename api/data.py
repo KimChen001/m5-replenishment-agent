@@ -68,8 +68,8 @@ def _sales_of(rid, created_at: str) -> pd.DataFrame | None:
         return None
     act = forecasts._actuals(forecasts._clean(fc), snap).rename("units").reset_index()
     pos = t["positions"]
-    keys = set(zip(pos.item_id.astype(str), pos.store_id.astype(str)))
-    act = act[[k in keys for k in zip(act.item_id.astype(str), act.store_id.astype(str))]]
+    keys = pd.MultiIndex.from_arrays([pos.item_id.astype(str), pos.store_id.astype(str)])
+    act = act[pd.MultiIndex.from_arrays([act.item_id.astype(str), act.store_id.astype(str)]).isin(keys)]
     if not len(act):
         return None
     price, _ = _prices(t["input_items"])
@@ -105,6 +105,19 @@ def skus(rid) -> dict:
     sup = t["input_suppliers"].set_index("supplier_id").supplier_name
     pos = t["positions"].sort_values(["item_id", "status_order", "store_id"])
     by_item = {i: g for i, g in pos.groupby("item_id", sort=False)}
+    # the per-store cells, built once from a few plain columns (row-by-row over the full table was most of the time)
+    cells = pos.sort_values(["item_id", "store_id"])[["item_id", "store_id", "status", "on_hand", "days_of_supply",
+                                                     "avg_daily_forecast"]]
+    stores_of: dict = {}
+    for i, st, status, oh, dos, adf in zip(cells.item_id.tolist(), cells.store_id.tolist(), cells.status.tolist(),
+                                          cells.on_hand.tolist(), cells.days_of_supply.tolist(),
+                                          cells.avg_daily_forecast.tolist()):
+        stores_of.setdefault(i, []).append({
+            "store": st, "status": status, "on_hand": int(oh),
+            "days": round(float(dos), 1) if pd.notna(dos) else None,
+            "forecast_per_day": round(float(adf), 1),
+            "sold_per_day": round(float(store_day.get((i, st), 0)), 1) if s is not None else None,
+            "spark": store_spark_of.get((i, st), [0] * 12) if s is not None else []})
     empty = pos.iloc[0:0]
     out = []
     for it in t["input_items"].itertuples():
@@ -117,12 +130,7 @@ def skus(rid) -> dict:
                     "sold_per_day": round(float(per_day.get(it.item_id, 0)), 1) if s is not None else None,
                     "forecast_per_day": round(float(p.avg_daily_forecast.sum()), 1), "on_hand": int(p.on_hand.sum()),
                     "worst": p.status.iloc[0] if len(p) else "NO DATA",
-                    "stores": [{"store": r.store_id, "status": r.status, "on_hand": int(r.on_hand),
-                                "days": round(float(r.days_of_supply), 1) if pd.notna(r.days_of_supply) else None,
-                                "forecast_per_day": round(float(r.avg_daily_forecast), 1),
-                                "sold_per_day": round(float(store_day.get((it.item_id, r.store_id), 0)), 1) if s is not None else None,
-                                "spark": store_spark_of.get((it.item_id, r.store_id), [0] * 12) if s is not None else []}
-                               for r in p.sort_values("store_id").itertuples()],
+                    "stores": stores_of.get(it.item_id, []),
                     "spark": spark_of.get(it.item_id, []) if s is not None else []})
     out.sort(key=lambda x: (ORDER.get(x["worst"], 9), -x["forecast_per_day"]))
     snap = run["snapshot"]

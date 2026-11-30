@@ -151,10 +151,24 @@ def save_run(user, source_name, snapshot, params, summary, tables: dict[str, pd.
                                                  json.dumps(summary)))
         rid = cur.lastrowid
         for name, df in tables.items():
-            # the same JSON as before, compressed (about a tenth of the size); old rows stay plain text and still read
-            c.execute("insert into run_tables values (?,?,?)",
-                      (rid, name, zlib.compress(df.to_json(orient="split", date_format="iso").encode("utf-8"), 6)))
+            c.execute("insert into run_tables values (?,?,?)", (rid, name, _pack(name, df)))
     return rid
+
+
+PARQUET_TABLES = {"input_forecast"}     # the sales history: large, and every reader parses its dates anyway
+
+
+def _pack(name: str, df: pd.DataFrame) -> bytes:
+    """Parquet for the big sales history (fast to read back at 10,000+ series); for the other tables the same JSON
+    as before, compressed (about a tenth of the size). Old rows stay plain text and still read."""
+    if name in PARQUET_TABLES:
+        try:
+            buf = io.BytesIO()
+            df.to_parquet(buf, index=False)
+            return b"PQ1" + buf.getvalue()
+        except Exception:                      # a column Parquet can't hold (mixed types): fall back to JSON
+            pass
+    return zlib.compress(df.to_json(orient="split", date_format="iso").encode("utf-8"), 6)
 
 
 def supersede(run_id: int, keep: list[int] | None = None) -> int:
@@ -236,9 +250,12 @@ def run_table(run_id: int, name: str) -> pd.DataFrame:
     if not row:
         return pd.DataFrame()
     raw = row["data"]
-    text = zlib.decompress(raw).decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
-    # dtype=False: IDs such as "007" stay text instead of becoming 7
-    df = pd.read_json(io.StringIO(text), orient="split", dtype=False)
+    if isinstance(raw, (bytes, bytearray)) and raw[:3] == b"PQ1":
+        df = pd.read_parquet(io.BytesIO(raw[3:]))
+    else:
+        text = zlib.decompress(raw).decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+        # dtype=False: IDs such as "007" stay text instead of becoming 7
+        df = pd.read_json(io.StringIO(text), orient="split", dtype=False)
     _RUN_TABLES[key] = df
     while len(_RUN_TABLES) > 60:
         _RUN_TABLES.popitem(last=False)
