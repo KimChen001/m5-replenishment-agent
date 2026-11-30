@@ -46,9 +46,17 @@ STATUS_WORD = {"pending_manager": "waiting for the line manager", "approved_wait
 AGENT = {"username": "agent", "role": "agent", "display_name": "Agent"}
 
 
+ROLE_WORD = {"operator": "an operator", "line_manager": "the line manager", "admin": "an admin"}
+DENIED = {"run": "Only an operator or an admin uploads the stock count and runs the plan.",
+          "review": "The operator reviews this first; the line manager signs off after them.",
+          "approve": "Only the line manager (or an admin) signs this off.",
+          "admin": "Only an admin can change this."}
+
+
 def require(user: dict, action: str):
     if user["role"] not in CAN[action]:
-        raise NotAllowed(f"{user['role']} cannot {action}")
+        raise NotAllowed(f"{DENIED.get(action, 'Not allowed for this role.')} You are signed in as "
+                         f"{ROLE_WORD.get(user['role'], user['role'])}.")
 
 
 _RUN_LOCK = threading.Lock()

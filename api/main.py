@@ -1182,9 +1182,21 @@ def put_rules(body: Rules, user=Depends(current_user)):
 
 @app.get("/api/team")
 def team(user=Depends(current_user)):
-    return records(store.users()[["username", "display_name", "role", "email", "active"]])
+    """Everyone sees who is on the team and their role; only an admin sees sign-in names and email addresses."""
+    u = store.users()
+    if user["role"] == "admin":
+        return records(u[["username", "display_name", "role", "email", "active"]].assign(key=u.username))
+    return [{"key": f"m{i}", "display_name": r.display_name, "role": r.role, "active": int(r.active)}
+            for i, r in enumerate(u.itertuples())]
 
 
 @app.get("/api/activity")
 def activity(limit: int = 200, user=Depends(current_user)):
-    return records(store.audit(min(limit, 1000)))
+    """Who did what, by display name: a sign-in name can be a person's email address, which only an admin sees."""
+    a = store.audit(min(limit, 1000))
+    u = store.users()
+    names = {r.username: str(r.display_name).split(" (")[0] for r in u.itertuples()} if len(u) else {}
+    if len(a) and "username" in a:
+        a = a.assign(username=[x if x == "agent" else names.get(x, "someone" if "@" in str(x) else x)
+                               for x in a.username]) if user["role"] != "admin" else             a.assign(username=[x if x == "agent" else names.get(x, x) for x in a.username])
+    return records(a)

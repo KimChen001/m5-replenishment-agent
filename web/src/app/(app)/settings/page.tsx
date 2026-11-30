@@ -14,7 +14,7 @@ type Settings = {
   ask_document_over: number;
 };
 type Rules = { settings: Settings; summary: string; can_edit: boolean; preview: { po_totals: number[]; runs: number } };
-type Member = { username: string; display_name: string; role: string; email: string; active: number };
+type Member = { key: string; username?: string; display_name: string; role: string; email?: string | null; active: number };
 type Audit = { id: number; at: string; username: string; action: string; detail?: string };
 type Mailbox = { mode: string; address: string | null; test_inbox: string | null; checked_at: string | null; error: string | null };
 
@@ -273,7 +273,7 @@ export default function SettingsPage() {
           <div className="px-5 py-3.5 flex items-center gap-3">
             <div className="flex -space-x-2">
               {team?.filter((m) => m.active).slice(0, 5).map((m) => (
-                <span key={m.username} className="size-8 rounded-full bg-brand-100 text-brand-700 grid place-items-center text-[13px] font-semibold ring-2 ring-white">{m.display_name.slice(0, 1)}</span>
+                <span key={m.key} className="size-8 rounded-full bg-brand-100 text-brand-700 grid place-items-center text-[13px] font-semibold ring-2 ring-white">{m.display_name.slice(0, 1)}</span>
               ))}
             </div>
             <span className="flex-1 text-mute">{team?.filter((m) => m.active).length ?? 0} people · operator, line manager, admin</span>
@@ -282,8 +282,8 @@ export default function SettingsPage() {
           {showTeam && (
             <div className="divide-y divide-line border-t border-line">
               {team?.map((m) => (
-                <div key={m.username} className={clsx("flex items-center gap-3 px-5 py-3", !m.active && "opacity-50")}>
-                  <div className="flex-1 min-w-0"><div className="truncate">{m.display_name.split(" (")[0]}</div><div className="text-[12px] text-mute truncate">{m.email || m.username}</div></div>
+                <div key={m.key} className={clsx("flex items-center gap-3 px-5 py-3", !m.active && "opacity-50")}>
+                  <div className="flex-1 min-w-0"><div className="truncate">{m.display_name.split(" (")[0]}</div>{(m.email || m.username) && <div className="text-[12px] text-mute truncate">{m.email || m.username}</div>}</div>
                   <span className="text-mute text-[13px]">{ROLE[m.role] ?? m.role}</span>
                 </div>
               ))}
