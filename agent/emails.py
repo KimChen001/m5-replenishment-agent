@@ -60,7 +60,10 @@ def allowed_numbers(facts) -> set[str]:
 def table(df: pd.DataFrame) -> tuple[str, str]:
     th = "".join(f"<th style='text-align:left;padding:4px 10px;border-bottom:1px solid #999'>{html_lib.escape(str(c))}</th>"
                  for c in df.columns)
-    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px;white-space:nowrap'>{html_lib.escape(str(v))}</td>" for v in r)
+    # numbers, IDs and dates stay on one line; a long note ("CA_3 300 of 624, CA_4 0 of 312, …") may wrap, or the
+    # email is wider than a phone screen
+    rows = "".join("<tr>" + "".join(f"<td style='padding:3px 10px;white-space:{'normal' if len(str(v)) > 32 else 'nowrap'}'>"
+                                    f"{html_lib.escape(str(v))}</td>" for v in r)
                    + "</tr>"
                    for r in df.astype(str).itertuples(index=False))
     html = f"<table style='border-collapse:collapse;font-family:Arial;font-size:13px'><tr>{th}</tr>{rows}</table>"
