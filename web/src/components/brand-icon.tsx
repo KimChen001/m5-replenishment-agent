@@ -16,7 +16,7 @@ export type Tone = keyof typeof TONES;
 export const KIND_TO_ICON: Record<string, string> = {
   truck: "truck", supplier_po: "truck", transfer: "box-transfer", package: "package-up", overstock_plan: "package-up",
   chat: "chat", supplier_answer: "chat", store: "store-pin", store_arrival: "store-pin", store_update: "store-pin",
-  alert: "bell", supplier_issue: "bell", mail: "mail", escalation: "mail", bell: "bell", money: "money",
+  alert: "bell", supplier_issue: "bell", mail: "mail", escalation: "mail", supplier_reminder: "mail", bell: "bell", money: "money",
   "box-check": "box-check", "clock-and-home": "clock-and-home", "package-up": "package-up",
 };
 

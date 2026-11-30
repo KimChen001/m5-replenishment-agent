@@ -83,6 +83,10 @@ async def lifespan(_app):
                 await asyncio.to_thread(files.purge, int(store.settings().get("keep_months") or 0))
             if not mailer.dry_run():
                 await asyncio.to_thread(poll_mailbox)
+            try:                                          # suppliers silent for a day get a reminder draft
+                await asyncio.to_thread(workflow.remind_silent_suppliers)
+            except Exception:
+                pass
             await asyncio.sleep(max(every, 5))
     store.unstick_sending()                                       # nothing stays stuck in 'sending' after a restart
     probe = asyncio.create_task(asyncio.to_thread(llm.probe))     # so the sidebar knows at once if the model is off
@@ -255,6 +259,7 @@ def done_counts(m: pd.DataFrame) -> list[dict]:
             (k("store_update"), "delivery change after a supplier replied", "delivery changes after supplier replies", ""),
             (k("escalation", "supplier_issue"), "note to the line manager", "notes to the line manager", ""),
             (k("doc_request"), "request for a confirmation document", "requests for confirmation documents", ""),
+            (k("supplier_reminder"), "reminder to a supplier", "reminders to suppliers", ""),
             (int((a.status == "approved_waiting").sum()), "notice waits for its order", "notices wait for their order", "")]
     return [{"n": n, "text": (one if n == 1 else many), "extra": extra} for n, one, many, extra in rows if n]
 
@@ -745,7 +750,7 @@ def thread(po_id: int, user=Depends(current_user)):
         out_ev(x, "Delivery notice")
     labels = {"store_update": "Delivery change to store", "supplier_issue": "Note to line manager",
               "supplier_answer": "Answer to supplier", "transfer": "Cover transfer",
-              "doc_request": "Asked for the document"}
+              "doc_request": "Asked for the document", "supplier_reminder": "Reminder to supplier"}
     placed = set()
     rs = r[r.matched_message == po_id].sort_values("id") if len(r) else r
     for x in (rs.to_dict("records") if len(rs) else []):

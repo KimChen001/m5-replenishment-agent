@@ -20,7 +20,8 @@ KIND_LABEL = {"supplier_po": "Purchase order to supplier", "store_arrival": "Del
               "transfer": "Store-to-store transfer", "overstock_plan": "Overstock plan to merchandising",
               "escalation": "Escalation summary to manager", "store_update": "Delivery change to store",
               "supplier_issue": "Supplier issue to manager", "supplier_answer": "Answer to supplier",
-              "doc_request": "Request for a confirmation document", "cancel_order": "Cancellation"}
+              "doc_request": "Request for a confirmation document", "cancel_order": "Cancellation",
+              "supplier_reminder": "Reminder to supplier"}
 
 
 def find_contact(contacts: pd.DataFrame, role: str, store_id=None) -> tuple[str, str]:

@@ -208,6 +208,10 @@ def describe(r: dict, s: dict | None = None) -> dict:
                                       f", arriving {f.get('arrival') or f.get('new_date') or ''}"))
     elif k == "supplier_issue":
         c.update(icon="alert", why=str(f.get("summary", "")))
+    elif k == "supplier_reminder":
+        c.update(icon="mail", title=f"Remind {f.get('supplier')} about {f.get('po_id')}",
+                 why=f"No reply since the order went out on {f.get('sent_on')} ({money(f.get('total', 0))}). "
+                     "The reminder also asks them to check their spam folder.")
     elif k == "doc_request":
         c.update(icon="mail", title=f"Ask {f.get('supplier')} for the confirmation document",
                  why=f"They confirmed {f.get('po_id')} ({money(f.get('total', 0))}) without a file.")

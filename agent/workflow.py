@@ -14,6 +14,7 @@ store-to-store transfers and for the overstock plan. The person who submitted an
 cannot approve it at the manager step.
 """
 import json
+import os
 import re
 import threading
 
@@ -822,6 +823,8 @@ def gate(m: dict, s: dict) -> dict:
         why, who = "Automatic notes to the line manager are switched off in Settings.", "Operator"
     elif k == "doc_request":
         why, who = "Automatic requests for documents are switched off in Settings.", "Operator"
+    elif k == "supplier_reminder":
+        why, who = "A reminder to a supplier waits for the operator.", "Operator"
     else:
         why, who = "No rule lets me send this on my own.", "Operator"
     if st == "pending_manager" or not needs_mgr(m, s):
@@ -1430,6 +1433,52 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, short, contacts
 
 _SKIPPED: set[str] = set()     # mail already looked at and left alone (Google notices, newsletters)
 FAR_DAYS = 60                  # a new delivery date further than this after the order's date is checked by a person
+REMIND_HOURS = float(os.getenv("REMIND_HOURS", "24"))   # a supplier silent this long after the order gets one reminder
+
+
+def remind_silent_suppliers(hours: float | None = None) -> list[int]:
+    """Every purchase order that went out more than `hours` ago with no reply from the supplier gets ONE reminder
+    draft, threaded under the order; it waits for the operator like any email. It also asks them to look in their
+    spam folder: in the first real test the order (a new sender, with an Excel attachment) landed there."""
+    hours = REMIND_HOURS if hours is None else float(hours)
+    msgs = store.messages()
+    if not len(msgs) or "sent_at" not in msgs:
+        return []
+    pos = msgs[(msgs.kind == "supplier_po") & (msgs.status == "sent") & msgs.sent_at.notna()]
+    reps = store.replies()
+    answered = set()
+    if len(reps):                                   # a store answering its notice is not the supplier answering
+        sup = reps[reps.matched_message.notna() & ~reps.intent.isin(["store_reply", "unmatched"])]
+        answered = set(sup.matched_message.astype(int))
+    have = set(msgs[msgs.kind == "supplier_reminder"].ref.astype(str))
+    cutoff = pd.Timestamp(store.now()) - pd.Timedelta(hours=hours)
+    made = []
+    for po in pos.to_dict("records"):
+        if int(po["id"]) in answered or f"{po['ref']}/reminder" in have:
+            continue
+        if str(po.get("supplier_status") or "").strip().lower() not in ("", "nan", "none", "awaiting reply"):
+            continue                                # the supplier answered in a way recorded on the order
+        sent = pd.to_datetime(po["sent_at"], errors="coerce")
+        if pd.isna(sent) or sent > cutoff:
+            continue
+        f0 = _facts(po)
+        sent_day = str(po["sent_at"])[:10]
+        f = {"po_id": po["ref"], "supplier": f0.get("supplier") or po.get("to_name"), "total": f0.get("total", 0),
+             "sent_on": sent_day, "hours": round(hours)}
+        aid = _draft(int(po["run_id"]), int(po["id"]), dict(
+            kind="supplier_reminder", ref=f"{po['ref']}/reminder", recipient_role="supplier", to_addr=po["to_addr"],
+            to_name=po["to_name"], facts=f, table_html="", table_text="", subject=f"Re: {po['subject']}",
+            opening=(f"Dear {po['to_name']},\n\nWe sent you purchase order {po['ref']} on {sent_day} and have not "
+                     "heard back yet. Could you please confirm the quantities and the delivery date by replying to "
+                     "this email?\n\nIf our order did not reach you, please look in your spam or junk folder: it came "
+                     "from this address, with the order attached as an Excel file."),
+            closing="Kind regards,\nReplenishment team"), False)
+        _thread(aid, po)
+        trace.log(int(po["run_id"]), "reply", "remind_supplier",
+                  f"{po['ref']}: no reply {round(hours)} h after it went out; drafted a reminder (needs the operator)")
+        store.log(AGENT, "drafted a reminder", message_id=aid, run_id=int(po["run_id"]), detail=po["ref"])
+        made.append(aid)
+    return made
 AUTO_REPLY = re.compile(r"out of (the )?office|automatic reply|auto-?reply|autoreply|vacation|自动回复", re.I)
 
 

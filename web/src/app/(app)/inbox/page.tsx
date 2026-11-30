@@ -24,7 +24,7 @@ type Item = (CardT & { type: "message"; counterpart: string; at: string; ask: As
 type Sel = { kind: "message" | "reply" | "order"; id: number } | null;
 const TABS = [["needs", "Needs you"], ["waiting", "Waiting"], ["done", "Done"], ["problems", "Problems"]] as const;
 const ASK: Record<Ask, [string, "green" | "blue" | "gray"]> = { approve: ["Approve", "green"], answer: ["Answer", "blue"], fyi: ["FYI", "gray"] };
-const KIND_PLURAL: Record<string, string> = { transfer: "transfers", store_arrival: "store notices", store_update: "store notices", doc_request: "document requests" };
+const KIND_PLURAL: Record<string, string> = { transfer: "transfers", store_arrival: "store notices", store_update: "store notices", doc_request: "document requests", supplier_reminder: "reminders" };
 
 function MessageView({ id, similar, onChanged, openOrder }: { id: number; similar: { id: number; status: string }[]; onChanged: () => void; openOrder: (po: number) => void }) {
   const { data: me } = useSWR<Me>("/me", fetcher);

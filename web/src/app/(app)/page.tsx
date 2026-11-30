@@ -32,6 +32,7 @@ const SUGGEST = ["What if Supplier C is 3 days late?", "Where is the most sales 
 const GROUP: Record<string, [string, string]> = {
   transfer: ["Move stock between stores", "transfers"], store_arrival: ["Delivery notices to stores", "notices"],
   store_update: ["Delivery changes to stores", "notices"], doc_request: ["Requests for confirmation documents", "requests"],
+  supplier_reminder: ["Reminders to suppliers", "reminders"],
 };
 
 function greeting() {
