@@ -1013,9 +1013,12 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
         if len(run_msgs) else {}
     last_told = lambda st: str(told.get(st) or arrival.get(st) or facts["delivery_by"])[:10]   # noqa: E731
     stores_ = [str(x) for x in lines.store_id.unique()]
-    earliest = min([last_told(st) for st in stores_] or [str(facts["delivery_by"])[:10]])
+    # compare with the dates first planned, not with later updates: a supplier who pulls a delayed date back in
+    # (12 April, then 7 April) still moves the stores, while their original date is never "new"
+    planned = lambda st: str(arrival.get(st) or facts["delivery_by"])[:10]   # noqa: E731
+    earliest = min([planned(st) for st in stores_] or [str(facts["delivery_by"])[:10]])
     if (cls["intent"] in ("confirmed", "delay", "cannot_supply") and cls["new_date"]
-            and cls["new_date"] <= earliest):
+            and cls["new_date"] <= earliest and all(last_told(st) <= earliest for st in stores_)):
         cls["new_date"] = None                    # no store is told anything later than this: not a new date
     was_confirm = cls["intent"] == "confirmed"
     if was_confirm and cls["new_date"] and cls["new_date"] > str(facts["delivery_by"])[:10]:
@@ -1089,7 +1092,12 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     cover_facts = [json.loads(store.message(i)["facts"]) for i in covers]
     cover_by = {(f_["item"], f_["to_stores"][0]): f_ for f_ in cover_facts}
     hold = set()                                  # store updates a person should look at before they go out
-    store_hold = ("Held: the supplier didn't say which stores get the units of " + ", ".join(split_guessed)
+    late_days = ((pd.Timestamp(cls["new_date"]) - pd.Timestamp(str(facts["delivery_by"])[:10])).days
+                 if cls["new_date"] else 0)
+    store_hold = (f"Held: the new date {cls['new_date']} is {late_days} days after the order's date; check it with the "
+                  "supplier before the stores are told."
+                  if late_days > FAR_DAYS else
+                  "Held: the supplier didn't say which stores get the units of " + ", ".join(split_guessed)
                   + "; I split them by which store runs out first. Check the split before the stores are told."
                   if split_guessed else
                   f"Held: the reply is about part of the order ({', '.join(sorted(named | items_named)) or 'part'}); "
@@ -1421,6 +1429,7 @@ def _cover_shortfall(run_id, parent_id, po_ref, supplier, lines, short, contacts
 
 
 _SKIPPED: set[str] = set()     # mail already looked at and left alone (Google notices, newsletters)
+FAR_DAYS = 60                  # a new delivery date further than this after the order's date is checked by a person
 AUTO_REPLY = re.compile(r"out of (the )?office|automatic reply|auto-?reply|autoreply|vacation|自动回复", re.I)
 
 

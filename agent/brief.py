@@ -140,12 +140,22 @@ def _po_reason(run_id, f) -> str:
         t = g.iloc[0]
         why = f"{t.item_id} at {t.store_id} runs out on {str(t.stockout_date)[:10]}: {money(t.lost_sales_risk)} of sales at risk."
     elif "safety_weeks" not in run_params(run_id):     # plans made before the weeks-of-supply rules
-        why = f"Keeps {len(g)} item-store positions above safety stock."
+        why = f"Keeps {len(g)} item-store position{'s' if len(g) != 1 else ''} above safety stock."
     else:
-        why = (f"Brings {len(g)} item-store positions back to {float(run_params(run_id)['safety_weeks']):g} weeks of "
+        why = (f"Brings {len(g)} item-store position{'s' if len(g) != 1 else ''} back to {float(run_params(run_id)['safety_weeks']):g} weeks of "
                "supply at delivery.")
-    off = int(g.models_disagree.fillna(False).astype(bool).sum()) if "models_disagree" in g else 0
-    return (f"Forecasts disagree on {off} of {len(g)} lines: check the numbers. " if off else "") + why
+    bad = g[g.models_disagree.fillna(False).astype(bool)] if "models_disagree" in g else g.iloc[0:0]
+    if not len(bad):
+        return why
+    # name the lines, so a person in a hurry knows where to look (the plan's weekly forecast vs the others')
+    named = [f"{r.item_id} at {r.store_id}"
+             + (f" ({float(r.weekly_forecast):.0f} vs {float(r.ref_weekly):.0f} a week)"
+                if "weekly_forecast" in bad and "ref_weekly" in bad and pd.notna(r.weekly_forecast)
+                and pd.notna(r.ref_weekly) else "")
+             for r in bad.head(3).itertuples()]
+    more = f" and {len(bad) - 3} more" if len(bad) > 3 else ""
+    return (f"Forecasts disagree on {len(bad)} of {len(g)} lines: {'; '.join(named)}{more}. Check those quantities. "
+            + why)
 
 
 TITLES = {"store_arrival": "Delivery notice to {store}", "store_update": "Delivery change for {store}",

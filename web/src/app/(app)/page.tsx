@@ -277,7 +277,7 @@ export default function HomePage() {
         <div className="max-w-[880px] mx-auto px-8">
           <form onSubmit={(e) => { e.preventDefault(); ask(q); }}
             className="rounded-2xl bg-white border border-line shadow-[0_6px_24px_rgba(16,40,28,.08)] flex items-center gap-2 pl-4 pr-2 py-2">
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this week: what-ifs, where stock is, which orders wait for suppliers…"
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this week…"
               className="flex-1 min-w-0 outline-none text-[14.5px] py-1.5 placeholder:text-mute" />
             <div className="hidden lg:flex gap-1.5 text-[12px]">
               {SUGGEST.map((t) => (
