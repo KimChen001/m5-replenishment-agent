@@ -1427,6 +1427,15 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
     f = _facts(n)
     role = str(n.get("recipient_role") or "store_team")
     who = str(f.get("store") or n.get("to_name") or n.get("to_addr") or "The recipient")
+    to_addr, to_name = n["to_addr"], n["to_name"]
+    frm = str(reply.get("from_addr") or "").strip().lower()
+    if frm and frm != str(to_addr or "").strip().lower():   # someone copied on it answered (a receiving store)
+        ct = store.run_table(int(n["run_id"]), "input_contacts")
+        hit = ct[ct.email.astype(str).str.strip().str.lower() == frm] if len(ct) and "email" in ct else ct.iloc[0:0]
+        if len(hit):                              # the answer goes back to them, under their own name
+            to_addr = str(hit.iloc[0].email)
+            to_name = str(hit.iloc[0].get("name") or to_addr)
+            who = to_name
     dep = n.get("depends_on")                     # "PO-…-SUP-A/issue" is about that order
     dep = dep if isinstance(dep, str) and dep else str(n.get("ref") or "").split("/")[0]
     po = pos_sent[pos_sent.ref == dep] if dep and len(pos_sent) else pos_sent.iloc[0:0]
@@ -1440,10 +1449,10 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
     summary = summary or f"{who} answered our notice: \u201c{body[:160]}\u201d"
     aid = _draft(int(n["run_id"]), int(n["id"]), dict(
         kind="supplier_answer", ref=f"{n['ref']}/answer", recipient_role=n.get("recipient_role") or "store_team",
-        to_addr=n["to_addr"], to_name=n["to_name"], subject=f"Re: {n['subject']}", table_html="", table_text="",
+        to_addr=to_addr, to_name=to_name, subject=f"Re: {n['subject']}", table_html="", table_text="",
         facts={"po_id": link.get("ref"), "store": who, "notice_reply": True, "check_only": True, "summary": summary,
                "question": body[:300], "notice": noun, "role": role},
-        opening=(f"Dear {n['to_name']},\n\nThank you for your reply about the {noun}.\n\n"
+        opening=(f"Dear {to_name},\n\nThank you for your reply about the {noun}.\n\n"
                  "[ANSWER: read what they wrote and write the reply here, or choose No reply needed]"),
         closing="Kind regards,\nReplenishment team"), False)
     _thread(aid, n)
