@@ -4,6 +4,7 @@
 """
 import asyncio
 import base64
+import csv
 import hashlib
 import hmac
 import io
@@ -968,9 +969,44 @@ def upload(file: UploadFile = File(...), user=Depends(current_user)):
     try:
         maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), memory=store.find_profile,
                             optional={"forecast"} if feed.info() else None)
-    except Exception as e:
-        raise HTTPException(400, f"I couldn't read this as an Excel workbook (.xlsx): {str(e)[:120]}")
+    except Exception:
+        raise HTTPException(400, _unreadable(data))
+    if _only_template_examples(data):
+        raise HTTPException(400, "This is the blank template with only its grey example rows. Replace them with "
+                                 "your own rows (one per item and store) and upload it again.")
     return {"upload_id": uid, "name": file.filename, **_mapping_json(maps)}
+
+
+def _unreadable(data: bytes) -> str:
+    """Why a file isn't a workbook, in words a planner can act on (pandas' own message names its internals)."""
+    if not data:
+        return "The file is empty."
+    if data[:4] == b"\xd0\xcf\x11\xe0":
+        return "This is an old Excel file (.xls). Open it in Excel, save it as .xlsx and upload it again."
+    if data[:2] != b"PK":
+        head = data[:2000].decode("utf-8", "ignore")
+        if head.count(",") + head.count(";") + head.count("\t") >= 3 and "\n" in head:
+            return ("This is a CSV file. The app reads one Excel workbook (.xlsx) with a sheet per table: download "
+                    "the blank template here and paste your rows into its sheets.")
+    return "This isn't an Excel workbook (.xlsx). Save the file from Excel as .xlsx and upload it again."
+
+
+_TEMPLATE: dict = {}
+
+
+def _only_template_examples(data: bytes) -> bool:
+    """True when every sheet holds nothing but the blank template's grey example row (the template uploaded as it
+    came): planning it would order from the demo supplier for one example item."""
+    try:
+        if not _TEMPLATE:
+            ex = pd.read_excel(ROOT / "data" / "dummy_data_template.xlsx", sheet_name=None, dtype=str)
+            _TEMPLATE.update({k: v for k, v in ex.items() if k != "README"})
+        got = {k: v for k, v in pd.read_excel(io.BytesIO(data), sheet_name=None, dtype=str).items() if k != "README"}
+    except Exception:
+        return False
+    if not got or set(got) - set(_TEMPLATE) or any(len(v) > 1 for v in got.values()):
+        return False
+    return all(v.fillna("").equals(_TEMPLATE[k].fillna("")) for k, v in got.items() if len(v))
 
 
 class RunReq(BaseModel):
@@ -996,8 +1032,8 @@ def run(body: RunReq, user=Depends(current_user)):
         try:
             maps = map_workbook(io.BytesIO(data), use_llm=llm.available(), overrides=body.overrides,
                                 memory=store.find_profile, optional={"forecast"} if feed.info() else None)
-        except Exception as e:
-            raise HTTPException(400, f"I couldn't read this as an Excel workbook (.xlsx): {str(e)[:120]}")
+        except Exception:
+            raise HTTPException(400, _unreadable(data))
     mj = _mapping_json(maps)
     if mj["blocked"]:
         return {"run": None, "mapping": mj}
@@ -1088,7 +1124,9 @@ def order_files_zip(po_id: int, user=Depends(current_user)):
         raise HTTPException(404, "No files on this order yet")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        lines = ["file,direction,received_or_sent,sha256,unchanged"]
+        lines = io.StringIO()                     # a file name can hold a comma: proper CSV quoting
+        out = csv.writer(lines, lineterminator="\n")
+        out.writerow(["file", "direction", "received_or_sent", "sha256", "unchanged"])
         for r in rows:
             got = files.get(r["id"])
             if not got:
@@ -1096,8 +1134,8 @@ def order_files_zip(po_id: int, user=Depends(current_user)):
             row, data = got
             name = f"{row['id']:04d}_{row['direction']}_{Path(str(row['name']).replace(chr(92), '/')).name}"
             z.writestr(name, data)
-            lines.append(f"{name},{row['direction']},{row['created_at']},{row['sha256']},{files.unchanged(row, data)}")
-        z.writestr("fingerprints.csv", "\n".join(lines))
+            out.writerow([name, row["direction"], row["created_at"], row["sha256"], files.unchanged(row, data)])
+        z.writestr("fingerprints.csv", lines.getvalue())
     ref = store.messages()
     ref = ref.loc[ref.id == po_id, "ref"]
     name = (ref.iloc[0] if len(ref) else f"order-{po_id}") + "_originals.zip"
