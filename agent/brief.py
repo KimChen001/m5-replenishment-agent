@@ -196,7 +196,7 @@ def describe(r: dict, s: dict | None = None) -> dict:
                  why=f"{f.get('summary', '')}"
                      + (" An approval by email doesn't send anything: the manager approves in the app."
                         if f.get("role") == "manager" else "")
-                     + " Nothing in the order changed: decide, then answer or choose No reply needed.")
+                     + " Nothing changes on its own: decide, then answer or choose No reply needed.")
     elif k == "supplier_answer" and f.get("check_only"):
         c.update(icon="chat", title=f"Check {f.get('supplier')}'s reply", rank=1e9,
                  why=f"They wrote: “{' '.join(str(f.get('question', '')).split())[:160]}” I couldn't read it reliably. "

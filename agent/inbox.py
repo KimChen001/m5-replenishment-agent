@@ -50,7 +50,7 @@ def fetch_imap(known: set[str], days: int = 14) -> list[dict]:
         return []
     since = (pd.Timestamp.now() - pd.Timedelta(days=days)).strftime("%d-%b-%Y")
     out = []
-    with imaplib.IMAP4_SSL(c["imap_host"]) as im:
+    with imaplib.IMAP4_SSL(c["imap_host"], timeout=30) as im:     # a stalled connection fails instead of hanging
         im.login(user, pw)
         im.select("INBOX")
         _, ids = im.search(None, f'(SINCE "{since}")')

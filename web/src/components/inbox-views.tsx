@@ -234,7 +234,7 @@ export function ReplyView({ id, openMessage, openThread, onChanged }: {
           )}
         </div>
         {!others.length && <div className="text-mute">{d.intent === "store_reply"
-          ? "Nothing changed in the order: their message waits for your answer."
+          ? "Nothing changes on its own: their message waits for your answer."
           : <>Updated the order&apos;s status; nothing else was needed.</>}</div>}
         {others.map((f) => (
           <button key={f.id} onClick={() => openMessage(f.id)} className="w-full text-left py-1 hover:text-brand-700">

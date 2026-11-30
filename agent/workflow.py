@@ -1397,8 +1397,8 @@ def _answer_to_notice(user, reply: dict, reading: dict, source: str, n: dict, po
                  "[ANSWER: read what they wrote and write the reply here, or choose No reply needed]"),
         closing="Kind regards,\nReplenishment team"), False)
     _thread(aid, n)
-    store.update_message(aid, comment=f"From {who}, answering our {noun} (not the supplier): nothing in the order "
-                                      "changed." + (by_mail or " Decide whether the order or a transfer should change, "
+    store.update_message(aid, comment=f"From {who}, answering our {noun} (not the supplier): nothing changes on its "
+                                      "own." + (by_mail or " Decide whether the order or a transfer should change, "
                                                     "then answer."))
     rid = store.add_reply(source=source, from_addr=reply.get("from_addr"), subject=reply.get("subject"),
                           body=reply.get("body"), email_message_id=reply.get("email_message_id"),

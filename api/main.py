@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -71,6 +71,30 @@ def mailbox_info() -> dict:
             "every_s": int(os.getenv("MAIL_POLL_SECONDS", "60")), **MAILBOX}
 
 
+def _background(fn, *args):
+    """Run fn in a daemon thread and await its result. The default thread pool is joined when Python exits, so a
+    mailbox check or model call in progress kept Ctrl-C from stopping the server; a daemon thread doesn't."""
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+
+    def settle(ok, value):
+        if not fut.done():
+            fut.set_result(value) if ok else fut.set_exception(value)
+
+    def run():
+        try:
+            out = (True, fn(*args))
+        except BaseException as e:                # noqa: BLE001 - handed back to the awaiting task
+            out = (False, e)
+        try:
+            loop.call_soon_threadsafe(settle, *out)
+        except RuntimeError:                      # the server already stopped
+            pass
+
+    threading.Thread(target=run, daemon=True, name=f"bg-{getattr(fn, '__name__', 'task')}").start()
+    return fut
+
+
 @asynccontextmanager
 async def lifespan(_app):
     every = int(os.getenv("MAIL_POLL_SECONDS", "60"))
@@ -80,16 +104,16 @@ async def lifespan(_app):
         while True:
             if time.time() - last_purge > 86400:
                 last_purge = time.time()
-                await asyncio.to_thread(files.purge, int(store.settings().get("keep_months") or 0))
+                await _background(files.purge, int(store.settings().get("keep_months") or 0))
             if not mailer.dry_run():
-                await asyncio.to_thread(poll_mailbox)
+                await _background(poll_mailbox)
             try:                                          # suppliers silent for a day get a reminder draft
-                await asyncio.to_thread(workflow.remind_silent_suppliers)
+                await _background(workflow.remind_silent_suppliers)
             except Exception:
                 pass
             await asyncio.sleep(max(every, 5))
     store.unstick_sending()                                       # nothing stays stuck in 'sending' after a restart
-    probe = asyncio.create_task(asyncio.to_thread(llm.probe))     # so the sidebar knows at once if the model is off
+    probe = asyncio.ensure_future(_background(llm.probe))        # so the sidebar knows at once if the model is off
     task = asyncio.create_task(loop()) if every > 0 else None       # 0 = no polling (tests)
     yield
     probe.cancel()
@@ -165,11 +189,35 @@ class Login(BaseModel):
     password: str
 
 
+_FAILS: dict[str, list[float]] = {}             # sign-in name or client address -> times of recent wrong passwords
+FAIL_LIMIT, FAIL_WINDOW, FAIL_WAIT = 5, 600, 30
+
+
+def _login_wait(keys: list[tuple[str, int]]) -> int:
+    """Seconds before the next try is allowed: after 5 wrong passwords in 10 minutes for one name (or 20 from one
+    address), each try waits 30 s after the last wrong one. It slows guessing; someone who mistypes waits half a minute."""
+    now, wait = time.time(), 0
+    for k, limit in keys:
+        ts = [t for t in _FAILS.get(k, []) if now - t < FAIL_WINDOW]
+        _FAILS[k] = ts
+        if len(ts) >= limit and now - ts[-1] < FAIL_WAIT:
+            wait = max(wait, int(FAIL_WAIT - (now - ts[-1])) + 1)
+    return wait
+
+
 @app.post("/api/login")
-def login(body: Login):
+def login(body: Login, request: Request):
+    keys = [(f"name:{body.username.strip().lower()}", FAIL_LIMIT),
+            (f"addr:{request.client.host if request.client else '-'}", FAIL_LIMIT * 4)]
+    wait = _login_wait(keys)
+    if wait:
+        raise HTTPException(429, f"Too many wrong passwords. Try again in {wait} seconds.")
     u = store.check_login(body.username.strip(), body.password)
     if not u:
+        for k, _ in keys:
+            _FAILS.setdefault(k, []).append(time.time())
         raise HTTPException(401, "Wrong email, username or password.")
+    _FAILS.pop(keys[0][0], None)
     store.log(u, "signed in")
     return {"token": make_token(u["username"]), "user": {k: u[k] for k in ("username", "display_name", "role", "email")}}
 
