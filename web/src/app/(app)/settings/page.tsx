@@ -214,7 +214,7 @@ export default function SettingsPage() {
             <Toggle on={!!s.auto_internal} disabled={ro} onChange={(v) => set("auto_internal", +v)} /></div>
         </Card>
 
-        <H tag="placeholder · the team's approval flow replaces this">Who approves what</H>
+        <H>Who approves what</H>
         <Card className="overflow-hidden text-[13.5px]">
           <div className="grid grid-cols-[1.4fr_1fr] px-5 py-2.5 bg-canvas text-[12px] text-mute font-medium"><span>When</span><span>Who approves</span></div>
           {approvals.map(([when, who, byAgent], i) => (

@@ -1776,8 +1776,15 @@ def check_mailbox(user) -> list[dict]:
     ours = {str(a).strip().lower() for a in sent.to_addr.dropna()} if len(sent) else set()
     if mailer.config()["redirect"]:
         ours.add(mailer.config()["redirect"].strip().lower())
+    # mail written before the first email we still hold went out can't answer us (after a demo reset the inbox still
+    # holds the last test's replies): with nothing sent, nothing in the inbox is a reply
+    first = pd.to_datetime(sent.sent_at, errors="coerce").min() if len(sent) else pd.NaT
     out = []
     for r in inbox.fetch_imap(store.known_reply_ids() | _SKIPPED):
+        if r.get("date") and (pd.isna(first) or pd.Timestamp(r["date"]) < first - pd.Timedelta(minutes=5)):
+            if r.get("email_message_id"):
+                _SKIPPED.add(r["email_message_id"])
+            continue
         frm = (r.get("from_addr") or "").strip().lower()
         bounce = frm.split("@")[0] in ("mailer-daemon", "postmaster") or frm == mailer.config()["user"].lower()
         auto_reply = bool(r.get("auto") or AUTO_SUBJECT.search(r.get("subject") or "")
