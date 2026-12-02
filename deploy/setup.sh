@@ -41,7 +41,12 @@ fi
 # secrets copied from the laptop
 mkdir -p "$APP/data"
 [ -f /tmp/replenish.env ] && install -m 600 /tmp/replenish.env "$APP/.env" && rm /tmp/replenish.env
-[ -f /tmp/replenish.mail.json ] && install -m 600 /tmp/replenish.mail.json "$APP/data/.mail.json" && rm /tmp/replenish.mail.json
+# the mailbox is copied only on the first install: the website can then get its own mailbox (Settings → Email),
+# and later updates keep it instead of putting the laptop's back
+if [ -f /tmp/replenish.mail.json ]; then
+  [ -f "$APP/data/.mail.json" ] || install -m 600 /tmp/replenish.mail.json "$APP/data/.mail.json"
+  rm /tmp/replenish.mail.json
+fi
 [ -f /tmp/replenish.manager ] && MANAGER_EMAIL="$(cat /tmp/replenish.manager)" && rm /tmp/replenish.manager
 if [ ! -f "$APP/deploy.env" ]; then
   printf 'APP_SECRET=%s\n' "$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n')" > "$APP/deploy.env"
