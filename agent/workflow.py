@@ -1784,9 +1784,18 @@ def check_mailbox(user) -> list[dict]:
     # mail written before the first email we still hold went out can't answer us (after a demo reset the inbox still
     # holds the last test's replies): with nothing sent, nothing in the inbox is a reply
     first = pd.to_datetime(sent.sent_at, errors="coerce").min() if len(sent) else pd.NaT
+    mine = store.our_message_ids()
     out = []
     for r in inbox.fetch_imap(store.known_reply_ids() | _SKIPPED):
         if r.get("date") and (pd.isna(first) or pd.Timestamp(r["date"]) < first - pd.Timedelta(minutes=5)):
+            if r.get("email_message_id"):
+                _SKIPPED.add(r["email_message_id"])
+            continue
+        # a reply to an email this copy never sent: another copy of the app (the website and the demo laptop share
+        # one mailbox) sent it and handles the answer. Same-day order numbers match across copies, so the PO-number
+        # fallback in inbox.match must not get the chance to claim it.
+        cited = set(re.findall(r"<[^>]+>", r.get("in_reply_to") or ""))
+        if cited and not cited & mine:
             if r.get("email_message_id"):
                 _SKIPPED.add(r["email_message_id"])
             continue

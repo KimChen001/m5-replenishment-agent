@@ -342,6 +342,13 @@ def known_reply_ids() -> set[str]:
         return {r[0] for r in c.execute("select email_message_id from replies where email_message_id is not null")}
 
 
+def our_message_ids() -> set[str]:
+    """Message-IDs of the emails this copy of the app sent and the replies it read: a thread is ours if it cites one."""
+    with conn() as c:
+        sent = {r[0] for r in c.execute("select email_message_id from messages where coalesce(email_message_id, '') != ''")}
+    return sent | known_reply_ids()
+
+
 # ---------- mapping memory ----------
 def _sig(headers) -> str:
     from .mapping import norm
