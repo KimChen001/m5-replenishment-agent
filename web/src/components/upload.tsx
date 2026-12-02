@@ -22,7 +22,7 @@ const SHEETS = [
   ["Items", "supplier, unit cost and price, case pack, minimum order, holding cost"],
   ["Suppliers", "name, email, order fee"],
   ["Contacts", "store teams, line manager, merchandising"],
-  ["Transport", "optional: cost per unit from each supplier to each store, and between stores"],
+  ["Transport", "cost per unit from each supplier to each store, and between stores (store-to-store moves need it)"],
 ];
 
 const METHOD: Record<string, string> = {

@@ -204,7 +204,7 @@ export default function HomePage() {
                 className="block w-full pt-1 text-12 font-medium text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:text-ink">Download the blank template</button>
             </div>
           )}
-          {ready && data.inputs && <SheetCard inputs={data.inputs} models={data.forecast?.models ?? 1} used={data.forecast?.used || MODEL} />}
+          {ready && data.inputs && <SheetCard inputs={data.inputs} used={data.forecast?.used || MODEL} />}
           {ready && plan && <StoreRows plan={plan} />}
         </Column>
 
@@ -333,10 +333,10 @@ const storeCount = (p?: Plan) => (p ? new Set(p.positions.map((x) => x.store_id)
 const itemCount = (p?: Plan) => (p ? new Set(p.positions.map((x) => x.item_id)).size : 0);
 
 /** Column 1: the sheets the Excel held; suppliers, costs and contacts all come from here. */
-function SheetCard({ inputs, models, used }: { inputs: NonNullable<AgentHome["inputs"]>; models: number; used: string }) {
+function SheetCard({ inputs, used }: { inputs: NonNullable<AgentHome["inputs"]>; used: string }) {
   const rows: [string, string][] = [
     ["Stock count", `${fmt.n0(inputs.inventory)} rows`],
-    ["Forecast", models > 1 ? `${models} models, uses ${used}` : used],
+    ["Forecast", /^xgboost/i.test(used) ? "XGBoost, daily for the next 28 days" : `${used}, daily for the next 28 days`],
     ["Items", `${fmt.n0(inputs.items)} items: supplier, price, minimum order`],
     ["Suppliers", `${fmt.n0(inputs.suppliers)} suppliers: email, order fee, freight`],
     ["Transport", `${fmt.n0(inputs.transport)} routes and costs`],

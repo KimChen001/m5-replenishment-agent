@@ -1,6 +1,6 @@
 """The data contract: the tables and fields the agent reads after an Excel upload.
 
-Data prep fills these tables (one sheet each; transport is optional). Column and sheet names in the
+Data prep fills these tables (one sheet each, all required: store-to-store moves need the transport costs). Column and sheet names in the
 uploaded workbook may differ; agent.mapping matches them to the names below.
 """
 from dataclasses import dataclass
@@ -107,7 +107,7 @@ TABLES: dict[str, list[Field]] = {
                "per unit", "rate", "运费", "单位运费")),
     ],
 }
-OPTIONAL_TABLES = {"transport"}
+OPTIONAL_TABLES: set[str] = set()   # transport is required: store-to-store moves need its costs
 
 SHEET_SYNONYMS = {
     "inventory": ("inventory", "stock", "on hand", "stock on hand", "库存"),
