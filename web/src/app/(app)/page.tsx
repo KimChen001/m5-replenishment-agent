@@ -13,7 +13,7 @@ import { Button, fmt, plural, rich } from "@/components/ui";
 import { approveOne, download, fetcher, post, type AgentHome, type Alerts, type ChatReply, type Me, type StockAlert } from "@/lib/api";
 
 // Home is the agent's logic laid out as four columns, left to right:
-//   1 your stock count -> 2 what will run out -> 3 the fix (moves, orders) -> 4 the emails waiting for you.
+//   1 your stock count -> 2 what will run out -> 3 the replenishment plan (moves, orders) -> 4 pending approval.
 // Empty before the first upload; during a run each column lights up in turn; then each fills with the plan.
 
 const MODEL = "XGBoost M3";   // the team's Project 1 forecast; the run names the model it used
@@ -21,7 +21,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // milliseconds per step while the request is in flight; the last step waits for the answer
 const STEP_MS = [1800, 2400, 2400];
 const WORKING = ["Reading your Excel…", "Counting days of stock…", "Finding the cheapest fix…", "Writing the emails…"];
-const COLS = ["Your stock count", "Will run out", "The fix", "Your approval"];
+const COLS = ["Your stock count", "Will run out", "Replenishment plan", "Pending approval"];
 
 type Plan = {
   positions: { item_id: string; store_id: string; status: string }[];
@@ -211,14 +211,14 @@ export default function HomePage() {
         {/* 2 what will run out */}
         <Column busy={running} n={2} state={state(1)} title={COLS[1]}
           big={ready ? fmt.n0(groups.CRITICAL.length) : undefined} unit={ready ? runOutWhen(data, groups.CRITICAL) : ""}
-          line={ready ? (groups.REORDER.length ? `${plural(groups.REORDER.length, "more is", "more are")} getting low` : "Nothing else is getting low") : undefined}
+          line={ready ? (groups.REORDER.length ? `${plural(groups.REORDER.length, "more is", "more are")} getting low (below ${al?.safety_days ?? 42} days of supply)` : "Nothing else is getting low") : undefined}
           idle={empty ? `The agent forecasts each item’s daily sales with ${MODEL} and counts how many days the stock lasts.` : `Forecasting with ${MODEL}, day by day, for every item at every store.`}>
           {ready && (
             <div>
               {groups.CRITICAL.map((a) => <AlertRow key={keyOf(a)} a={a} on={sheet && selA === a} onClick={() => select(a)} />)}
               {groups.REORDER.length > 0 && (
                 <>
-                  <p className="px-4 pt-4 pb-2 text-12 font-medium text-ink-3">Getting low · {fmt.n0(groups.REORDER.length)}</p>
+                  <p className="px-4 pt-4 pb-2 text-12 font-medium text-ink-3">Getting low (below {al?.safety_days ?? 42} days of supply) · {fmt.n0(groups.REORDER.length)}</p>
                   {(lowAll ? groups.REORDER : groups.REORDER.slice(0, 4)).map((a) => <AlertRow key={keyOf(a)} a={a} on={sheet && selA === a} onClick={() => select(a)} />)}
                   {!lowAll && groups.REORDER.length > 4 && (
                     <button onClick={() => setLowAll(true)} className="w-full px-4 py-3 text-left text-12 font-medium text-ink-2 hover:bg-subtle hover:text-ink">
@@ -233,7 +233,8 @@ export default function HomePage() {
 
         {/* 3 the fix */}
         <Column busy={running} n={3} state={state(2)} title={COLS[2]}
-          big={ready ? fmt.n0((p?.transfers ?? 0) + (p?.orders ?? 0)) : undefined} unit="fixes planned"
+          big={ready ? fmt.n0((p?.transfers ?? 0) + (p?.orders ?? 0)) : undefined}
+          unit={(p?.transfers ?? 0) + (p?.orders ?? 0) === 1 ? "replenishment plan proposed" : "replenishment plans proposed"}
           line={ready ? `${plural(p?.transfers ?? 0, "store move")} · ${plural(p?.orders ?? 0, "supplier order")}` : undefined}
           idle={empty ? "First it moves stock from stores that have plenty; what is still missing is ordered from the supplier." : "Comparing store moves with supplier orders, item by item."}
           foot={ready && p?.transfer_saving ? <p className="text-12 text-ink-3">Moving instead of buying saves <b className="font-semibold text-ink">{p.transfer_saving}</b>.</p> : null}>
@@ -242,8 +243,9 @@ export default function HomePage() {
 
         {/* 4 your approval */}
         <Column busy={running} n={4} state={step != null ? state(3) : empty ? "todo" : (o?.needs ?? 0) > 0 ? "now" : "done"} title={COLS[3]}
-          big={ready ? fmt.n0(o?.needs ?? 0) : undefined} unit={mgr ? "wait for your sign-off" : "emails wait for you"}
-          line={ready ? (mgr ? "Each one is sent once you sign it off." : "Nothing is sent until you approve.") : undefined}
+          big={ready ? fmt.n0(todo ? todo.items.length : o?.needs ?? 0) : undefined}
+          unit={mgr ? "emails for your sign-off" : "emails for your review"}
+          line={ready ? pendingMoney(todo?.items ?? []) : undefined}
           idle={empty ? "Every order and store move becomes an email. You read it and approve; only then is it sent." : "Writing an email for each order and store move, and checking every number."}
           foot={ready ? (
             <Link href="/inbox" className="flex items-center justify-center gap-2 h-9 rounded-ctl bg-[#3f7a5e] text-white text-14 font-medium shadow-ctl hover:bg-[#356a51]">
@@ -500,6 +502,15 @@ function suggestions(crit: StockAlert[], plan?: Plan) {
   const po = plan?.purchase_orders[0];
   if (po) out.push(`What if ${po.supplier_name.replace(/ \(demo\)$/, "")} delivers 3 days late?`);
   return out;
+}
+
+/** Pillar 4's subtitle: how much money the emails waiting for review commit. */
+function pendingMoney(items: Todo[]) {
+  const usd = (v?: string) => Number(String(v ?? "").replace(/[$,]/g, "")) || 0;
+  const orders = items.filter((t) => t.kind === "supplier_po").reduce((a, t) => a + usd(t.value), 0);
+  const moves = items.filter((t) => t.kind === "transfer").reduce((a, t) => a + usd(t.value), 0);
+  const parts = [orders > 0 ? `${fmt.usd(orders)} in supplier orders` : "", moves > 0 ? `${fmt.usd(moves)} in transport` : ""].filter(Boolean);
+  return parts.length ? `${parts.join(" · ")}. Nothing is sent until approved.` : "Nothing is sent until approved.";
 }
 
 const sepTitle = (s?: string) => (s ?? "").replace(/\b(\d{4,})\b/g, (m) => Number(m).toLocaleString("en-US"));
