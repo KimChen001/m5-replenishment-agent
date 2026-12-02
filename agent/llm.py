@@ -88,6 +88,16 @@ def chat_tools(messages: list[dict], tools: list[dict]):
     return resp.choices[0].message
 
 
+def chat_text(messages: list[dict]) -> str:
+    """One plain answer, no tools (the chat before any plan exists)."""
+    try:
+        resp = _client().chat.completions.create(model=model_name(), temperature=0, messages=messages)
+    except Exception as e:
+        _note_failure(e)
+        raise
+    return (resp.choices[0].message.content or "").strip()
+
+
 def chat_json(system: str, user: str) -> dict:
     """One call that must return a JSON object; raises on failure so callers can fall back."""
     try:

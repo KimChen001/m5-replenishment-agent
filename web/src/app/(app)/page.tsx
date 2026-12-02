@@ -255,7 +255,7 @@ export default function HomePage() {
         </Column>
       </div>
 
-      {ready && me?.llm && <div className="shrink-0 px-8 max-md:px-4"><AskBar onAsk={ask} busy={chatBusy} chips={!turns.length} suggest={suggestions(groups.CRITICAL, plan)} /></div>}
+      {(ready || empty) && me?.llm && <div className="shrink-0 px-8 max-md:px-4"><AskBar onAsk={ask} busy={chatBusy} chips={!turns.length} suggest={empty ? FIRST_QUESTIONS : suggestions(groups.CRITICAL, plan)} /></div>}
 
       {/* details and chat: a drawer from the right, only when asked for */}
       <div onClick={() => setSheet(false)} aria-hidden="true"
@@ -494,6 +494,9 @@ function TodoRows({ items, onDone }: { items: Todo[]; onDone: () => void }) {
 }
 
 /** Questions about this plan's own items and suppliers. */
+/** Before the first upload the chat explains the app. */
+const FIRST_QUESTIONS = ["What does Replenish do?", "What goes in the Excel?", "Who approves the emails?"];
+
 function suggestions(crit: StockAlert[], plan?: Plan) {
   const out: string[] = [];
   const a = crit[0];

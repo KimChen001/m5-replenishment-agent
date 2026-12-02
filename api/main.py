@@ -438,10 +438,11 @@ def agent_chat(body: ChatReq, user=Depends(current_user)):
     """The chat agent calls tools to answer and proposes actions; it never acts without a person's confirmation."""
     if not llm.available():
         return {"answer": OFF_TEXT, "steps": [], "tables": [], "proposals": []}
-    if latest_run() is None:
-        return {"answer": "There's no plan yet. Upload a stock count and I'll take it from there.",
-                "steps": [], "tables": [], "proposals": []}
     try:
+        if latest_run() is None:                   # before the first upload: how the app works, no stock numbers
+            out = chat_agent.guide(body.messages, user, store.settings())
+            store.log(user, "asked the agent", detail=str(body.messages[-1].get("content", ""))[:200])
+            return clean(out)
         out = chat_agent.run(body.messages, user)
     except Exception:
         return {"answer": (f"{OFF_TEXT}" if not llm.available() else
