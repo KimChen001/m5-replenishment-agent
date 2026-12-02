@@ -8,6 +8,7 @@ from functools import lru_cache
 import pandas as pd
 
 from agent import forecasts, store
+from agent.schema import rule_days
 
 ORDER = {"CRITICAL": 0, "REORDER": 1, "NO DATA": 2, "OVERSTOCK": 3, "OK": 4}   # an unplanned row is never hidden at the end
 STATES = {"CA": "California", "TX": "Texas", "WI": "Wisconsin"}
@@ -191,8 +192,8 @@ def forecast(rid) -> dict:
     off = []
     if "models_disagree" in pos:
         d = pos[pos.models_disagree.fillna(False).astype(bool)]
-        off = [{"item_id": r.item_id, "store_id": r.store_id, "status": r.status, "plan_weekly": round(float(r.weekly_forecast), 1),
-                "others_weekly": round(float(r.ref_weekly), 1)} for r in d.itertuples()]
+        off = [{"item_id": r.item_id, "store_id": r.store_id, "status": r.status, "plan_daily": round(float(r.avg_daily_forecast), 2),
+                "others_daily": round(float(r.ref_weekly) / 7, 2)} for r in d.itertuples()]
     return {"used": fx.get("used"), "why": fx.get("why"), "source": fx.get("source"), "setting": store.settings().get("forecast_model", "auto"),
             "models": sc.to_dict("records") if len(sc) else [], "disagree": off, "snapshot": str(run.snapshot_date)[:10]}
 
@@ -229,7 +230,7 @@ def stores(rid) -> dict:
                     "transfers_in": int(tr[tr.to_store == sid].units.sum()) if len(tr) else 0,
                     "transfers_out": int(tr[tr.from_store == sid].units.sum()) if len(tr) else 0,
                     "critical_items": short.item_id.head(5).tolist()})
-    return {"stores": out, "overstock_weeks": run["params"].get("overstock_weeks", 26), "price_basis": basis,
+    return {"stores": out, "overstock_days": rule_days(run["params"])[1], "price_basis": basis,
             "sales_days": _window_days(s, 28) if s is not None else None}
 
 

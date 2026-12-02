@@ -223,13 +223,16 @@ export default function InboxPage() {
     }
     if (i.kind === "supplier_po") {
       const dis = i.why.match(/Forecasts disagree on ([^:]+):/);
-      const b = i.why.match(/Brings (\d+) item-store positions? back to (\d+) weeks/);
+      // "Brings 3 item-store positions back to 42 days of stock" (older plans said "... back to 6 weeks of supply")
+      const b = i.why.match(/Brings (\d+) item-store positions? back to (\d+(?:\.\d+)?) (days|weeks)/);
+      const days = b ? (b[3] === "weeks" ? Number(b[2]) * 7 : Number(b[2])) : null;
       const by = delivery(i);
+      const lead = dis ? <span className="text-warn-ink font-medium"><Flag className="inline size-3 mr-1 align-[-1px] text-warn" strokeWidth={2} />Forecasts disagree on {dis[1]}</span>
+        : b ? `${b[1]} ${b[1] === "1" ? "position" : "positions"} back to ${days} days of stock` : null;
       return (
         <>
-          {dis ? <span className="text-warn-ink font-medium"><Flag className="inline size-3 mr-1 align-[-1px] text-warn" strokeWidth={2} />Forecasts disagree on {dis[1]}</span>
-            : b ? `${b[1]} ${b[1] === "1" ? "position" : "positions"} back to ${b[2]} weeks of supply` : null}
-          {by && <><span className="mx-2 text-ink-4" aria-hidden="true">·</span>delivery by {fmt.day(by)}</>}
+          {lead}
+          {by && <>{lead && <span className="mx-2 text-ink-4" aria-hidden="true">·</span>}delivery by {fmt.day(by)}</>}
         </>
       );
     }

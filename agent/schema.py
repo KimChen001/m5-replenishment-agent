@@ -121,8 +121,8 @@ SHEET_SYNONYMS = {
 
 # Planning parameters (not uploaded; set in the app)
 DEFAULTS = {
-    "safety_weeks": 6,          # safety stock, in weeks of supply: reorder when stock at delivery falls below it
-    "overstock_weeks": 26,      # above this many weeks of supply = overstock; such stock can move to other stores
+    "safety_days": 42,          # safety stock, in days of stock: reorder when stock at delivery falls below it
+    "overstock_days": 182,      # above this many days of stock = overstock; such stock can move to other stores
     "holding_rate": 0.25,       # yearly holding cost as a share of unit cost, when the workbook gives none (EOQ)
     "forecast_model": "auto",   # which forecast the plan uses: "auto" = lowest backtest error, or a model's name
     "horizon_days": 28,         # forecast horizon from Project 1
@@ -140,3 +140,23 @@ DEFAULTS = {
     "ask_document_over": 500,    # ... on orders above this many dollars
     "demo_switch": 0,            # demo: one-click switch between the demo accounts, no password (off on a shared server)
 }
+
+
+def rule_days(params: dict | None) -> tuple[float, float]:
+    """(safety_days, overstock_days) a plan or the settings use. Plans saved before the unit was days hold
+    safety_weeks / overstock_weeks (a week is 7 days); a setting that is missing takes the default."""
+    p = params or {}
+
+    def days(key, *weeks_keys):
+        if p.get(key) is not None:
+            return float(p[key])
+        for w in weeks_keys:
+            if p.get(w) is not None:
+                return float(p[w]) * 7
+        return float(DEFAULTS[key])
+    return days("safety_days", "safety_weeks"), days("overstock_days", "overstock_weeks", "healthy_weeks")
+
+
+def has_stock_rules(params: dict | None) -> bool:
+    """True for plans made with the safety-stock and overstock rules (in days, or in weeks before that)."""
+    return any(k in (params or {}) for k in ("safety_days", "safety_weeks"))

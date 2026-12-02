@@ -2,14 +2,14 @@
 Deterministic on purpose: every number in a report or an email comes from here.
 
 For each item and store:
-  1. weekly demand = average daily forecast over the next 28 days x 7;
-     weeks of supply (WOS) = units / weekly demand;
+  1. daily demand = average daily forecast over the next 28 days;
+     days of stock = units / daily demand (every lead time is in days, so the rules are too);
   2. project stock day by day (on hand + deliveries already on order - forecast; a shelf cannot go
      below zero, so sales it cannot cover are lost) to the day an order placed today would arrive,
      using the lead time for this item at this store;
-  3. CRITICAL if the shelf empties before that delivery; REORDER if the projected WOS at delivery is
-     below the safety stock (6 weeks); OVERSTOCK if stock on hand and on order is above 26 weeks;
-     otherwise healthy, no action;
+  3. CRITICAL if the shelf empties before that delivery; REORDER if the stock at delivery is below the
+     safety stock (42 days of stock = 42 x daily demand); OVERSTOCK if stock on hand and on order is above
+     the overstock line (182 days of stock); otherwise healthy, no action;
   4. close the gap back to safety stock in whichever way costs less per unit:
        a. move stock from another store (the team's board, 2026-11-30): a store holding more than a
           fixed number of days of stock (10 by default, Settings) can give the rest,
@@ -27,17 +27,18 @@ For each item and store:
   5. group order lines into one purchase order per supplier.
 
 Days of stock (DOS) = stock on hand / average daily forecast of the next 28 days, as in the drawing.
+Outputs: days_of_supply (on hand), days_of_cover (on hand + on order) and days_at_delivery (the stock when an
+order placed today would arrive), each divided by the average daily forecast.
 
-Changes to the drawing: WOS divides by weekly demand (dividing by daily demand gives days), stock
-already on order counts, an order is never smaller than the gap back to safety stock, and the order
-fee in EOQ is shared by the lines of one purchase order.
+Changes to the drawing: stock already on order counts, an order is never smaller than the gap back to
+safety stock, and the order fee in EOQ is shared by the lines of one purchase order.
 """
 from math import ceil, floor
 
 import numpy as np
 import pandas as pd
 
-from .schema import DEFAULTS
+from .schema import DEFAULTS, rule_days
 
 NEEDS = ("CRITICAL", "REORDER")
 
@@ -85,7 +86,8 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     routes = _routes(tables.get("transport"))
     stores = set(inv.store_id.astype(str))
     store_routes = {k: v for k, v in routes.items() if k[0] in stores}
-    safety_w, over_w, rate = float(p["safety_weeks"]), float(p["overstock_weeks"]), float(p["holding_rate"])
+    safety_d, over_d = rule_days(params)            # days of stock (plans saved in weeks convert: 1 week = 7 days)
+    rate = float(p["holding_rate"])
     keep_days = float(p.get("transfer_keep_days", 10))
 
     snap = pd.Timestamp(pd.to_datetime(inv["snapshot_date"]).max()) if "snapshot_date" in inv \
@@ -126,7 +128,6 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             continue
         avg = float(np.nanmean(raw))
         daily = np.where(np.isfinite(raw), raw, avg)  # days without a forecast take the average of the days with one
-        week = avg * 7
         lt = _f(r.get("lead_time_days"), np.nan)
         lt = lt if lt > 0 else _f(it.get("lead_time_days"), 7.0)
         on_hand, on_order = _f(r.on_hand), _f(r.get("on_order"))
@@ -148,10 +149,10 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
             left, short = max(end[-1] - extra, 0.0), float(lost.sum()) + max(extra - end[-1], 0.0)
             if len(days) <= idx <= n:
                 left += on_order
-        safety, over_line = safety_w * week, over_w * week
+        safety, over_line = safety_d * avg, over_d * avg
         position = on_hand + on_order
         gap = max(0.0, safety - left)
-        if week <= 0:
+        if avg <= 0:
             status = "OVERSTOCK" if position > 0 else "OK"   # no demand expected: all of it is spare
         elif short > 1e-6:
             status = "CRITICAL"
@@ -171,14 +172,14 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
         rows.append({
             "item_id": r.item_id, "store_id": r.store_id, "supplier_id": sid, "status": status,
             "on_hand": on_hand, "on_order": on_order, "avg_daily_forecast": round(avg, 2),
-            "weekly_forecast": round(week, 2),
+            "weekly_forecast": round(avg * 7, 2),        # only for comparing forecasts (agent.forecasts.annotate)
             "days_of_supply": round(on_hand / avg, 1) if avg > 0 else np.inf,
-            "weeks_of_supply": round(position / week, 1) if week > 0 else np.inf,
-            "weeks_at_delivery": round(left / week, 1) if week > 0 else np.inf,
+            "days_of_cover": round(position / avg, 1) if avg > 0 else np.inf,
+            "days_at_delivery": round(left / avg, 1) if avg > 0 else np.inf,
             "stock_at_delivery": round(left, 1),
             "open_after_delivery": float(on_order) if on_order and idx > n else 0.0,   # on order, lands later
-            "safety_stock": round(safety, 1), "lead_time_days": lt,
-            "stockout_date": first(lost > 1e-6), "below_safety_date": first(end < safety) if week > 0 else pd.NaT,
+            "safety_stock": round(safety, 1), "overstock_line": over_line, "lead_time_days": lt,
+            "stockout_date": first(lost > 1e-6), "below_safety_date": first(end < safety) if avg > 0 else pd.NaT,
             "need_units": round(gap, 1) if status in NEEDS else 0.0,
             "excess_units": float(floor(max(0.0, position - over_line))) if status == "OVERSTOCK" else 0.0,
             # what this store could give another one: the stock on its shelf above the fixed line
@@ -273,7 +274,7 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     ok["eoq"] = np.where((ok.holding_cost > 0) & (ok.order_cost_share > 0) & (d > 0),
                          np.sqrt(2 * d * ok.order_cost_share / ok.holding_cost.where(ok.holding_cost > 0, 1)), 0.0).round(1)
     # EOQ never fills a store past the overstock line (MOQ still may: that is flagged)
-    room = (over_w * ok.weekly_forecast - ok.stock_at_delivery - ok.open_after_delivery - ok.transfer_in).clip(lower=0)
+    room = (ok.overstock_line - ok.stock_at_delivery - ok.open_after_delivery - ok.transfer_in).clip(lower=0)
     ok["eoq_capped"] = ok.eoq > room
     ok["eoq"] = np.minimum(ok.eoq, room).round(1)
 
@@ -289,9 +290,9 @@ def plan(tables: dict[str, pd.DataFrame], params: dict | None = None) -> dict[st
     q = ok.apply(qty, axis=1, result_type="expand")
     ok["order_units"], ok["order_basis"] = q[0].astype(int), q[1]
     ok["order_value"] = (ok.order_units * ok.unit_cost).round(2)
-    over_units = over_w * ok.weekly_forecast
     ok["moq_overstock"] = (ok.order_units > 0) & (ok.stock_at_delivery + ok.open_after_delivery + ok.transfer_in
-                                                  + ok.order_units > over_units)
+                                                  + ok.order_units > ok.overstock_line)
+    ok["overstock_line"] = ok.overstock_line.round(1)          # exact until here, shown to one decimal like safety stock
     rest = (ok.need_units - ok.transfer_in).clip(lower=0)
     ok["moq_note"] = np.where((ok.order_units > 0) & (ok.moq > 3 * rest) & (ok.order_basis == "MOQ"),
                               "MOQ " + ok.moq.astype(str) + " units vs need " + rest.round(0).astype(int).astype(str), "")

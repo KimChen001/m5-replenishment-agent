@@ -240,7 +240,7 @@ function EmailTable({ html, steps }: { html: string; steps: PlanStep[] }) {
                       i === 0 && step && "shadow-[inset_2px_0_0_var(--color-warn)]")}>
                       {LEFT.has(t.head[i]) ? <span className="code">{v}</span> : v}
                       {step && i === iItem && (
-                        <span title={`Forecasts disagree: ${step.per_week} vs ${step.others_week} a week`} className="inline-flex align-[-2px] ml-2 text-warn">
+                        <span title={`Forecasts disagree: ${step.per_day} vs ${step.others_day} a day`} className="inline-flex align-[-2px] ml-2 text-warn">
                           <Flag className="size-3.5" strokeWidth={2} aria-label="Forecasts disagree" />
                         </span>
                       )}

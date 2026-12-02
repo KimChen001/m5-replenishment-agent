@@ -31,7 +31,7 @@ def _params(rid) -> dict:
 
 
 def _pos(rid) -> pd.DataFrame:
-    return store.run_table(rid, "positions")
+    return brief.cols_days(store.run_table(rid, "positions"))      # plans saved in weeks read in days
 
 
 def _d(x):
@@ -54,10 +54,12 @@ def plan_overview(run_id=None) -> dict:
     run = store.runs().set_index("id").loc[rid]
     fc = (json.loads(run.summary or "{}") if isinstance(run.get("summary"), str) else {}).get("forecast") or {}
     rp = brief.run_params(rid)
-    rules = (f" Rules: reorder when stock at delivery is below {float(rp.get('safety_weeks', 6)):g} weeks of supply; "
-             f"overstock above {float(rp.get('overstock_weeks', 26)):g} weeks; an order line is the largest of EOQ, the "
+    sd, od = brief.run_days(rid)
+    rules = (f" Rules (days of stock = units / average daily forecast): reorder when stock at delivery is below {sd:g} "
+             f"days of stock; overstock above {od:g} days; an order line is the largest of EOQ, the "
              "supplier's minimum (MOQ) and the gap to safety stock, rounded up to whole cases, unless a transfer from a "
-             f"store above the overstock line covers it more cheaply; orders over ${float(rp.get('approval_threshold', 1000)):,.0f} "
+             f"store with more than {brief.keep_days(rid):g} days of stock covers it more cheaply; orders over "
+             f"${float(rp.get('approval_threshold', 1000)):,.0f} "
              "need the line manager" + (f"; orders up to ${float(rp.get('auto_po_limit', 0)):,.0f} go out on their own"
                                         if rp.get("auto_enabled", 1) and float(rp.get("auto_po_limit", 0) or 0) > 0 else "")
              + ".")
@@ -69,7 +71,7 @@ def plan_overview(run_id=None) -> dict:
                        + _replay(run, sm),
             "run": rid, "status_counts": pos.status.value_counts().to_dict(),
             "table": _table("By store", ["Store", "Run out first", "Sales at risk after transfers",
-                                         f"Above {float(brief.run_params(rid).get('overstock_weeks', 26)):g} weeks"],
+                                         f"Above {od:g} days"],
                             [[r.store_id, int(r.critical), f"${r.risk:,.0f}", f"${r.excess:,.0f}"] for r in by_store.itertuples()])}
 
 
@@ -99,14 +101,14 @@ def _replay(run, sm) -> str:
 
 def _order_math(r, rid) -> str:
     """How the plan set this line, step by step, from the plan's own numbers."""
-    rp = brief.run_params(rid)
+    sd = brief.run_days(rid)[0]
     f = lambda x, n=0: f"{float(x):,.{n}f}" if pd.notna(x) else "?"   # noqa: E731
     rest = max(0.0, float(r.need_units or 0) - float(r.transfer_in or 0))
     out = [f"{r.item_id} at {r.store_id}, supplier {r.supplier_id}: {f(r.on_hand)} on hand + {f(r.on_order)} on order; "
-           f"forecast {f(r.weekly_forecast)} a week ({f(r.avg_daily_forecast, 1)} a day).",
+           f"forecast {f(r.avg_daily_forecast, 2)} a day.",
            f"Lead time {f(r.lead_time_days)} days, so stock when a new delivery can arrive is {f(r.stock_at_delivery)} units "
-           f"({f(r.weeks_at_delivery, 1)} weeks)" + (f"; it runs out on {_d(r.stockout_date)}" if _d(r.stockout_date) else "") + ".",
-           f"Safety stock is {float(rp.get('safety_weeks', 6)):g} weeks = {f(r.safety_stock)} units, so the gap is "
+           f"({f(r.days_at_delivery, 1)} days of stock)" + (f"; it runs out on {_d(r.stockout_date)}" if _d(r.stockout_date) else "") + ".",
+           f"Safety stock is {sd:g} days x {f(r.avg_daily_forecast, 2)} a day = {f(r.safety_stock)} units, so the gap is "
            f"{f(r.need_units)} units" + (f"; a transfer brings {f(r.transfer_in)} of them, leaving {f(rest)}"
                                          if float(r.transfer_in or 0) > 0 else "") + "."]
     if int(r.order_units or 0) > 0:
@@ -150,7 +152,7 @@ def find_positions(status=None, store_id=None, item_id=None, sort_by="sales_at_r
                                           "Moved in", "Ordered", "Sales at risk $"], rows)}
 
 
-def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_weeks=None, store_id=None,
+def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_days=None, store_id=None,
             run_id=None) -> dict:
     """Re-run the plan on a copy of the run's inputs with one change; nothing is saved or sent."""
     rid = _run(run_id)
@@ -175,11 +177,11 @@ def what_if(supplier_id=None, extra_lead_days=0, demand_change_pct=0, safety_wee
         m = t["forecast"].store_id == store_id.upper() if store_id else slice(None)
         t["forecast"].loc[m, "forecast_units"] *= 1 + float(demand_change_pct) / 100
         changes.append(f"demand {float(demand_change_pct):+g}%" + (f" in {store_id}" if store_id else ""))
-    if safety_weeks:
-        params["safety_weeks"] = float(safety_weeks)
-        changes.append(f"safety stock {float(safety_weeks):g} weeks")
+    if safety_days:
+        params["safety_days"] = float(safety_days)
+        changes.append(f"safety stock {float(safety_days):g} days")
     if not changes:
-        return {"summary": "Say what to change: a supplier delay, a demand change or the safety-stock weeks."}
+        return {"summary": "Say what to change: a supplier delay, a demand change or the safety stock in days."}
     risk = lambda d: d.assign(lost_sales_risk=d.get("risk_after_transfers", d.lost_sales_risk))   # as on Home  # noqa: E731
     base = risk(_pos(rid)).set_index(["item_id", "store_id"])
     new = risk(make_plan(t, params)["positions"]).set_index(["item_id", "store_id"])
@@ -392,11 +394,11 @@ REGISTRY = {
                    "description": "CRITICAL = runs out before any delivery can arrive"},
         "store_id": {"type": "string", "description": "e.g. CA_3"}, "item_id": {"type": "string"},
         "sort_by": {"type": "string", "enum": list(SORTS)}, "limit": {"type": "integer"}}),
-    "what_if": (what_if, "Re-plan on a copy with one change (supplier delay, demand change, safety-stock weeks) and "
+    "what_if": (what_if, "Re-plan on a copy with one change (supplier delay, demand change, safety stock in days) and "
                          "compare with the current plan. Nothing is saved.", {
         "supplier_id": {"type": "string", "description": "a supplier ID from the items sheet"},
         "extra_lead_days": {"type": "integer"}, "demand_change_pct": {"type": "number"},
-        "safety_weeks": {"type": "number", "description": "safety stock in weeks of supply, e.g. 4 or 8"},
+        "safety_days": {"type": "number", "description": "safety stock in days of stock, e.g. 28 or 56"},
         "store_id": {"type": "string"}}),
     "find_spare_stock": (find_spare_stock, "Which stores have spare stock of an item; with to_store, only the "
                                            "stores that have a transport route to it.", {

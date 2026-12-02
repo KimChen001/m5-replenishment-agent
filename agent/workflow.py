@@ -25,6 +25,7 @@ from . import brief
 from .brief import needs_mgr
 from .engine import _routes, plan as make_plan
 from .llm import model_name as llm_name
+from .schema import rule_days
 
 CAN = {
     "run": {"operator", "admin"},
@@ -142,7 +143,7 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
         trace.log(rid, "stock", "project_stock", f"{len(pos)} item-store positions projected day by day over "
                   f"{params.get('horizon_days', 28)} days with the forecast, to the day a new order would arrive")
         trace.log(rid, "stock", "classify", f"{summary['critical']} run out before delivery, {summary['reorder']} below "
-                  f"{params.get('safety_weeks', 6):g} weeks at delivery, "
+                  f"{rule_days(params)[0]:g} days of stock at delivery, "
                   f"{summary['ok']} healthy, {summary['overstock']} overstocked, {summary['no_data']} without forecast")
         tr = out["transfers"]
         trace.log(rid, "planner", "plan_transfers", f"{tr.from_store.nunique() if len(tr) else 0} stores send "
@@ -154,7 +155,7 @@ def _run_agent(user, source_name: str, tables: dict[str, pd.DataFrame], params: 
                   f"in whole cases; {int(po_.needs_manager_approval.sum()) if len(po_) else 0} over the approval limit")
         ov = out["overstock"]
         if len(ov):
-            trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {params.get('overstock_weeks', 26):g} weeks "
+            trace.log(rid, "planner", "flag_overstock", f"{len(ov)} positions above {rule_days(params)[1]:g} days of stock "
                       f"after transfers, ${float(ov.excess_value.sum()):,.0f} at cost")
 
         with trace.timed() as t_build:

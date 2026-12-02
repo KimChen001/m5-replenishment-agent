@@ -70,8 +70,8 @@ def build(out: Path, data: dict[str, pd.DataFrame] | None = None, title: str = "
         lines += [(a, TEXT) for a in about] + [("", TEXT)]
     lines += [("How to fill it", BOLD)] + [(f"{i}. {s}", TEXT) for i, s in enumerate(steps, 1)]
     lines += [("", TEXT), ("Set in the app, not in this file (Settings, Planning)", BOLD),
-              (f"Safety stock {DEFAULTS['safety_weeks']} weeks of supply; overstock above {DEFAULTS['overstock_weeks']} "
-               f"weeks; holding cost {DEFAULTS['holding_rate']:.0%} of unit cost a year when items.holding_cost is blank.",
+              (f"Safety stock {DEFAULTS['safety_days']} days of stock; overstock above {DEFAULTS['overstock_days']} "
+               f"days; holding cost {DEFAULTS['holding_rate']:.0%} of unit cost a year when items.holding_cost is blank.",
                TEXT), ("", TEXT), ("Columns", BOLD)]
     for text, font in lines:
         rd.append([text])

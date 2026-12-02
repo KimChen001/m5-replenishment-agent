@@ -14,7 +14,7 @@ supplier-to-store lane and for store-to-store moves inside a state, and contacts
 made on 2016-03-31 (d_1889) for the next 28 days, plus their forecasts for the 6 four-week windows before it with
 the sales that actually happened (actual_units), so the app can backtest each model and build its two baselines.
 The first model picks the items. Prices come from M5; stock, costs, suppliers and contacts are invented, and stock
-is spread so that every path the agent handles shows up: run-outs before delivery, below 6 weeks, healthy,
+is spread so that every path the agent handles shows up: run-outs before delivery, below 42 days, healthy,
 overstock, a transfer that beats buying, a route where buying beats moving, a minimum order above the need, and
 purchase orders below the auto-send limit, between the limits and above the line manager's threshold.
 
@@ -114,7 +114,7 @@ it.loc[it.supplier_id == "SUP-D", "moq"] = it.loc[it.supplier_id == "SUP-D", "ca
 it["lead_time_days"] = it.supplier_id.map(lead)
 it["holding_cost"] = (it.unit_cost * it.supplier_id.map(hold_rate)).round(3)
 
-# stock per item and store, in days of supply: run out (1-3), below 6 weeks (12-35), healthy (50-160), overstock (200-320)
+# stock per item and store, in days of stock: run out (1-3), below 42 days (12-35), healthy (50-160), overstock (200-320)
 avg = fc0.groupby(["item_id", "store_id"]).forecast_units.mean().reset_index()
 avg["supplier_id"] = avg.item_id.map(supplier_of)
 scenario = rng.choice(["out", "low", "healthy", "over"], size=len(avg), p=[0.08, 0.22, 0.45, 0.25])

@@ -1,8 +1,8 @@
 scenario,pass,detail
 Runs out before a new order can arrive,True,"status CRITICAL, runs out 2016-04-01 (2 units, 5 a day, 3-day lead time)"
-Below 6 weeks of supply when a new order would arrive,True,"status REORDER, 0.6 weeks at delivery (30 - 6 days x 3 = 12 units / 21 a week)"
-"Between 6 and 26 weeks: healthy, no action",True,"status OK, 21.4 weeks"
-More than 26 weeks of supply: overstock,True,"status OVERSTOCK, excess 136.0 (500 - 26 x 14)"
+Below 42 days of stock when a new order would arrive,True,"status REORDER, 4.0 days of stock at delivery (30 - 6 days x 3 = 12 units / 3 a day)"
+"Between 42 and 182 days: healthy, no action",True,"status OK, 150.0 days of stock"
+More than 182 days of stock: overstock,True,"status OVERSTOCK, excess 136.0 (500 - 182 days x 2 a day)"
 EOQ sets the order when it is the largest,True,"gap 340.0, EOQ 764.2 = sqrt(2 x 3650 x $40 / $0.50), order 765"
 MOQ sets the order when it is the largest,True,"gap 42.0, EOQ 17.1, MOQ 48, order 48"
 Never orders less than the gap back to safety stock,True,"gap 840.0, EOQ 76.4, order 840"
@@ -17,8 +17,8 @@ A delivery due tomorrow prevents a stock-out,True,status REORDER
 Stock on order with no arrival date counts by the time a new order would land,True,stock at delivery 112.0 (20 - 4 days x 2 + 100 on order)
 "A store gives only stock on its shelf, above the 10-day line",True,"S1: 400 on hand + 300 on order, 1 a day; can give 390.0 (400 - 10 days x 1)"
 A store that gives an item does not also receive it in the same plan (no loop),True,"S3 (30 units, 1 a day) gives its 20 above 10 days to S1, then gets nothing from S2; transfers [{'from_store': 'S3', 'to_store': 'S1', 'units': 20.0}]"
-EOQ never fills a store past 26 weeks of supply,True,"EOQ capped at 182.0 (26 weeks = 182 units), order 182"
-Missing forecast days are not counted as zero demand,True,"14 of 28 days given at 3 a day: average 3.0, weekly 21.0"
+EOQ never fills a store past 182 days of stock,True,"EOQ capped at 182.0 (182 days x 1 a day = 182 units), order 182"
+Missing forecast days are not counted as zero demand,True,14 of 28 days given at 3 a day: average 3.0 a day
 A store's own lead time overrides the item's,True,"status CRITICAL, lead time 10.0 days (item says 3)"
 "No forecast: reported, not guessed",True,status NO DATA
 Baseline: the sale on the same weekday 4 weeks earlier,True,"forecast for 2016-04-01 = 4.0, sale 28 days earlier = 4.0"
@@ -27,6 +27,6 @@ A forecast chosen in Settings overrides the backtest,True,used Bad (chosen in Se
 A model named in Settings but missing from the file is said so,True,"used Good: Settings asks for V6, which isn't in this file; lowest error in the backtest: WA"
 An uploaded forecast with no backtest still beats the baselines,True,used Good: not backtested: the file has no past forecasts with actual sales for it
 A forecast sheet with several models is never summed,True,the engine refuses until one model is picked
-Forecasts far apart are flagged on the position,True,plan 70.0/wk vs others 33.2/wk
+Forecasts far apart are flagged on the position,True,plan 10.0/day vs others 4.7/day
 "PO below the $1,000 threshold skips the line manager",True,"total $919.90, needs approval False"
 "PO above the $1,000 threshold needs the line manager",True,"total $1,176.10, needs approval True"

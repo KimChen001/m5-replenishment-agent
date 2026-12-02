@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from agent import brief, store
+from agent.schema import rule_days
 from agent.engine import _simulate
 from agent.workflow import base_ref
 
@@ -137,7 +138,7 @@ def alerts(rid: int) -> dict:
     names = _names(rid)
     po_of = {str(r.supplier_id): str(r.po_id) for r in pos_.itertuples()} if len(pos_) else {}
     tag = f"{snap:%Y%m%d}"
-    over_days = round(_num(params.get("overstock_weeks"), 26) * 7)
+    safety_days, over_days = rule_days(params)          # plans saved in weeks convert (a week is 7 days)
     counts = {k: int((pos.status == s).sum()) for k, s in
               (("run_out", "CRITICAL"), ("below_safety", "REORDER"), ("healthy", "OK"), ("overstock", "OVERSTOCK"),
                ("no_data", "NO DATA"))} if len(pos) else {}
@@ -148,7 +149,7 @@ def alerts(rid: int) -> dict:
         when, exact = _runs_out(r, snap)
         below = pd.to_datetime(r.get("below_safety_date"), errors="coerce")
         if status == "OVERSTOCK":
-            alarm = f"{item} at {st} has {dos:,.0f} days of stock, above the {over_days}-day overstock line."
+            alarm = f"{item} at {st} has {dos:,.0f} days of stock, above the {over_days:g}-day overstock line."
         elif when is not None:
             alarm = f"{item} at {st} will run out {'on' if exact else 'around'} {day(when)}."
         else:
@@ -190,8 +191,8 @@ def alerts(rid: int) -> dict:
     rank = {"CRITICAL": 0, "REORDER": 1, "OVERSTOCK": 2}
     out.sort(key=lambda a: (rank[a["status"]], a["runs_out"] or "9999", -a["risk"]) if a["status"] != "OVERSTOCK"
              else (2, "", -(a["dos"] or 0)))
-    return {"run": rid, "snapshot": str(snap.date()), "keep_days": keep, "safety_days": round(_num(params.get("safety_weeks"), 6) * 7),
-            "counts": counts, "alerts": out}
+    return {"run": rid, "snapshot": str(snap.date()), "keep_days": keep, "safety_days": safety_days,
+            "overstock_days": over_days, "counts": counts, "alerts": out}
 
 
 def detail(rid: int, item: str, st: str) -> dict | None:
@@ -275,35 +276,33 @@ def detail(rid: int, item: str, st: str) -> dict | None:
     # the forecast: which model, why, what it says for this item and store, and what the store sold lately
     fsum = json.loads(run.summary or "{}").get("forecast") or {}
     used = fsum.get("used") or ""
-    weeks_ahead = [round(float(np.sum(daily[i:i + 7])), 1) for i in range(0, min(horizon, 28), 7)]
     past = store.run_table(rid, "input_forecast")
-    sold, demand = [], []
+    demand = []
     if len(past) and "actual_units" in past:
         a = past[(past.item_id.astype(str) == item) & (past.store_id.astype(str) == st)]
         a = a.assign(date=pd.to_datetime(a.date)).dropna(subset=["actual_units"]).drop_duplicates("date")
         a = a[a.date <= snap].sort_values("date").tail(28)
-        if len(a) == 28:
-            sold = [round(float(a.actual_units.iloc[i:i + 7].sum()), 1) for i in range(0, 28, 7)]
         demand = [{"date": str(x.date.date()), "sold": round(float(x.actual_units), 1)} for x in a.itertuples()]
     sc = store.run_table(rid, "model_scores")
     scores = [{"model": str(x.model), "wape": None if pd.isna(x.wape) else round(float(x.wape), 3), "weeks": _num(x.weeks),
                "kind": str(x.kind), "used": bool(x.used)} for x in sc.itertuples()] if len(sc) else []
-    fw = store.run_table(rid, "forecast_weekly")
-    others = [{"model": str(x.model), "weekly": round(float(x.weekly), 1)} for x in
+    fw = store.run_table(rid, "forecast_weekly")        # each model's average demand over the horizon (x 7)
+    others = [{"model": str(x.model), "daily": round(float(x.weekly) / 7, 2)} for x in
               fw[(fw.item_id.astype(str) == item) & (fw.store_id.astype(str) == st)].itertuples() if str(x.model) != used] if len(fw) else []
     demand += [{"date": c["date"], "forecast": c["forecast"]} for c in chart]
-    forecast = {"used": used, "about": about(used), "demand": demand, "why": fsum.get("why") or "", "weekly": round(avg * 7, 1),
-                "weeks_ahead": weeks_ahead, "sold_weeks": sold, "scores": scores, "others": others}
+    forecast = {"used": used, "about": about(used), "demand": demand, "why": fsum.get("why") or "", "daily": round(avg, 2),
+                "days": horizon, "scores": scores, "others": others}
     when, exact = _runs_out(r, snap)
-    over_units = _num(params.get("overstock_weeks"), 26) * 7 * avg
+    safety_days, over_days = rule_days(params)          # plans saved in weeks convert (a week is 7 days)
+    over_units = _num(r.get("overstock_line"), over_days * avg)
     return {"item": item, "store": st, "status": r["status"], "snapshot": str(snap.date()), "keep_days": keep,
-            "forecast": forecast, "safety_weeks": _num(params.get("safety_weeks"), 6),
-            "overstock_weeks": _num(params.get("overstock_weeks"), 26), "over_units": round(over_units, 1),
+            "forecast": forecast, "safety_days": safety_days,
+            "overstock_days": over_days, "over_units": round(over_units, 1),
             "stock_at_delivery": _num(r.get("stock_at_delivery")), "gap": round(_num(r.get("need_units")), 1),
             "moved_out": _num(r.get("moved_out")), "excess_left": _num(r.get("excess_after_transfers")),
             "on_hand": on_hand, "on_order": on_order, "avg_daily": avg,
             "dos": None if not np.isfinite(_num(r.get("days_of_supply"), np.inf)) else round(_num(r["days_of_supply"]), 1),
-            "safety_days": round(_num(params.get("safety_weeks"), 6) * 7), "safety_units": _num(r.get("safety_stock")),
+            "safety_units": _num(r.get("safety_stock")),
             "lead_time": lt, "runs_out": None if when is None else str(when.date()), "exact": exact,
             "below_safety": None if pd.isna(pd.to_datetime(r.get("below_safety_date"), errors="coerce"))
             else str(pd.to_datetime(r["below_safety_date"]).date()),

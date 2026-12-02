@@ -1319,8 +1319,8 @@ class Rules(BaseModel):
     auto_store_notices: int | None = None
     auto_internal: int | None = None
     auto_po_limit: float | None = None
-    safety_weeks: float | None = None
-    overstock_weeks: float | None = None
+    safety_days: float | None = None
+    overstock_days: float | None = None
     transfer_keep_days: float | None = None
     holding_rate: float | None = None
     forecast_model: str | None = None
@@ -1348,13 +1348,13 @@ def put_rules(body: Rules, user=Depends(current_user)):
     workflow.require(user, "admin")
     changed = {k: v for k, v in body.model_dump().items() if v is not None}
     cur = {**store.settings(), **changed}
-    bounds = {"safety_weeks": (1, 26), "overstock_weeks": (2, 104), "transfer_keep_days": (0, 365), "holding_rate": (0.01, 1), "auto_po_limit": (0, 1e7),
+    bounds = {"safety_days": (7, 182), "overstock_days": (14, 728), "transfer_keep_days": (0, 365), "holding_rate": (0.01, 1), "auto_po_limit": (0, 1e7),
               "approval_threshold": (1, 1e7), "keep_months": (1, 120), "ask_document_over": (0, 1e7)}
     for k, (lo, hi) in bounds.items():
         if k in changed and not (isinstance(changed[k], (int, float)) and lo <= float(changed[k]) <= hi):
             raise HTTPException(400, f"{k.replace('_', ' ')} must be between {lo:g} and {hi:g}.")
-    if float(cur["overstock_weeks"]) <= float(cur["safety_weeks"]):
-        raise HTTPException(400, "The overstock line must be above the safety stock (in weeks of supply).")
+    if float(cur["overstock_days"]) <= float(cur["safety_days"]):
+        raise HTTPException(400, "The overstock line must be above the safety stock (in days of stock).")
     for k, v in changed.items():
         store.save_setting(k, v)
     store.log(user, "changed rules", detail=json.dumps(changed))

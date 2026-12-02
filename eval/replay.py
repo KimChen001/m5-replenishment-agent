@@ -102,7 +102,7 @@ def main():
              f"forecasts in the file: {', '.join(m for m in fx.scores.model if m not in forecasts.BASELINES)}), stock "
              f"count of {snap.date()}. Each plan is run day by day on the sales that really happened (M5); a sale the "
              "shelf cannot cover is lost. Orders arrive after their lead time, transfers the next day. Rules: "
-             f"{DEFAULTS['safety_weeks']:g} weeks safety stock, {DEFAULTS['overstock_weeks']:g} weeks overstock, EOQ. "
+             f"safety stock {DEFAULTS['safety_days']:g} days of stock, overstock above {DEFAULTS['overstock_days']:g} days, EOQ. "
              "This is a business replay, not a forecast-accuracy table.", "",
              "| Plan | Sales lost (units) | Sales lost ($) | Ordered ($) | Transport ($) | Stock left on Apr 28 (at cost) |",
              "|---|---:|---:|---:|---:|---:|"]

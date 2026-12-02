@@ -4,6 +4,7 @@ Sub-agents: intake (read and match the workbook), stock (project stock day by da
 orders), writer (draft and word the emails, number check), policy (the admin's rules: send or ask a person),
 reply (read supplier replies, re-plan), chat (tool calls made while answering a person).
 """
+import re
 import time
 from contextlib import contextmanager
 
@@ -39,9 +40,17 @@ def timed():
         t["ms"] = int((time.perf_counter() - start) * 1000)
 
 
+# runs planned before the unit was days logged "57 below 6 weeks at delivery" / "61 positions above 26 weeks after
+# transfers": the same lines in days of stock (a week is 7 days)
+_WEEKS = re.compile(r"\b(below|above) (\d+(?:\.\d+)?) weeks (at delivery|after transfers)")
+
+
 def events(run_id: int) -> pd.DataFrame:
     with store.conn() as c:
-        return pd.read_sql("select * from trace where run_id=? order by id", c, params=[run_id])
+        ev = pd.read_sql("select * from trace where run_id=? order by id", c, params=[run_id])
+    ev["detail"] = ev.detail.map(lambda t: _WEEKS.sub(lambda m: f"{m[1]} {float(m[2]) * 7:g} days of stock {m[3]}", t)
+                                 if isinstance(t, str) else t)
+    return ev
 
 
 def pipeline(run_id: int) -> dict:

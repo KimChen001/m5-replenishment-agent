@@ -8,7 +8,7 @@ import { Button, Spinner } from "@/components/ui";
 import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 
 type Settings = {
-  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; safety_weeks: number; overstock_weeks: number; transfer_keep_days?: number;
+  auto_enabled: number; auto_store_notices: number; auto_internal: number; auto_po_limit: number; safety_days: number; overstock_days: number; transfer_keep_days?: number;
   holding_rate: number; forecast_model: string; approval_threshold: number; keep_months: number; read_attachments: number; ask_for_document: number;
   ask_document_over: number; demo_switch?: number;
 };
@@ -259,17 +259,17 @@ export default function SettingsPage() {
 
           <Section title="Planning" help="How the agent sizes orders and moves.">
             {!planning ? (
-              <Row title={<span className="text-ink-2">Safety stock {s.safety_weeks} weeks · overstock above {s.overstock_weeks} weeks · stores give stock above {s.transfer_keep_days ?? 10} days · order size by EOQ ·
+              <Row title={<span className="text-ink-2">Safety stock {s.safety_days} days · overstock above {s.overstock_days} days · stores give stock above {s.transfer_keep_days ?? 10} days · order size by EOQ ·
                 forecast: {s.forecast_model && s.forecast_model !== "auto" ? s.forecast_model : `best in backtest${fc?.used ? ` (${fc.used})` : ""}`}</span>}
                 control={<Button onClick={() => setPlanning(true)}>{ro ? "Details" : "Change"}</Button>} />
             ) : (
               <>
-                <Row title={<>Reorder when stock at delivery falls below<Num value={s.safety_weeks} suffix="weeks" disabled={ro} label="Safety stock in weeks" onChange={(v) => set("safety_weeks", v)} />of supply</>}
-                  help="Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts. The order is the largest of EOQ (the cheapest order size given the order fee and holding cost), the minimum order and the amount short of safety stock, in whole cases." />
-                <Row title={<>Call it overstock above<Num value={s.overstock_weeks} suffix="weeks" disabled={ro} label="Overstock line in weeks" onChange={(v) => set("overstock_weeks", v)} />of supply</>}
+                <Row title={<>Reorder when stock at delivery falls below<Num value={s.safety_days} suffix="days" disabled={ro} label="Safety stock in days" onChange={(v) => set("safety_days", v)} />of stock</>}
+                  help="Days of stock = units ÷ average daily forecast over the next 28 days, the same unit as every lead time. Stock on order counts. The order is the largest of EOQ (the cheapest order size given the order fee and holding cost), the minimum order and the amount short of safety stock, in whole cases." />
+                <Row title={<>Call it overstock above<Num value={s.overstock_days} suffix="days" disabled={ro} label="Overstock line in days" onChange={(v) => set("overstock_days", v)} />of stock</>}
                   help="Overstock goes to merchandising in the overstock plan (discount, promotion or other stores)." />
                 <Row title={<>A store can give another store its stock above<Num value={s.transfer_keep_days ?? 10} suffix="days" disabled={ro} label="Days a store keeps" onChange={(v) => set("transfer_keep_days", v)} />of stock</>}
-                  help="When a store is short, the agent looks at the other stores first, then the supplier. Days of stock = units on the shelf ÷ average daily forecast over the next 4 weeks; a store gives (days of stock − this line) × daily forecast, and only when moving costs less than buying. The line is fixed, so stores never feed each other in a loop: a store does not give and receive in the same plan, and one that gives is reordered on the next stock count if it needs to be." />
+                  help="When a store is short, the agent looks at the other stores first, then the supplier. Days of stock = units on the shelf ÷ average daily forecast over the next 28 days; a store gives (days of stock − this line) × daily forecast, and only when moving costs less than buying. The line is fixed, so stores never feed each other in a loop: a store does not give and receive in the same plan, and one that gives is reordered on the next stock count if it needs to be." />
                 <Row title={<>Plan with
                   <select value={s.forecast_model || "auto"} disabled={ro} onChange={(e) => set("forecast_model", e.target.value)} aria-label="Forecast the plan uses"
                     className="mx-1 h-7 px-2 rounded-ctl bg-surface ring-1 ring-inset ring-line-strong text-14 font-medium outline-none focus:ring-ink align-middle max-w-full">

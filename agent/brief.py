@@ -9,6 +9,7 @@ from functools import lru_cache
 import pandas as pd
 
 from . import store
+from .schema import has_stock_rules, rule_days
 
 
 def money(x) -> str:
@@ -123,9 +124,27 @@ def keep_days(run_id: int) -> float:
     return float(run_params(run_id).get("transfer_keep_days", 10))
 
 
-def _over_weeks(run_id: int) -> float:
-    p = run_params(run_id)
-    return float(p.get("overstock_weeks", p.get("healthy_weeks", 26)))
+def run_days(run_id: int) -> tuple[float, float]:
+    """(safety_days, overstock_days) a plan was made with; plans saved in weeks convert (a week is 7 days)."""
+    return rule_days(run_params(run_id))
+
+
+def _over_days(f: dict, run_id: int) -> float:
+    """The overstock line an overstock email was written with: days, or weeks x 7 in emails written before."""
+    if f.get("days") is not None:
+        return float(f["days"])
+    if f.get("weeks") is not None:
+        return float(f["weeks"]) * 7
+    return run_days(run_id)[1]
+
+
+def cols_days(df: pd.DataFrame) -> pd.DataFrame:
+    """Plans saved before the days unit have weeks_of_supply / weeks_at_delivery: the same numbers in days."""
+    if "days_of_cover" not in df and "weeks_of_supply" in df:
+        df = df.assign(days_of_cover=df.weeks_of_supply * 7)
+    if "days_at_delivery" not in df and "weeks_at_delivery" in df:
+        df = df.assign(days_at_delivery=df.weeks_at_delivery * 7)
+    return df
 
 
 def plan_po(po: pd.DataFrame, ref) -> pd.Series:
@@ -144,19 +163,18 @@ def _po_reason(run_id, f) -> str:
     if len(g) and g.iloc[0].lost_sales_risk > 0:
         t = g.iloc[0]
         why = f"{t.item_id} at {t.store_id} runs out on {str(t.stockout_date)[:10]}: {money(t.lost_sales_risk)} of sales at risk."
-    elif "safety_weeks" not in run_params(run_id):     # plans made before the weeks-of-supply rules
+    elif not has_stock_rules(run_params(run_id)):     # plans made before the safety-stock rules
         why = f"Keeps {len(g)} item-store position{'s' if len(g) != 1 else ''} above safety stock."
     else:
-        why = (f"Brings {len(g)} item-store position{'s' if len(g) != 1 else ''} back to {float(run_params(run_id)['safety_weeks']):g} weeks of "
-               "supply at delivery.")
+        why = (f"Brings {len(g)} item-store position{'s' if len(g) != 1 else ''} back to {run_days(run_id)[0]:g} days of "
+               "stock at delivery.")
     bad = g[g.models_disagree.fillna(False).astype(bool)] if "models_disagree" in g else g.iloc[0:0]
     if not len(bad):
         return why
-    # name the lines, so a person in a hurry knows where to look (the plan's weekly forecast vs the others')
+    # name the lines, so a person in a hurry knows where to look (the plan's daily forecast vs the others')
     named = [f"{r.item_id} at {r.store_id}"
-             + (f" ({float(r.weekly_forecast):.0f} vs {float(r.ref_weekly):.0f} a week)"
-                if "weekly_forecast" in bad and "ref_weekly" in bad and pd.notna(r.weekly_forecast)
-                and pd.notna(r.ref_weekly) else "")
+             + (f" ({float(r.avg_daily_forecast):.1f} vs {float(r.ref_weekly) / 7:.1f} a day)"
+                if "ref_weekly" in bad and pd.notna(r.avg_daily_forecast) and pd.notna(r.ref_weekly) else "")
              for r in bad.head(3).itertuples()]
     more = f" and {len(bad) - 3} more" if len(bad) > 3 else ""
     return (f"Forecasts disagree on {len(bad)} of {len(g)} lines: {'; '.join(named)}{more}. Check those quantities. "
@@ -195,7 +213,7 @@ def describe(r: dict, s: dict | None = None) -> dict:
     elif k == "overstock_plan":
         c.update(icon="package", title=f"Ask merchandising to clear {f.get('rows')} overstocked positions",
                  value=money(f.get("excess_value", 0)), rank=float(f.get("excess_value", 0)) / 10,
-                 why=f"Stock above {float(f.get('weeks') or 26):g} weeks of supply ties up this much at cost.")
+                 why=f"Positions above {_over_days(f, int(r['run_id'])):g} days of stock tie up this much at cost.")
     elif k == "supplier_answer" and f.get("notice_reply"):
         c.update(icon="chat", title=f"{f.get('store')} replied to the {f.get('notice') or 'delivery notice'}", rank=1e9,
                  why=f"{f.get('summary', '')}"
@@ -284,11 +302,13 @@ def explain(mid: int) -> dict:
     """Why the agent drafted this message, step by step from the plan's own numbers."""
     m = store.message(mid)
     f, k, rid = _f(m), m["kind"], int(m["run_id"])
-    pos = store.run_table(rid, "positions")
+    pos = cols_days(store.run_table(rid, "positions"))
+    sd = run_days(rid)[0]
+    rules = has_stock_rules(run_params(rid))
     steps = []
     if k == "supplier_po":
         po = store.run_table(rid, "purchase_orders")
-        lines = store.run_table(rid, "order_lines")
+        lines = cols_days(store.run_table(rid, "order_lines"))
         sid = po.loc[plan_po(po, f.get("po_id")), "supplier_id"]
         g = lines[lines.supplier_id == sid.iloc[0]] if len(sid) else lines.iloc[0:0]
         total = len(g)
@@ -296,13 +316,13 @@ def explain(mid: int) -> dict:
             g_ = lambda c, d=None: getattr(t, c, d)
             steps.append({"item": t.item_id, "store": t.store_id, "on_hand": int(t.on_hand), "on_order": int(t.on_order),
                           "per_day": round(float(t.avg_daily_forecast), 1),
-                          "per_week": _num(g_("weekly_forecast"), 1),
                           "days_left": round(float(t.days_of_supply), 1) if pd.notna(t.days_of_supply) else None,
-                          "weeks_now": _num(g_("weeks_of_supply"), 1), "weeks_at_delivery": _num(g_("weeks_at_delivery"), 1),
-                          "safety_weeks": float(run_params(rid).get("safety_weeks", 6)),
+                          "days_now": _num(g_("days_of_cover"), 1), "days_at_delivery": _num(g_("days_at_delivery"), 1),
+                          "safety_days": sd if rules else None,
                           "lead_time": int(t.lead_time_days), "safety_stock": round(float(t.safety_stock), 1),
                           "gap": _num(g_("need_units"), 0), "eoq": _num(g_("eoq"), 0), "moq": int(t.moq),
-                          "others_week": _num(g_("ref_weekly"), 1), "disagree": bool(g_("models_disagree") or False),
+                          "others_day": _num(g_("ref_weekly") / 7, 1) if pd.notna(g_("ref_weekly")) else None,
+                          "disagree": bool(g_("models_disagree") or False),
                           "basis": g_("order_basis") or "",
                           "transfer_in": int(t.transfer_in), "order": int(t.order_units),
                           "risk": round(float(t.lost_sales_risk), 2), "note": t.moq_note if isinstance(t.moq_note, str) else ""})
@@ -317,31 +337,29 @@ def explain(mid: int) -> dict:
             src = pos[(pos.item_id == t.item_id) & (pos.store_id == f.get("from_store"))]
             dst = pos[(pos.item_id == t.item_id) & (pos.store_id == t.to_store)]
             col = lambda d, c: _num(d[c].iloc[0], 1) if len(d) and c in d else None
+            first = lambda *v: next((x for x in v if x is not None), None)
             steps.append({"item": t.item_id, "from": f.get("from_store"), "to": t.to_store, "units": int(t.units),
-                          "from_weeks": col(src, "weeks_of_supply") or (round(float(src.days_of_supply.iloc[0]) / 7, 1) if len(src) else None),
-                          "to_days": round(float(dst.days_of_supply.iloc[0]), 1) if len(dst) else None,
-                          "to_weeks": col(dst, "weeks_at_delivery"),
+                          "from_days": first(col(src, "days_of_cover"), col(src, "days_of_supply")),
+                          "to_days": first(col(dst, "days_at_delivery"), col(dst, "days_of_supply")),
                           "transport_cost": _num(getattr(t, "transport_cost", None), 2),
                           "buy_cost": _num(getattr(t, "buy_cost", None), 2)})
     elif k == "overstock_plan":
-        ov = store.run_table(rid, "overstock").sort_values("excess_value", ascending=False)
+        ov = cols_days(store.run_table(rid, "overstock")).sort_values("excess_value", ascending=False)
         total, ov = len(ov), ov.head(SHOW)
         steps = [{"item": t.item_id, "store": t.store_id,
-                  "weeks": _num(getattr(t, "weeks_of_supply", None), 1) or round(float(t.days_of_supply) / 7, 1),
+                  "days": _num(getattr(t, "days_of_cover", None), 1) or round(float(t.days_of_supply), 1),
                   "excess": int(t.excess_after_transfers), "value": round(float(t.excess_value), 2)} for t in ov.itertuples()]
     else:
         total = 0
-    rp = run_params(rid)
-    sw, ow = rp.get("safety_weeks"), rp.get("overstock_weeks")
     rule = None
-    if sw is not None:                                   # plans made with the weeks-of-supply rules
-        rule = {"supplier_po": f"Reorder when stock at delivery is below {float(sw):g} weeks of supply. Order the largest "
-                               f"of three, rounded up to whole cases: Gap, the units short of {float(sw):g} weeks; EOQ, "
+    if rules:                                            # plans made with the safety-stock rules (days, or weeks before)
+        rule = {"supplier_po": f"Reorder when stock at delivery is below {sd:g} days of stock. Order the largest "
+                               f"of three, rounded up to whole cases: Gap, the units short of {sd:g} days; EOQ, "
                                "the cheapest batch for the order fee and the cost of holding stock; Min, the supplier's "
                                "minimum order.",
-                "transfer": f"Stores above {float(ow):g} weeks of supply send stock to stores below {float(sw):g} weeks, "
-                            "when transport costs less than buying.",
-                "overstock_plan": f"Stock above {float(ow):g} weeks of supply after transfers, at cost."}.get(k)
+                "transfer": f"Stores with more than {keep_days(rid):g} days of stock send the rest to stores below "
+                            f"{sd:g} days of stock at delivery, when transport costs less than buying.",
+                "overstock_plan": f"Positions above {_over_days(f, rid):g} days of stock after transfers, valued at cost."}.get(k)
     return {"kind": k, "steps": steps, "facts": f, "rule": rule, "more": max(0, total - len(steps))}
 
 
@@ -389,8 +407,8 @@ def noticed(run_id: int) -> list[dict]:
     ov = m[m.kind == "overstock_plan"] if len(m) else m
     if len(ov):
         f = _f(ov.iloc[0].to_dict())
-        out.append({"icon": "package-up", "text": f"{f.get('rows')} positions hold more than {f.get('weeks')} weeks "
-                                                  f"of supply ({money(f.get('excess_value', 0))} at cost).",
+        out.append({"icon": "package-up", "text": f"{f.get('rows')} positions hold more than {_over_days(f, run_id):g} days "
+                                                  f"of stock ({money(f.get('excess_value', 0))} at cost).",
                     "done": "Drafted a plan for merchandising."})
     lines = store.run_table(run_id, "order_lines")
     moq = lines[lines.moq_note.fillna("").astype(str).str.len() > 0] if "moq_note" in lines else lines.iloc[0:0]

@@ -210,7 +210,8 @@ def tiny(on_hand, daily, lt=3, moq=1, case=1, on_order=0, eta=None, items=None, 
 
 def eval_engine():
     say("## 2. Replenishment logic", "", "Small hand-checked scenarios with a known right answer. Rules: safety stock "
-        "6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, "
+        "42 days of stock at delivery (days of stock = units / average daily forecast), overstock above 182 days, "
+        "order max(EOQ, MOQ, gap) in whole cases, "
         "move stock from another store above 10 days of stock (the team's fixed line) when that is cheaper than buying.", "")
     checks = []
     def check(name, cond, detail):
@@ -219,13 +220,13 @@ def eval_engine():
     check("Runs out before a new order can arrive", p.status == "CRITICAL" and str(p.stockout_date)[:10] == "2016-04-01",
           f"status {p.status}, runs out {str(p.stockout_date)[:10]} (2 units, 5 a day, 3-day lead time)")
     p = plan(tiny(30, 3.0, lt=7))["positions"].iloc[0]
-    check("Below 6 weeks of supply when a new order would arrive", p.status == "REORDER" and p.weeks_at_delivery == 0.6,
-          f"status {p.status}, {p.weeks_at_delivery} weeks at delivery (30 - 6 days x 3 = 12 units / 21 a week)")
+    check("Below 42 days of stock when a new order would arrive", p.status == "REORDER" and p.days_at_delivery == 4.0,
+          f"status {p.status}, {p.days_at_delivery} days of stock at delivery (30 - 6 days x 3 = 12 units / 3 a day)")
     p = plan(tiny(300, 2.0))["positions"].iloc[0]
-    check("Between 6 and 26 weeks: healthy, no action", p.status == "OK", f"status {p.status}, {p.weeks_of_supply} weeks")
+    check("Between 42 and 182 days: healthy, no action", p.status == "OK", f"status {p.status}, {p.days_of_cover} days of stock")
     p = plan(tiny(500, 2.0))["positions"].iloc[0]
-    check("More than 26 weeks of supply: overstock", p.status == "OVERSTOCK" and p.excess_units == 500 - 26 * 14,
-          f"status {p.status}, excess {p.excess_units} (500 - 26 x 14)")
+    check("More than 182 days of stock: overstock", p.status == "OVERSTOCK" and p.excess_units == 500 - 182 * 2,
+          f"status {p.status}, excess {p.excess_units} (500 - 182 days x 2 a day)")
     l = plan(tiny(100, 10.0, lt=3))["order_lines"].iloc[0]
     check("EOQ sets the order when it is the largest", l.order_basis == "EOQ" and l.order_units == 765,
           f"gap {l.need_units}, EOQ {l.eoq} = sqrt(2 x 3650 x $40 / $0.50), order {l.order_units}")
@@ -280,13 +281,13 @@ def eval_engine():
           f"S3 (30 units, 1 a day) gives its 20 above 10 days to S1, then gets nothing from S2; transfers "
           f"{tr[['from_store', 'to_store', 'units']].to_dict('records')}")
     l = plan(tiny(0, 1.0, lt=3))["order_lines"].iloc[0]
-    check("EOQ never fills a store past 26 weeks of supply", l.order_units <= 26 * 7 + 1 and l.order_basis == "EOQ",
-          f"EOQ capped at {l.eoq} (26 weeks = 182 units), order {l.order_units}")
+    check("EOQ never fills a store past 182 days of stock", l.order_units <= 182 * 1 + 1 and l.order_basis == "EOQ",
+          f"EOQ capped at {l.eoq} (182 days x 1 a day = 182 units), order {l.order_units}")
     t = tiny(30, 3.0, lt=7)
     t["forecast"] = t["forecast"].iloc[:14]
     p = plan(t)["positions"].iloc[0]
     check("Missing forecast days are not counted as zero demand", p.avg_daily_forecast == 3.0 and p.forecast_days == 14,
-          f"14 of 28 days given at 3 a day: average {p.avg_daily_forecast}, weekly {p.weekly_forecast}")
+          f"14 of 28 days given at 3 a day: average {p.avg_daily_forecast} a day")
     p = plan(tiny(25, 3.0, lt=3, inv_lt=10))["positions"].iloc[0]
     check("A store's own lead time overrides the item's", p.status == "CRITICAL" and p.lead_time_days == 10,
           f"status {p.status}, lead time {p.lead_time_days} days (item says 3)")
@@ -333,7 +334,7 @@ def eval_engine():
     t["forecast"] = fx2.plan_rows.assign(item_id="A")
     pos = forecasts.annotate(plan(t)["positions"], fx2)
     check("Forecasts far apart are flagged on the position", bool(pos.models_disagree.iloc[0]),
-          f"plan {pos.weekly_forecast.iloc[0]}/wk vs others {pos.ref_weekly.iloc[0]}/wk")
+          f"plan {pos.avg_daily_forecast.iloc[0]:.1f}/day vs others {pos.ref_weekly.iloc[0] / 7:.1f}/day")
     for daily, want in ((3.0, False), (5.0, True)):
         po = plan(tiny(0, daily, lt=7, case=1), {"approval_threshold": 1000})["purchase_orders"].iloc[0]
         check(f"PO {'above' if want else 'below'} the $1,000 threshold {'needs' if want else 'skips'} the line manager",

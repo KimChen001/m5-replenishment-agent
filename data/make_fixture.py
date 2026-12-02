@@ -3,7 +3,7 @@
 Until data prep delivers the team's dummy inventory, this gives the agent a realistic
 input: 24 California FOODS items in 3 stores, the 28-day XGBoost M3 forecast made on
 2016-03-31 (d_1889), and invented stock, supplier, cost and contact data. Stock levels are spread
-around the team's thresholds (6 weeks of safety stock, overstock above 26 weeks).
+around the team's thresholds (42 days of stock as safety stock, overstock above 182 days).
 
     python data/make_fixture.py <M5 folder> <test_predictions.csv.gz> [contact email]
 
@@ -48,7 +48,7 @@ sd = (hist.assign(err=hist.y - hist.xgb_M3_full).groupby(["item_id", "store_id"]
       .round(2).rename("error_sd").reset_index())
 forecast = forecast.merge(sd, on=["item_id", "store_id"])
 
-# stock: a mix of positions that run out, fall below 6 weeks, are healthy, or hold more than 26 weeks
+# stock: a mix of positions that run out, fall below 42 days of stock, are healthy, or hold more than 182 days
 avg = forecast.groupby(["item_id", "store_id"]).forecast_units.mean().reset_index()
 scenario = rng.choice(["low", "healthy", "excess"], size=len(avg), p=[0.3, 0.45, 0.25])
 low_dos = np.where(rng.random(len(avg)) < 0.4, rng.uniform(1, 4, len(avg)), rng.uniform(12, 35, len(avg)))

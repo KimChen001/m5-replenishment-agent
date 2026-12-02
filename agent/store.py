@@ -135,6 +135,11 @@ def users_with_role(role: str) -> list[dict]:
 def settings() -> dict:
     with conn() as c:
         stored = {r["key"]: json.loads(r["value"]) for r in c.execute("select * from settings")}
+    for w, d in (("safety_weeks", "safety_days"), ("overstock_weeks", "overstock_days")):
+        weeks = stored.pop(w, None)            # saved before the unit was days: a week is 7 days
+        if weeks is not None and d not in stored:
+            v = float(weeks) * 7
+            stored[d] = int(v) if v.is_integer() else v
     return {**DEFAULTS, **stored}
 
 

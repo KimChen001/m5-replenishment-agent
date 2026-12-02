@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from . import llm
+from .schema import rule_days
 
 NUM = re.compile(r"\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?")     # a date is one token, never 2016 + 3 + 31
 KIND_LABEL = {"supplier_po": "Purchase order to supplier", "store_arrival": "Delivery notice to store",
@@ -194,17 +195,19 @@ def build(plan: dict, contacts: pd.DataFrame, suppliers: pd.DataFrame, params: d
         addr, name = contact("merchandising")
         o = over.sort_values("excess_value", ascending=False)
         out_ = o.moved_out if "moved_out" in o else 0                 # what this plan's transfers already take away
+        over_days = rule_days(params)[1]
         t = pd.DataFrame({"Store": o.store_id, "Item": o.item_id, "On hand after transfers": (o.on_hand - out_).astype(int),
-                          "Weeks of supply": ((o.on_hand + o.on_order - out_) / o.weekly_forecast).round(1)
-                          if "weekly_forecast" in o else (o.days_of_supply / 7).round(1),
+                          "Days of stock": ((o.on_hand + o.on_order - out_) / o.avg_daily_forecast
+                                            if "avg_daily_forecast" in o else o.days_of_supply)
+                          .map(lambda v: f"{v:,.0f}" if np.isfinite(v) else "no demand"),
                           "Excess units": o.excess_after_transfers.astype(int), "Excess at cost": o.excess_value.map(money)})
         h, tt = table(t)
-        f4 = {"rows": len(o), "excess_value": float(o.excess_value.sum()), "weeks": params["overstock_weeks"]}
+        f4 = {"rows": len(o), "excess_value": float(o.excess_value.sum()), "days": over_days}
         drafts.append(dict(
             kind="overstock_plan", ref=f"OS-{snap.replace('-', '')}", recipient_role="merchandising", to_addr=addr,
             to_name=name, facts=f4, table_html=h, table_text=tt, needs_manager=True,
-            subject=f"Overstock: {len(o)} item-store positions, {money(f4['excess_value'])} above {params['overstock_weeks']:g} weeks of supply",
-            opening=(f"Hi {name},\n\nThe positions below hold more than {params['overstock_weeks']:g} weeks of supply after "
+            subject=f"Overstock: {len(o)} item-store positions, {money(f4['excess_value'])} above {over_days:g} days of stock",
+            opening=(f"Hi {name},\n\nThe positions below hold more than {over_days:g} days of stock after "
                      f"store-to-store transfers, {money(f4['excess_value'])} at cost in total. Please decide on a markdown or "
                      f"promotion for them; the largest amounts are at the top."),
             closing="Thanks,\nReplenishment team"))

@@ -36,7 +36,7 @@ type ModelScore = { model: string; kind: string; rows: number | null; weeks: num
   r2: number | null; used: boolean; covers?: number; of?: number };
 type ForecastView = {
   used?: string; why?: string; source?: string; setting: string; snapshot?: string; models: ModelScore[];
-  disagree: { item_id: string; store_id: string; status: string; plan_weekly: number; others_weekly: number }[];
+  disagree: { item_id: string; store_id: string; status: string; plan_daily: number; others_daily: number }[];
 };
 type TabKey = "skus" | "stores" | "suppliers" | "forecast";
 
@@ -512,7 +512,7 @@ function Skus() {
 
 // ---------- Stores ----------
 function Stores() {
-  const { data } = useSWR<{ stores: StoreT[]; overstock_weeks: number; price_basis: string }>("/data/stores", fetcher);
+  const { data } = useSWR<{ stores: StoreT[]; overstock_days: number; price_basis: string }>("/data/stores", fetcher);
   if (!data) return <Spinner />;
   return (
     <div className="mt-6 grid grid-cols-3 max-lg:grid-cols-2 max-md:grid-cols-1 gap-4">
@@ -522,7 +522,7 @@ function Stores() {
           ["Units sold, last 28 days", s.sold_28d == null ? "–" : fmt.n0(s.sold_28d)],
           ["Forecast, next 28 days", `${fmt.n0(s.forecast_28d)} units`], ["Stock at cost", money(s.stock_value)],
           ["Incoming from orders", `${fmt.n0(s.incoming_units)} units`], ["Moves in · out", `${fmt.n0(s.transfers_in)} · ${fmt.n0(s.transfers_out)} units`],
-          [`Above ${data.overstock_weeks} weeks, at cost`, money(s.excess_value)],
+          [`Above ${fmt.n0(data.overstock_days)} days, at cost`, money(s.excess_value)],
         ];
         return (
           <article key={s.store} className="rounded-panel border border-line p-5">
@@ -662,7 +662,7 @@ function Forecast() {
       {!!data.disagree.length && (
         <section className="mt-12">
           <h2 className="text-16 font-semibold">Where the forecasts disagree</h2>
-          <p className="mt-1 text-14 text-ink-3 text-pretty">The plan&apos;s forecast is more than 50% (and 7 units a week) away from the other forecasts. Worth a look before approving.</p>
+          <p className="mt-1 text-14 text-ink-3 text-pretty">The plan&apos;s forecast is more than 50% (and 1 unit a day) away from the other forecasts. Worth a look before approving.</p>
           <div className="mt-4 overflow-x-auto thin-scroll">
             <table className="w-full max-w-[1040px]">
               <thead>
@@ -670,8 +670,8 @@ function Forecast() {
                   <th className={clsx(th, "text-left")}>Item</th>
                   <th className={clsx(th, "text-left")}>Store</th>
                   <th className={clsx(th, "text-left")}>Status</th>
-                  <th className={clsx(th, "text-right")}>Plan uses, a week</th>
-                  <th className={clsx(th, "text-right")}>Other forecasts, a week</th>
+                  <th className={clsx(th, "text-right")}>Plan uses, a day</th>
+                  <th className={clsx(th, "text-right")}>Other forecasts, a day</th>
                 </tr>
               </thead>
               <tbody>
@@ -680,8 +680,8 @@ function Forecast() {
                     <td className={td}><span className="code">{d.item_id}</span></td>
                     <td className={td}><span className="code">{d.store_id}</span></td>
                     <td className={td}><span className="inline-flex items-center gap-2">{TONE[d.status] && <Dot tone={TONE[d.status]} />}<span className="text-ink-2">{STOCK_LABEL[d.status] ?? d.status}</span></span></td>
-                    <td className={clsx(td, "text-right font-medium text-warn-ink")}>{fmt.n1(d.plan_weekly)}</td>
-                    <td className={clsx(td, "text-right")}>{fmt.n1(d.others_weekly)}</td>
+                    <td className={clsx(td, "text-right font-medium text-warn-ink")}>{fmt.n2(d.plan_daily)}</td>
+                    <td className={clsx(td, "text-right")}>{fmt.n2(d.others_daily)}</td>
                   </tr>
                 ))}
               </tbody>

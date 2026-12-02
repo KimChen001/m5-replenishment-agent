@@ -35,14 +35,14 @@ Headers most often left unmatched (sent to the reviewer):
 
 ## 2. Replenishment logic
 
-Small hand-checked scenarios with a known right answer. Rules: safety stock 6 weeks of supply at delivery, overstock above 26 weeks, order max(EOQ, MOQ, gap) in whole cases, move stock from another store above 10 days of stock (the team's fixed line) when that is cheaper than buying.
+Small hand-checked scenarios with a known right answer. Rules: safety stock 42 days of stock at delivery (days of stock = units / average daily forecast), overstock above 182 days, order max(EOQ, MOQ, gap) in whole cases, move stock from another store above 10 days of stock (the team's fixed line) when that is cheaper than buying.
 
 | Scenario | Result | Detail |
 |---|---|---|
 | Runs out before a new order can arrive | pass | status CRITICAL, runs out 2016-04-01 (2 units, 5 a day, 3-day lead time) |
-| Below 6 weeks of supply when a new order would arrive | pass | status REORDER, 0.6 weeks at delivery (30 - 6 days x 3 = 12 units / 21 a week) |
-| Between 6 and 26 weeks: healthy, no action | pass | status OK, 21.4 weeks |
-| More than 26 weeks of supply: overstock | pass | status OVERSTOCK, excess 136.0 (500 - 26 x 14) |
+| Below 42 days of stock when a new order would arrive | pass | status REORDER, 4.0 days of stock at delivery (30 - 6 days x 3 = 12 units / 3 a day) |
+| Between 42 and 182 days: healthy, no action | pass | status OK, 150.0 days of stock |
+| More than 182 days of stock: overstock | pass | status OVERSTOCK, excess 136.0 (500 - 182 days x 2 a day) |
 | EOQ sets the order when it is the largest | pass | gap 340.0, EOQ 764.2 = sqrt(2 x 3650 x $40 / $0.50), order 765 |
 | MOQ sets the order when it is the largest | pass | gap 42.0, EOQ 17.1, MOQ 48, order 48 |
 | Never orders less than the gap back to safety stock | pass | gap 840.0, EOQ 76.4, order 840 |
@@ -57,8 +57,8 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | Stock on order with no arrival date counts by the time a new order would land | pass | stock at delivery 112.0 (20 - 4 days x 2 + 100 on order) |
 | A store gives only stock on its shelf, above the 10-day line | pass | S1: 400 on hand + 300 on order, 1 a day; can give 390.0 (400 - 10 days x 1) |
 | A store that gives an item does not also receive it in the same plan (no loop) | pass | S3 (30 units, 1 a day) gives its 20 above 10 days to S1, then gets nothing from S2; transfers [{'from_store': 'S3', 'to_store': 'S1', 'units': 20.0}] |
-| EOQ never fills a store past 26 weeks of supply | pass | EOQ capped at 182.0 (26 weeks = 182 units), order 182 |
-| Missing forecast days are not counted as zero demand | pass | 14 of 28 days given at 3 a day: average 3.0, weekly 21.0 |
+| EOQ never fills a store past 182 days of stock | pass | EOQ capped at 182.0 (182 days x 1 a day = 182 units), order 182 |
+| Missing forecast days are not counted as zero demand | pass | 14 of 28 days given at 3 a day: average 3.0 a day |
 | A store's own lead time overrides the item's | pass | status CRITICAL, lead time 10.0 days (item says 3) |
 | No forecast: reported, not guessed | pass | status NO DATA |
 | Baseline: the sale on the same weekday 4 weeks earlier | pass | forecast for 2016-04-01 = 4.0, sale 28 days earlier = 4.0 |
@@ -67,7 +67,7 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 6 we
 | A model named in Settings but missing from the file is said so | pass | used Good: Settings asks for V6, which isn't in this file; lowest error in the backtest: WA |
 | An uploaded forecast with no backtest still beats the baselines | pass | used Good: not backtested: the file has no past forecasts with actual sales for it |
 | A forecast sheet with several models is never summed | pass | the engine refuses until one model is picked |
-| Forecasts far apart are flagged on the position | pass | plan 70.0/wk vs others 33.2/wk |
+| Forecasts far apart are flagged on the position | pass | plan 10.0/day vs others 4.7/day |
 | PO below the $1,000 threshold skips the line manager | pass | total $919.90, needs approval False |
 | PO above the $1,000 threshold needs the line manager | pass | total $1,176.10, needs approval True |
 

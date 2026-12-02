@@ -7,13 +7,15 @@ import { money } from "@/lib/api";
 
 const BASIS: Record<string, string> = { EOQ: "by EOQ", MOQ: "by min", gap: "by gap" };
 const n = (x: unknown) => (x == null || x === "" ? "–" : String(x));
+// steps use days of stock; a step written with the older weeks fields reads in days too (a week is 7 days)
+const days = (s: Step, d: string, w: string) => (s[d] != null ? s[d] : s[w] != null ? Math.round(Number(s[w]) * 70) / 10 : null);
 
 const TIP: Record<string, string> = {
   Gap: "Units short of the safety stock when the order arrives",
   EOQ: "Economic order quantity: the cheapest batch, balancing the order fee against the cost of holding stock",
   Min: "The supplier's minimum order",
-  "Wks left": "Weeks of supply left when this order arrives",
-  "Sells/wk": "Forecast units sold per week",
+  "Days left": "Days of stock left when this order arrives: units ÷ average daily forecast",
+  "Sells/day": "Forecast units sold per day, on average over the next 28 days",
 };
 
 function Table({ head, rows, right = [] }: { head: string[]; rows: ReactNode[][]; right?: number[] }) {
@@ -49,23 +51,26 @@ const Who = ({ a, b, risk }: { a: unknown; b: unknown; risk?: unknown }) => (
 );
 const Sub = ({ children }: { children: ReactNode }) => <div className="text-12 text-ink-3">{children}</div>;
 
-// purchase order lines: weeks left at delivery vs safety stock, and which of EOQ / minimum / gap set the quantity
+// purchase order lines: days of stock left at delivery vs safety stock, and which of EOQ / minimum / gap set the quantity
 function PoTable({ steps }: { steps: Step[] }) {
-  if (steps[0]?.weeks_at_delivery == null && steps[0]?.per_week == null) {       // plans made before the weeks-of-supply rules
-    return <Table head={["Item", "Days left", "Lead time", "Order"]} right={[1, 2, 3]}
+  if (days(steps[0] ?? {}, "days_at_delivery", "weeks_at_delivery") == null) {       // plans made before the safety-stock rules
+    return <Table head={["Item", "Days now", "Lead time", "Order"]} right={[1, 2, 3]}
       rows={steps.map((s) => [<Who key="i" a={s.item} b={s.store} />, n(s.days_left), `${n(s.lead_time)} d`, <b key="o" className="font-semibold text-ink">{n(s.order)}</b>])} />;
   }
   return (
     <Table right={[1, 2, 3, 4, 5, 6]}
-      head={["Item", "Sells/wk", "Wks left", "Gap", "EOQ", "Min", "Order"]}
-      rows={steps.map((s) => [
+      head={["Item", "Sells/day", "Days left", "Gap", "EOQ", "Min", "Order"]}
+      rows={steps.map((s) => {
+        const left = days(s, "days_at_delivery", "weeks_at_delivery");
+        return [
         <Who key="i" a={s.item} b={s.store} risk={s.risk} />,
-        s.disagree ? <div key="f" className="text-warn-ink"><div>{n(s.per_week)}</div><div className="text-12">others {n(s.others_week)}</div></div> : n(s.per_week),
-        <span key="w" className={Number(s.weeks_at_delivery) < 1 ? "text-risk-ink font-medium" : ""}>{n(s.weeks_at_delivery)}</span>,
+        s.disagree ? <div key="f" className="text-warn-ink"><div>{n(s.per_day)}</div><div className="text-12">others {n(s.others_day)}</div></div> : n(s.per_day),
+        <span key="w" className={left != null && Number(left) < 7 ? "text-risk-ink font-medium" : ""}>{n(left)}</span>,
         n(s.gap), n(s.eoq), n(s.moq),
         <div key="o"><b className="font-semibold text-ink">{n(s.order)}</b>
           <Sub>{BASIS[String(s.basis)] ?? ""}{Number(s.transfer_in) ? ` +${s.transfer_in} moved` : ""}</Sub></div>,
-      ])} />
+        ];
+      })} />
   );
 }
 
@@ -73,10 +78,10 @@ function TransferTable({ steps }: { steps: Step[] }) {
   const costs = steps.some((s) => s.buy_cost != null);
   return (
     <Table right={[1, 2, 3, 4, 5]}
-      head={["Item", "From wks", "To wks", "Units", ...(costs ? ["Transport", "Buying"] : [])]}
+      head={["Item", "From, days", "To, days", "Units", ...(costs ? ["Transport", "Buying"] : [])]}
       rows={steps.map((s) => [
-        <Who key="i" a={s.item} b={`${s.from} → ${s.to}`} />, n(s.from_weeks),
-        s.to_weeks != null ? n(s.to_weeks) : `${n(s.to_days)} d`, <b key="u" className="font-semibold text-ink">{n(s.units)}</b>,
+        <Who key="i" a={s.item} b={`${s.from} → ${s.to}`} />, n(days(s, "from_days", "from_weeks")),
+        n(days(s, "to_days", "to_weeks")), <b key="u" className="font-semibold text-ink">{n(s.units)}</b>,
         ...(costs ? [money(Number(s.transport_cost)), <span key="b" className="text-ink-3 line-through decoration-ink-4">{money(Number(s.buy_cost))}</span>] : []),
       ])} />
   );
@@ -84,8 +89,8 @@ function TransferTable({ steps }: { steps: Step[] }) {
 
 function OverTable({ steps }: { steps: Step[] }) {
   return (
-    <Table right={[1, 2, 3]} head={["Item", "Wks of supply", "Extra units", "At cost"]}
-      rows={steps.map((s) => [<Who key="i" a={s.item} b={s.store} />, n(s.weeks), n(s.excess), money(Number(s.value))])} />
+    <Table right={[1, 2, 3]} head={["Item", "Days of stock", "Extra units", "At cost"]}
+      rows={steps.map((s) => [<Who key="i" a={s.item} b={s.store} />, n(days(s, "days", "weeks")), n(s.excess), money(Number(s.value))])} />
   );
 }
 
@@ -95,7 +100,7 @@ export function Why({ data }: { data?: Explain; title?: string }) {
   const T = data.kind === "supplier_po" ? PoTable : data.kind === "transfer" ? TransferTable : OverTable;
   return (
     <div>
-      {data.rule && <p className="text-14 text-ink-2 text-pretty mb-3">{data.rule}{data.kind === "supplier_po" ? " Wks left: weeks of supply when this order arrives." : ""}</p>}
+      {data.rule && <p className="text-14 text-ink-2 text-pretty mb-3">{data.rule}{data.kind === "supplier_po" ? " Days left: days of stock when this order arrives." : ""}</p>}
       <T steps={data.steps} />
       {!!data.more && <p className="text-12 text-ink-3 mt-2">and {data.more} more</p>}
     </div>

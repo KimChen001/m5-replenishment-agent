@@ -1,6 +1,6 @@
 # Replay on actual sales, April 1-28, 2016
 
-Sample data (30 FOODS items x 10 stores in CA, TX, WI; forecasts in the file: XGBoost M1, XGBoost M3), stock count of 2016-03-31. Each plan is run day by day on the sales that really happened (M5); a sale the shelf cannot cover is lost. Orders arrive after their lead time, transfers the next day. Rules: 6 weeks safety stock, 26 weeks overstock, EOQ. This is a business replay, not a forecast-accuracy table.
+Sample data (30 FOODS items x 10 stores in CA, TX, WI; forecasts in the file: XGBoost M1, XGBoost M3), stock count of 2016-03-31. Each plan is run day by day on the sales that really happened (M5); a sale the shelf cannot cover is lost. Orders arrive after their lead time, transfers the next day. Rules: safety stock 42 days of stock, overstock above 182 days, EOQ. This is a business replay, not a forecast-accuracy table.
 
 | Plan | Sales lost (units) | Sales lost ($) | Ordered ($) | Transport ($) | Stock left on Apr 28 (at cost) |
 |---|---:|---:|---:|---:|---:|

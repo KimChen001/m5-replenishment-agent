@@ -132,7 +132,7 @@ export type AlertAction = { kind: "transfer" | "order" | "overstock" | "none"; t
 export type StockStatus = "CRITICAL" | "REORDER" | "OVERSTOCK";
 export type StockAlert = { item: string; store: string; status: StockStatus; alarm: string; actions: AlertAction[];
   dos: number | null; runs_out: string | null; exact: boolean; risk: number };
-export type Alerts = { run: number | null; snapshot?: string; keep_days?: number; safety_days?: number;
+export type Alerts = { run: number | null; snapshot?: string; keep_days?: number; safety_days?: number; overstock_days?: number;
   counts: { run_out?: number; below_safety?: number; healthy?: number; overstock?: number; no_data?: number }; alerts: StockAlert[] };
 export type AgentHome = {
   run: { id: number; snapshot: string; source: string; at: string } | null;

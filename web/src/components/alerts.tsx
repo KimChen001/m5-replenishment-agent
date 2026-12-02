@@ -9,13 +9,12 @@ import { approveOne, fetcher, type Message, type Me, type StockAlert, type Stock
 import { Button, Dot, fmt, rich, sepNum, StateTag, type DotTone } from "./ui";
 
 // The team's format (board, 2026-11-30): one sentence for the alarm, one for the action, the details on a click.
-type Forecast = { used: string; about: string; why: string; demand: { date: string; sold?: number; forecast?: number }[]; weekly: number;
-  weeks_ahead: number[]; sold_weeks: number[];
-  scores: { model: string; wape: number | null; weeks: number; kind: string; used: boolean }[]; others: { model: string; weekly: number }[] };
+type Forecast = { used: string; about: string; why: string; demand: { date: string; sold?: number; forecast?: number }[]; daily: number; days: number;
+  scores: { model: string; wape: number | null; weeks: number; kind: string; used: boolean }[]; others: { model: string; daily: number }[] };
 export type Detail = { item: string; store: string; status: string; snapshot: string; keep_days: number; on_hand: number; on_order: number;
-  avg_daily: number; forecast: Forecast; safety_weeks: number; overstock_weeks: number; over_units: number; stock_at_delivery: number;
+  avg_daily: number; forecast: Forecast; safety_days: number; overstock_days: number; over_units: number; stock_at_delivery: number;
   gap: number; moved_out: number; excess_left: number;
-  dos: number | null; safety_days: number; safety_units: number; lead_time: number; runs_out: string | null; exact: boolean;
+  dos: number | null; safety_units: number; lead_time: number; runs_out: string | null; exact: boolean;
   below_safety: string | null; short_before_delivery: number; transfer_in: number;
   chart: { date: string; forecast: number; stock: number; with_plan: number }[];
   stores: { store: string; dos: number | null; on_hand: number; can_give: number; daily: number; cost: number | null; moved: number }[];
@@ -134,14 +133,14 @@ function chainCells(a: StockAlert, d: Detail): Cell[] {
   const f = d.forecast, s = d.supplier, buy = s.unit_cost + s.freight, g = givers(d);
   const cheapMove = g.length ? Math.min(...g.map((x) => x.cost ?? 0)) : null;
   const first: Cell[] = [
-    { k: "Forecast", v: fmt.n1(f.weekly), unit: "/wk", u: f.used },
+    { k: "Forecast", v: fmt.n2(f.daily), unit: "/day", u: f.used },
     { k: "Days of stock", v: fmt.days(d.dos), unit: "days", tone: a.status === "CRITICAL" ? "red" : a.status === "REORDER" ? "amber" : undefined,
-      u: a.status === "OVERSTOCK" ? `overstock line ${fmt.n0(d.overstock_weeks * 7)} days` : `runs out ${d.exact ? "" : "around "}${fmt.day(d.runs_out)}` },
+      u: a.status === "OVERSTOCK" ? `overstock line ${fmt.n0(d.overstock_days)} days` : `runs out ${d.exact ? "" : "around "}${fmt.day(d.runs_out)}` },
   ];
   if (a.status === "OVERSTOCK") {
     const above = Math.max(0, d.on_hand + d.on_order - d.over_units);
     return [...first,
-      { k: "Above the line", v: fmt.n0(above), unit: "units", u: `over ${fmt.n0(d.overstock_weeks)} weeks of supply` },
+      { k: "Above the line", v: fmt.n0(above), unit: "units", u: `over ${fmt.n0(d.overstock_days)} days of stock` },
       d.moved_out > 0
         ? { k: "Plan", v: fmt.n0(d.moved_out), unit: "units", u: "go to stores that are short" }
         : { k: "Plan", v: fmt.n0(d.excess_left), unit: "units", u: "to merchandising" }];
@@ -332,14 +331,14 @@ function Working({ a, d }: { a: StockAlert; d: Detail }) {
   const tone = a.status === "CRITICAL" ? "red" : a.status === "REORDER" ? "amber" : undefined;
   const ranked = [...f.scores].filter((x) => x.wape != null).sort((p, q) => (p.wape ?? 9) - (q.wape ?? 9));
   const maxW = Math.max(...ranked.map((r) => r.wape ?? 0), 1e-9);
-  const weekly = (m: string) => (m === f.used ? f.weekly : f.others.find((o) => o.model === m)?.weekly);
+  const daily = (m: string) => (m === f.used ? f.daily : f.others.find((o) => o.model === m)?.daily);
   const who = f.about.split(": ")[0];
   const trained = (f.about.match(/trained on .*$/) ?? [""])[0].replace(/(\d{4})-(\d{4})/, "$1–$2");
   return (
     <div>
       <Step n={1} title="Forecast the demand">
-        <Say><b>{f.used}</b> expects <b className="whitespace-nowrap">{fmt.n1(f.weekly)} units a week</b> at {d.store}, about <b className="whitespace-nowrap">{fmt.n1(d.avg_daily)} a day</b>.</Say>
-        <Fig title={`Sales a day, then the forecast for the next ${f.weeks_ahead.length} weeks`}
+        <Say><b>{f.used}</b> expects <b className="whitespace-nowrap">{fmt.n2(d.avg_daily)} units a day</b> at {d.store}, on average over the next {fmt.n0(f.days)} days.</Say>
+        <Fig title={`Sales a day, then the forecast for the next ${fmt.n0(f.days)} days`}
           legend={<><Key sw={<i className="inline-block w-2 h-3 rounded-t-[2px] bg-chart-sold" />}>Sold</Key>
             <Key sw={<i className="inline-block w-4 border-t-2 border-dashed border-chart-fc" />}>{f.used} forecast</Key></>}>
           <SalesChart d={d} />
@@ -357,7 +356,7 @@ function Working({ a, d }: { a: StockAlert; d: Detail }) {
                     <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 @max-[460px]:hidden", r.used ? "bg-ink" : "bg-ok-fill")} style={{ width: Math.round(((r.wape ?? 0) / maxW) * 80) }} />
                     {fmt.pct(r.wape)}
                   </td>
-                  <td className="py-1 text-right whitespace-nowrap">{weekly(r.model) != null ? `${fmt.n1(weekly(r.model) ?? 0)}/wk` : "–"}</td>
+                  <td className="py-1 text-right whitespace-nowrap">{daily(r.model) != null ? `${fmt.n2(daily(r.model) ?? 0)}/day` : "–"}</td>
                 </tr>
               ))}
             </tbody>
@@ -370,16 +369,16 @@ function Working({ a, d }: { a: StockAlert; d: Detail }) {
         <Eq><Term v={fmt.n0(d.on_hand)} l="on hand" /><Op s="÷" /><Term v={fmt.n2(d.avg_daily)} l="sells a day" /><Op s="=" /><Term v={fmt.days(d.dos)} l="days of stock" res tone={tone} /></Eq>
         {needs(a.status)
           ? <Say>So it runs out {d.exact ? "on" : "around"} <b>{fmt.day(d.runs_out)}</b>. {d.on_order ? `${fmt.n0(d.on_order)} more are already on order.` : "Nothing is on order."}</Say>
-          : <Say>That is <b>{fmt.n1((d.dos ?? 0) / 7)} weeks</b> of supply, above the {fmt.n0(d.overstock_weeks)}-week overstock line.</Say>}
+          : <Say>{(d.dos ?? 0) > d.overstock_days || !d.on_order ? "That is" : `With the ${fmt.n0(d.on_order)} units on order, it is`} above the <b>{fmt.n0(d.overstock_days)}-day</b> overstock line.</Say>}
         <Fine>The run-out date comes from the day-by-day forecast, so it can differ from the average.</Fine>
       </Step>
 
       {needs(a.status) ? <GapStep d={d} /> : (
         <Step n={3} title="How much is too much">
           <Eq><Term v={fmt.n0(d.on_hand + d.on_order)} l="on hand and on order" /><Op s={fmt.minus} />
-            <Term v={fmt.n0(d.over_units)} l={`overstock line, ${fmt.n0(d.overstock_weeks)} weeks`} /><Op s="=" />
+            <Term v={fmt.n0(d.over_units)} l={`overstock line, ${fmt.n0(d.overstock_days)} days`} /><Op s="=" />
             <Term v={fmt.n0(Math.max(0, d.on_hand + d.on_order - d.over_units))} l="units above the line" res /></Eq>
-          <Say>The line is {fmt.n0(d.overstock_weeks)} weeks × {fmt.n1(f.weekly)} a week.</Say>
+          <Say>Overstock line = {fmt.n0(d.overstock_days)} days × {fmt.n2(d.avg_daily)} a day = {fmt.n0(d.over_units)} units.</Say>
         </Step>
       )}
 
@@ -401,8 +400,9 @@ function GapStep({ d }: { d: Detail }) {
   const anyStock = d.chart.some((r) => r.stock > 0);
   return (
     <Step n={3} title="Gap to safety stock">
-      <Eq><Term v={fmt.n0(safety)} l={`safety stock, ${fmt.n0(d.safety_weeks)} weeks`} /><Op s={fmt.minus} />
+      <Eq><Term v={fmt.n0(safety)} l={`safety stock, ${fmt.n0(d.safety_days)} days`} /><Op s={fmt.minus} />
         <Term v={fmt.n0(shelf)} l={`on the shelf ${fmt.day(s.arrives)}`} /><Op s="=" /><Term v={fmt.n0(gap)} l="units short" res /></Eq>
+      <Say>Safety stock = {fmt.n0(d.safety_days)} days × {fmt.n2(d.avg_daily)} a day = {fmt.n0(safety)} units.</Say>
       <Say>An order placed today arrives <b>{fmt.day(s.arrives)}</b>
         {d.short_before_delivery > 0 ? <>; by then <b>{fmt.n0(d.short_before_delivery)} units</b> of sales are lost</> : `, ${fmt.n0(d.lead_time)} days from now`}.</Say>
       <Fig title="Projected stock, day by day"

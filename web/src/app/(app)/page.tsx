@@ -191,7 +191,7 @@ export default function HomePage() {
 
       <div className="flex-1 min-h-0 px-8 max-md:px-4 pb-4 grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-4">
         {/* 1 your stock count */}
-        <Column n={1} state={state(0)} title={COLS[0]}
+        <Column busy={running} n={1} state={state(0)} title={COLS[0]}
           big={ready ? fmt.n0(data.summary?.positions ?? 0) : undefined} unit="item-store positions"
           line={ready ? `${storeCount(plan)} stores · ${itemCount(plan)} items · ${(data.pipeline?.nodes[0]?.headline ?? "").split(";")[0]}` : undefined}
           idle={empty ? "Stock on hand for every item at every store. Upload it as Excel; the agent matches your columns." : "Reading the sheets and matching your columns."}
@@ -209,7 +209,7 @@ export default function HomePage() {
         </Column>
 
         {/* 2 what will run out */}
-        <Column n={2} state={state(1)} title={COLS[1]}
+        <Column busy={running} n={2} state={state(1)} title={COLS[1]}
           big={ready ? fmt.n0(groups.CRITICAL.length) : undefined} unit={ready ? runOutWhen(data, groups.CRITICAL) : ""}
           line={ready ? (groups.REORDER.length ? `${plural(groups.REORDER.length, "more is", "more are")} getting low` : "Nothing else is getting low") : undefined}
           idle={empty ? `The agent forecasts each item’s daily sales with ${MODEL} and counts how many days the stock lasts.` : `Forecasting with ${MODEL}, day by day, for every item at every store.`}>
@@ -232,7 +232,7 @@ export default function HomePage() {
         </Column>
 
         {/* 3 the fix */}
-        <Column n={3} state={state(2)} title={COLS[2]}
+        <Column busy={running} n={3} state={state(2)} title={COLS[2]}
           big={ready ? fmt.n0((p?.transfers ?? 0) + (p?.orders ?? 0)) : undefined} unit="fixes planned"
           line={ready ? `${plural(p?.transfers ?? 0, "store move")} · ${plural(p?.orders ?? 0, "supplier order")}` : undefined}
           idle={empty ? "First it moves stock from stores that have plenty; what is still missing is ordered from the supplier." : "Comparing store moves with supplier orders, item by item."}
@@ -241,7 +241,7 @@ export default function HomePage() {
         </Column>
 
         {/* 4 your approval */}
-        <Column n={4} state={step != null ? state(3) : empty ? "todo" : (o?.needs ?? 0) > 0 ? "now" : "done"} title={COLS[3]}
+        <Column busy={running} n={4} state={step != null ? state(3) : empty ? "todo" : (o?.needs ?? 0) > 0 ? "now" : "done"} title={COLS[3]}
           big={ready ? fmt.n0(o?.needs ?? 0) : undefined} unit={mgr ? "wait for your sign-off" : "emails wait for you"}
           line={ready ? (mgr ? "Each one is sent once you sign it off." : "Nothing is sent until you approve.") : undefined}
           idle={empty ? "Every order and store move becomes an email. You read it and approve; only then is it sent." : "Writing an email for each order and store move, and checking every number."}
@@ -283,11 +283,11 @@ const PILLAR = [
   { c: "#3f7a5e", head: "#e3eee8", body: "#f1f6f3" },   // 4 your approval: sage
 ];
 
-function Column({ n, state, title, big, unit, line, idle, foot, children }: {
-  n: number; state: ColState; title: string; big?: string; unit?: string; line?: string; idle?: string; foot?: ReactNode; children?: ReactNode;
+function Column({ busy, n, state, title, big, unit, line, idle, foot, children }: {
+  busy?: boolean; n: number; state: ColState; title: string; big?: string; unit?: string; line?: string; idle?: string; foot?: ReactNode; children?: ReactNode;
 }) {
   const c = PILLAR[n - 1];
-  const working = state === "now" && big == null;
+  const working = !!busy && state === "now" && big == null;   // a spinner only while a run is in flight
   const off = state === "todo";
   return (
     <div className="relative min-h-0 max-xl:h-[600px] max-md:h-auto max-md:max-h-[600px]">
