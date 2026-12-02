@@ -1,22 +1,18 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowRight, CornerUpLeft, Lock, ShieldCheck, User } from "lucide-react";
+import { Check, ChevronRight, CircleAlert, Lock, User } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
-import { BrandIcon } from "@/components/brand-icon";
-import { Card, Pill, Spinner } from "@/components/ui";
+import { fmt, plural, sepNum, Spinner } from "@/components/ui";
 import { fetcher, type PipeNode, type Pipeline } from "@/lib/api";
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 type Trace = Pipeline & {
   run: { id: number; snapshot: string; source: string; by: string; at: string } | null;
   events: { id: number; agent: string; step: string; detail: string; status: string; ms: number | ""; at: string; actor: string }[];
 };
 
-const ICON: Record<string, string> = { intake: "search", stock: "clock-and-home", planner: "box-transfer", writer: "mail", policy: "box-check", reply: "chat", chat: "hand-care" };
 const GUARD: Record<string, string[]> = {
   intake: ["Columns matched under 80% confidence wait for a person", "Names or emails with instructions or links block the run", "A layout a person confirmed is remembered for next time"],
   stock: ["Plain code, no LLM: stock projected day by day", "Safety stock = z × forecast error × √lead time"],
@@ -28,24 +24,37 @@ const GUARD: Record<string, string[]> = {
 };
 
 const secs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
+const link = "font-medium text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:text-ink hover:decoration-ink-3";
 
-function Node({ n, on, onClick, rule }: { n: PipeNode; on: boolean; onClick: () => void; rule?: boolean }) {
+function Mark({ status }: { status: string }) {
+  if (status === "warn") return <CircleAlert className="size-4 text-warn" strokeWidth={2} aria-label="Done, worth a check" />;
+  if (status === "idle") return <span className="size-3.5 rounded-full ring-[1.5px] ring-inset ring-line-strong" aria-label="Waiting" />;
+  return <Check className="size-4 text-accent" strokeWidth={2.25} aria-label="Done" />;
+}
+/** The small chevron on a divider: the flow from one step to the next (as on Home). */
+function Hop({ className }: { className?: string }) {
   return (
-    <button onClick={onClick}
-      className={clsx("text-left rounded-xl p-3.5 transition border flex-1 min-w-0",
-        rule ? "bg-brand-50 border-brand-200" : "bg-white border-line hover:border-brand-200",
-        on && "ring-2 ring-brand-500 border-transparent")}>
-      <div className="flex items-center gap-2">
-        {rule ? <ShieldCheck className="size-5 text-brand-700" /> : <BrandIcon name={ICON[n.key]} size={26} />}
-        <div className="text-[13.5px] font-semibold">{n.name}</div>
-      </div>
-      <div className={clsx("text-[12px] mt-1.5 leading-snug line-clamp-4", rule ? "text-brand-700" : "text-mute")}>{n.headline || n.about}</div>
-      <div className="flex items-center justify-between mt-2.5 text-[11px]">
-        <span className={clsx("px-1.5 py-0.5 rounded", n.status === "warn" ? "bg-warn-50 text-warn-700" : n.status === "idle" ? "bg-canvas text-mute" : "bg-brand-50 text-brand-700")}>
-          {n.status === "idle" ? "waiting" : n.status === "warn" ? "done · check" : "done"} · {n.steps} step{n.steps === 1 ? "" : "s"}
+    <span aria-hidden="true" className={clsx("absolute top-1/2 -translate-y-1/2 z-[2] size-[17px] rounded-full bg-surface ring-1 ring-line grid place-items-center text-ink-3", className)}>
+      <ChevronRight className="size-3" strokeWidth={2} />
+    </span>
+  );
+}
+
+function Node({ n, on, onClick, first, note }: { n: PipeNode; on: boolean; onClick: () => void; first?: boolean; note?: string }) {
+  return (
+    <button onClick={onClick} aria-pressed={on}
+      className={clsx("relative flex gap-2 items-start min-w-0 text-left p-4 max-[1279px]:px-3 max-lg:px-4 transition-colors",
+        !first && "border-l border-line max-lg:border-l-0 max-lg:border-t",
+        on ? "bg-selected after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-ink max-lg:after:inset-x-auto max-lg:after:left-0 max-lg:after:inset-y-0 max-lg:after:w-0.5 max-lg:after:h-auto" : "hover:bg-subtle")}>
+      {!first && <Hop className="-left-[9px] max-lg:hidden" />}
+      <span className="w-4 h-5 grid place-items-center shrink-0"><Mark status={n.status} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-14 font-medium">{n.name}</span>
+        <span title={n.headline || n.about} className="mt-1 text-12 text-ink-3 text-pretty line-clamp-3">{sepNum(n.headline || n.about)}</span>
+        <span className="block mt-2 text-12 text-ink-3 tabular-nums">
+          {note ?? (n.status === "idle" ? "waiting" : n.status === "warn" ? "done, worth a check" : "done")} · {plural(n.steps, "step")}{n.ms > 0 ? ` · ${secs(n.ms)}` : ""}
         </span>
-        {n.ms > 0 && <span className="text-mute">{secs(n.ms)}</span>}
-      </div>
+      </span>
     </button>
   );
 }
@@ -54,99 +63,109 @@ export default function RunsPage() {
   const { data } = useSWR<Trace>("/runs/latest/trace", fetcher, { refreshInterval: 15000 });
   const [sel, setSel] = useState("writer");
   if (!data) return <Spinner />;
-  if (!data.run) return <div className="p-10 text-mute">No run yet. Upload a stock count on the Agent page.</div>;
+  const shell = (body: React.ReactNode) => (
+    <div className="h-full overflow-y-auto thin-scroll">
+      <div className="max-w-[1440px] mx-auto px-8 max-md:px-4 pt-6 max-md:pt-4 pb-12">
+        <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">How it ran</h1>
+        {body}
+      </div>
+    </div>
+  );
+  if (!data.run) return shell(<p className="mt-2 text-14 text-ink-3">No run yet. Upload a stock count on Home.</p>);
 
   const all = [...data.nodes, data.reply, data.chat];
   const node = all.find((n) => n.key === sel) ?? data.nodes[0];
   const ev = data.events.filter((e) => e.agent === node.key);
   const cp = data.checkpoints;
   const totalMs = data.nodes.reduce((a, n) => a + n.ms, 0);
+  const dot = <span className="mx-2 text-ink-4" aria-hidden="true">·</span>;
 
-  return (
-    <div className="h-full overflow-y-auto no-scrollbar">
-      <div className="max-w-[1240px] mx-auto px-8 py-7">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <div className="text-[22px] font-semibold">How run {data.run.id} ran</div>
-            <div className="text-[13px] text-mute mt-1">Stock count of {data.run.snapshot} · {data.run.source} · started by {data.run.by} · {secs(totalMs)} of agent work · {plural(cp.operator + cp.manager, "decision")} waiting</div>
-          </div>
-          <div className="flex items-center gap-3 text-[12px] text-mute">
-            <span className="flex items-center gap-1.5"><span className="size-3 rounded bg-white border border-line" />Agent</span>
-            <span className="flex items-center gap-1.5"><span className="size-3 rounded bg-brand-50 border border-brand-200" />Rule</span>
-            <span className="flex items-center gap-1.5"><span className="size-3 rounded bg-warn-50 border border-warn-700/30" />Person</span>
-          </div>
+  return shell(
+    <>
+      <p className="mt-1 text-14 text-ink-3 text-pretty">
+        Run {data.run.id}{dot}stock count of {fmt.day(data.run.snapshot)}{dot}{data.run.source}{dot}started by {data.run.by}{dot}
+        {secs(totalMs)} of agent work{dot}{plural(cp.operator + cp.manager, "decision")} waiting
+      </p>
+
+      <section aria-label="The agents, in order" className="mt-6 rounded-panel border border-line bg-surface overflow-hidden">
+        <div className="grid grid-cols-5 max-lg:grid-cols-1">
+          {data.nodes.map((n, i) => <Node key={n.key} n={n} first={i === 0} on={sel === n.key} onClick={() => setSel(n.key)} />)}
         </div>
+      </section>
 
-        <Card className="mt-6 p-6">
-          <div className="flex items-stretch gap-2">
-            {data.nodes.map((n, i) => (
-              <div key={n.key} className={clsx("flex items-stretch gap-2", n.key === "policy" ? "w-[170px] shrink-0" : "flex-1 min-w-0")}>
-                <Node n={n} on={sel === n.key} onClick={() => setSel(n.key)} rule={n.key === "policy"} />
-                {i < data.nodes.length - 1 && <ArrowRight className="self-center size-4 text-mute shrink-0" />}
-              </div>
-            ))}
+      <div className="mt-8 grid grid-cols-2 max-md:grid-cols-1 gap-x-12 gap-y-8">
+        <section>
+          <h2 className="pb-2 border-b border-line text-14 font-semibold">After the run</h2>
+          <div className="py-3 px-2 border-b border-line flex items-start gap-3">
+            <Check className="size-4 mt-0.5 shrink-0 text-accent" strokeWidth={2.25} />
+            <p className="flex-1 text-14 text-ink-2 text-pretty">
+              {plural(cp.auto_sent, "message")} went out under your rules{cp.auto_waiting ? `; ${fmt.n0(cp.auto_waiting)} go out when their order is approved` : ""}.
+            </p>
+            <Link href="/settings" className={clsx("text-14 shrink-0", link)}>Rules</Link>
           </div>
-
-          <div className="grid grid-cols-2 gap-6 mt-5">
-            <div className="rounded-xl bg-canvas p-4">
-              <div className="text-[12px] font-semibold text-mute uppercase tracking-wide mb-2.5">Sent automatically</div>
-              <div className="flex items-center gap-3 text-[13.5px]"><BrandIcon name="truck" size={26} />{plural(cp.auto_sent, "message")} went out under your rules{cp.auto_waiting ? `; ${cp.auto_waiting} go out when their order is approved` : ""}
-                <Link href="/settings" className="ml-auto text-[12px] text-brand-700 font-medium">Settings</Link></div>
-            </div>
-            <div className="rounded-xl bg-warn-50/60 border border-warn-700/20 p-4">
-              <div className="text-[12px] font-semibold text-warn-700 uppercase tracking-wide mb-2.5">Human checkpoints</div>
-              <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                <Link href="/inbox" className="flex items-center gap-2 rounded-lg bg-white border border-warn-700/20 px-3 py-2"><User className="size-4 text-warn-700" />Operator reviews <b>{cp.operator}</b></Link>
-                <ArrowRight className="size-4 text-mute" />
-                <Link href="/inbox" className="flex items-center gap-2 rounded-lg bg-white border border-warn-700/20 px-3 py-2"><User className="size-4 text-info-700" />Line manager signs off <b>{cp.manager}</b></Link>
-                <ArrowRight className="size-4 text-mute" />
-                <span className="rounded-lg bg-white border border-line px-3 py-2">then the agent sends</span>
-              </div>
-            </div>
+          <div className="py-3 px-2 border-b border-line flex items-start gap-3">
+            <User className="size-4 mt-0.5 shrink-0 text-ink-3" strokeWidth={1.75} />
+            <p className="flex-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-14 text-ink-2">
+              <Link href="/inbox" className="hover:text-ink">Operator reviews <b className="font-semibold text-ink">{fmt.n0(cp.operator)}</b></Link>
+              <ChevronRight className="size-3.5 text-ink-4" strokeWidth={2} />
+              <Link href="/inbox" className="hover:text-ink">line manager signs off <b className="font-semibold text-ink">{fmt.n0(cp.manager)}</b></Link>
+              <ChevronRight className="size-3.5 text-ink-4" strokeWidth={2} />
+              <span>then the agent sends</span>
+            </p>
           </div>
-
-          <div className="grid grid-cols-2 gap-4 mt-5">
-            {[data.reply, data.chat].map((n) => (
-              <button key={n.key} onClick={() => setSel(n.key)}
-                className={clsx("text-left rounded-xl border border-dashed border-line p-4 flex items-center gap-3.5", sel === n.key && "ring-2 ring-brand-500 border-transparent")}>
-                <BrandIcon name={ICON[n.key]} size={30} />
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13.5px] font-semibold flex items-center gap-2">{n.name}
-                    <Pill tone={n.key === "reply" ? "blue" : "green"}>{n.key === "reply" ? (n.live === false ? "email test mode" : "watching the inbox") : "on request"}</Pill></div>
-                  <div className="text-[12.5px] text-mute leading-snug">{n.headline}</div>
-                </div>
-                {n.key === "reply" && <span className="text-[12px] text-brand-700 font-medium flex items-center gap-1 shrink-0"><CornerUpLeft className="size-3.5" />back to Planner</span>}
-              </button>
-            ))}
-          </div>
-        </Card>
-
-        <div className="grid grid-cols-5 gap-4 mt-4">
-          <Card className="col-span-3 p-5">
-            <div className="flex items-center justify-between"><div className="font-semibold text-[14.5px]">{node.name} · what it did</div>
-              <span className="text-[12px] text-mute">{plural(ev.length, "step")}{node.ms ? ` · ${secs(node.ms)}` : ""}</span></div>
-            <div className="text-[12.5px] text-mute mt-0.5">{node.about}</div>
-            <ol className="mt-3 text-[12.5px] space-y-1.5 max-h-[340px] overflow-y-auto no-scrollbar">
-              {!ev.length && <li className="text-mute">Nothing yet.</li>}
-              {ev.map((e) => (
-                <li key={e.id} className="flex gap-3">
-                  <span className="text-mute w-[62px] shrink-0 font-mono">{e.at.slice(11, 19)}</span>
-                  <span className={clsx("font-mono shrink-0 w-[150px] truncate", e.status === "warn" ? "text-warn-700" : e.status === "hold" ? "text-info-700" : "text-brand-700")}>{e.step}</span>
-                  <span className="text-ink/80 flex-1 min-w-0">{e.detail}{e.actor && e.actor !== "agent" ? <span className="text-mute"> · {e.actor}</span> : null}</span>
-                  {e.ms !== "" && Number(e.ms) > 0 && <span className="text-mute shrink-0">{secs(Number(e.ms))}</span>}
-                </li>
-              ))}
-            </ol>
-          </Card>
-          <Card className="col-span-2 p-5 text-[13px]">
-            <div className="font-semibold text-[14.5px]">Guardrails on this agent</div>
-            <ul className="mt-3 space-y-2.5">
-              {(GUARD[node.key] ?? []).map((g) => <li key={g} className="flex gap-2"><Lock className="size-4 text-brand-600 mt-0.5 shrink-0" />{g}</li>)}
-              <li className="flex gap-2"><User className="size-4 text-warn-700 mt-0.5 shrink-0" />A person approves anything your rules don&apos;t allow</li>
-            </ul>
-          </Card>
-        </div>
+        </section>
+        <section>
+          <h2 className="pb-2 border-b border-line text-14 font-semibold">Also running</h2>
+          {[data.reply, data.chat].map((n) => (
+            <button key={n.key} onClick={() => setSel(n.key)} aria-pressed={sel === n.key}
+              className={clsx("relative w-full text-left py-3 px-2 border-b border-line flex items-start gap-3 transition-colors",
+                sel === n.key ? "bg-selected before:absolute before:left-0 before:inset-y-0 before:w-0.5 before:bg-ink" : "hover:bg-subtle")}>
+              <span className="w-4 h-5 grid place-items-center shrink-0"><Mark status={n.status} /></span>
+              <span className="flex-1 min-w-0">
+                <span className="flex items-baseline gap-2">
+                  <span className="text-14 font-medium">{n.name}</span>
+                  <span className="text-12 text-ink-3">{n.key === "reply" ? (n.live === false ? "email test mode" : "watching the inbox") : "on request"}</span>
+                </span>
+                <span className="block mt-0.5 text-12 text-ink-3 text-pretty">{n.headline}</span>
+              </span>
+              {n.key === "reply" && <span className="text-12 text-ink-3 shrink-0 max-md:hidden">feeds back to the Planner</span>}
+            </button>
+          ))}
+        </section>
       </div>
-    </div>
+
+      <div className="mt-10 grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] max-lg:grid-cols-1 gap-x-12 gap-y-8">
+        <section>
+          <div className="flex items-baseline justify-between gap-4 pb-2 border-b border-line">
+            <h2 className="text-14 font-semibold">{node.name} · what it did</h2>
+            <span className="text-12 text-ink-3 tabular-nums">{plural(ev.length, "step")}{node.ms ? ` · ${secs(node.ms)}` : ""}</span>
+          </div>
+          <p className="mt-2 text-14 text-ink-2 text-pretty">{node.about}</p>
+          <ol className="mt-3 max-h-[420px] overflow-y-auto thin-scroll border-t border-line">
+            {!ev.length && <li className="py-3 text-14 text-ink-3">Nothing yet.</li>}
+            {ev.map((e) => (
+              <li key={e.id} className="grid grid-cols-[64px_160px_minmax(0,1fr)_auto] max-md:grid-cols-[56px_minmax(0,1fr)] gap-x-3 py-2 border-b border-line text-14">
+                <span className="text-12 leading-5 text-ink-3 tabular-nums">{e.at.slice(11, 19)}</span>
+                <span className={clsx("text-12 leading-5 font-medium truncate max-md:hidden", e.status === "warn" ? "text-warn-ink" : "text-ink-2")} title={e.step}>{e.step}</span>
+                <span className="min-w-0 text-ink-2">
+                  <span className={clsx("md:hidden text-12 font-medium mr-2", e.status === "warn" ? "text-warn-ink" : "text-ink-3")}>{e.step}</span>
+                  {e.detail}{e.actor && e.actor !== "agent" ? <span className="text-ink-3"> · {e.actor}</span> : null}
+                </span>
+                <span className="text-12 leading-5 text-ink-3 tabular-nums max-md:hidden">{e.ms !== "" && Number(e.ms) > 0 ? secs(Number(e.ms)) : ""}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+        <section>
+          <h2 className="pb-2 border-b border-line text-14 font-semibold">Guardrails on this agent</h2>
+          <ul className="text-14 text-ink-2">
+            {(GUARD[node.key] ?? []).map((g) => (
+              <li key={g} className="flex gap-3 py-2.5 border-b border-line"><Lock className="size-4 mt-0.5 shrink-0 text-ink-3" strokeWidth={1.75} />{g}</li>
+            ))}
+            <li className="flex gap-3 py-2.5 border-b border-line"><User className="size-4 mt-0.5 shrink-0 text-ink-3" strokeWidth={1.75} />A person approves anything your rules don&apos;t allow</li>
+          </ul>
+        </section>
+      </div>
+    </>,
   );
 }

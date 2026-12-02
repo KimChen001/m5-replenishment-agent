@@ -372,7 +372,9 @@ def agent_home(user=Depends(current_user)):
         for x in r.head(6).to_dict("records"):
             events.append({"at": x["received_at"], "text": f"{x.get('summary') or 'Supplier replied.'}",
                            "intent": x.get("intent"), "actions": json.loads(x.get("actions") or "[]")})
+    inputs = {k: int(len(store.run_table(rid, f"input_{k}"))) for k in ("inventory", "items", "suppliers", "transport", "contacts")}
     return clean({"run": {"id": rid, "snapshot": run.snapshot_date, "source": run.source_name, "at": run.created_at},
+                  "inputs": inputs,
                   "summary": {k: v for k, v in sm.items() if k != "top"}, "top": sm["top"], "done": done_counts(m),
                   "plan": plan_counts(m), "outcome": outcome_counts(m, user),
                   "forecast": json.loads(run.summary or "{}").get("forecast"),

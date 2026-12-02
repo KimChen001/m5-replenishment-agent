@@ -1,204 +1,524 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowUp, Loader2, Upload } from "lucide-react";
+import { ArrowRight, Check, Loader2, Upload } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { fmtDay, StockAlerts } from "@/components/alerts";
-import { ProposalCard, RichText, ToolSteps, ToolTableView } from "@/components/chat";
-import { doneNote, UploadModal, type RunResult } from "@/components/upload";
-import { AgentAvatar, Button, Card, Spinner } from "@/components/ui";
-import { agoText, fetcher, post, type Card as CardT, type ChatReply, type Me } from "@/lib/api";
+import { AlertDetail, groupAlerts, keyOf } from "@/components/alerts";
+import { AskBar, ChatPanel, type Turn } from "@/components/chat";
+import { takeUploadFlag, UPLOAD_EVENT, usePeople } from "@/components/shell";
+import { UploadModal, type RunBody, type RunResult } from "@/components/upload";
+import { Button, fmt, plural, rich } from "@/components/ui";
+import { approveOne, download, fetcher, post, type AgentHome, type Alerts, type ChatReply, type Me, type StockAlert } from "@/lib/api";
 
-type Need = CardT & { reply_id?: number | null; type?: string; supplier?: string; po?: string; intent_label?: string;
-  summary?: string; ask?: string };
-type Agent = {
-  run: { id: number; snapshot: string; source: string; at: string } | null;
-  summary?: { positions: number; critical: number; risk: number; risk_after?: number; covered?: number; pos: number; po_total: number;
-    transfers: number; auto: number };
-  decide?: Need[];
-  events?: { at: string; text: string; intent: string }[];
-  plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number;
-    already_sent?: number };
-  notes?: string[];
-  outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
-  forecast?: { used: string; why: string; models: number; disagree: number } | null;
-  dates?: { moved: number; file: string | null };
-  auto_enabled?: boolean;
+// Home is the agent's logic laid out as four columns, left to right:
+//   1 your stock count -> 2 what will run out -> 3 the fix (moves, orders) -> 4 the emails waiting for you.
+// Empty before the first upload; during a run each column lights up in turn; then each fills with the plan.
+
+const MODEL = "XGBoost M3";   // the team's Project 1 forecast; the run names the model it used
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// milliseconds per step while the request is in flight; the last step waits for the answer
+const STEP_MS = [1800, 2400, 2400];
+const WORKING = ["Reading your Excel…", "Counting days of stock…", "Finding the cheapest fix…", "Writing the emails…"];
+const COLS = ["Your stock count", "Will run out", "The fix", "Your approval"];
+
+type Plan = {
+  positions: { item_id: string; store_id: string; status: string }[];
+  purchase_orders: { po_id: string; supplier_name: string; units: number; total: number; delivery_date: string; lines: number }[];
+  transfers: { item_id: string; from_store: string; to_store: string; units: number; transport_cost: number }[];
 };
-type Turn = { role: "user" | "assistant"; content: string; reply?: ChatReply; pending?: boolean };
-
-const SUGGEST = ["What if Supplier C is 3 days late?", "Where is the most sales at risk?"];
-function greeting() {
-  const h = new Date().getHours();
-  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-}
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
+type Todo = { id: number | string; type: "message" | "reply"; kind?: string; status: string; title?: string; value?: string;
+  ask?: string; supplier?: string; summary?: string; counterpart?: string };
+type ColState = "todo" | "now" | "done";
 
 export default function HomePage() {
-  const { data, mutate, isLoading } = useSWR<Agent>("/agent", fetcher);
+  const { data, mutate } = useSWR<AgentHome>("/agent", fetcher);
+  const live = !!data?.run;
+  const { data: al } = useSWR<Alerts>(live ? "/alerts" : null, fetcher);
+  const { data: plan } = useSWR<Plan>(live ? "/plan" : null, fetcher);
+  const { data: todo, mutate: reTodo } = useSWR<{ items: Todo[] }>(live ? "/inbox/all?tab=needs" : null, fetcher);
   const { data: me } = useSWR<Me>("/me", fetcher);
   const { mutate: refresh } = useSWRConfig();
-  const [upload, setUpload] = useState(false);
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [q, setQ] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const people = usePeople();
 
-  async function runSample() {
-    setBusy(true);
+  const [upload, setUpload] = useState(false);
+  const [step, setStep] = useState<number | null>(null);      // the run in progress: 0..4
+  const [runName, setRunName] = useState("");
+  const [reveal, setReveal] = useState(false);
+  const [runErr, setRunErr] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
+  const [lowAll, setLowAll] = useState(false);
+  const [view, setView] = useState<"alert" | "chat">("alert");
+  const [sheet, setSheet] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [chatBusy, setChatBusy] = useState(false);
+
+  const role = me?.user.role;
+  const mgr = role === "line_manager";
+  const canRun = !!me && !mgr;
+
+  // the phone top bar's upload button, and other pages asking Home to open the upload window
+  useEffect(() => {
+    const open = () => setUpload(true);
+    window.addEventListener(UPLOAD_EVENT, open);
+    if (takeUploadFlag()) setTimeout(open, 0);
+    return () => window.removeEventListener(UPLOAD_EVENT, open);
+  }, []);
+
+  const reloadAll = () => {
+    mutate();
+    refresh("/alerts");
+    refresh("/plan");
+    refresh("/me");
+    refresh((k) => typeof k === "string" && (k.startsWith("/inbox") || k.startsWith("/messages/")));
+  };
+
+  /** Runs the agent while the four columns light up in turn; the plan fills them when the answer comes. */
+  async function startRun(body: RunBody, name: string): Promise<RunResult> {
+    setRunErr("");
+    setReveal(false);
+    setSheet(false);
+    setRunName(name);
+    let s = 0;
+    setStep(0);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      if (s >= STEP_MS.length) return;
+      t = setTimeout(() => { s += 1; setStep(s); tick(); }, STEP_MS[s]);
+    };
+    tick();
     try {
-      const r = await post<RunResult>("/runs", { demo: "sample" });
-      setNote(doneNote(r));
-      reload();
+      const r = await post<RunResult>("/runs", body);
+      clearTimeout(t);
+      if (r.run == null) { setStep(null); return r; }
+      while (s < 4) { s += 1; setStep(s); await sleep(380); }
+      await Promise.all([mutate(), refresh("/alerts"), refresh("/plan"), refresh("/me"),
+        refresh((k) => typeof k === "string" && k.startsWith("/inbox"))]);
+      setSel(null);
+      setLowAll(false);
+      setStep(null);
+      setReveal(true);
+      return r;
     } catch (e) {
-      setNote((e as Error).message);
-    } finally {
-      setBusy(false);
+      clearTimeout(t);
+      setStep(null);
+      throw e;
     }
   }
+  const runSample = () => startRun({ demo: "sample" }, "the sample data").catch((e) => setRunErr((e as Error).message));
 
-  useEffect(() => { if (turns.length) end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]);
-  const reload = () => { mutate(); refresh("/me"); refresh((k) => typeof k === "string" && k.startsWith("/inbox")); };
+  // ---------- alerts and the selected one ----------
+  const groups = useMemo(() => groupAlerts(al?.alerts ?? []), [al]);
+  const byKey = useMemo(() => new Map([...groups.CRITICAL, ...groups.REORDER, ...groups.OVERSTOCK].map((a) => [keyOf(a), a])), [groups]);
+  const selA: StockAlert | undefined = sel ? byKey.get(sel) : undefined;
+  function select(a: StockAlert) {
+    setSel(keyOf(a));
+    setView("alert");
+    setSheet(true);
+  }
+  function nav(dir: number) {
+    if (!selA) return;
+    const rows = groups[selA.status], i = rows.indexOf(selA);
+    const nx = rows[Math.max(0, Math.min(rows.length - 1, i + dir))];
+    if (nx && nx !== selA) select(nx);
+  }
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setSheet(false); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
 
   async function ask(text: string) {
-    if (!text.trim()) return;
-    setQ("");
-    const history = [...turns.filter((t) => !t.pending).map(({ role, content }) => ({ role, content })), { role: "user", content: text }];
+    setView("chat");
+    setSheet(true);
+    const history = [...turns.filter((t) => !t.pending).map(({ role: r, content }) => ({ role: r, content })), { role: "user", content: text }];
     setTurns((t) => [...t, { role: "user", content: text }, { role: "assistant", content: "", pending: true }]);
+    setChatBusy(true);
     try {
       const r = await post<ChatReply>("/agent/chat", { messages: history });
       setTurns((t) => [...t.slice(0, -1), { role: "assistant", content: r.answer, reply: r }]);
     } catch (e) {
       setTurns((t) => [...t.slice(0, -1), { role: "assistant", content: (e as Error).message }]);
+    } finally {
+      setChatBusy(false);
     }
   }
 
-  const name = me?.user.display_name.split(" (")[0].split(" ")[0] ?? "";
-  const canRun = !!me && me.user.role !== "line_manager";      // a line manager signs off; uploading is the operator's
-  const hello = me ? `${greeting()}${name ? `, ${name}` : ""}` : " ";   // only in the browser: the time of day isn't known at build time
-  const s = data?.summary;
-  const p = data?.plan;
-  const o = data?.outcome;
-  const decide = data?.decide ?? [];
+  if (!data) return <div className="h-full" />;
 
-  // fold several of the same kind into one row; orders and questions stay one per row
-  const waiting = decide.filter((c) => c.type !== "reply" && c.kind !== "supplier_answer").length;   // emails stay in the Inbox
+  const modal = canRun && <UploadModal open={upload} onClose={() => setUpload(false)} onRun={startRun} onReopen={() => setUpload(true)} />;
+
+  // ---------- which state the page is in ----------
+  const running = step != null;
+  const empty = !running && !data.run;
+  const ready = !running && !!data.run && !!al;
+  const state = (i: number): ColState => (step != null ? (i < step ? "done" : i === step ? "now" : "todo") : empty ? (i === 0 ? "now" : "todo") : "done");
+
+  // ---------- the header ----------
+  let title = "";
+  let sub: ReactNode = "";
+  if (step != null) {
+    title = WORKING[Math.min(step, 3)];
+    sub = `The agent is working through ${runName}. Nothing goes out until you approve.`;
+  } else if (empty) {
+    title = mgr ? "Waiting for this week’s stock count." : "Upload this week’s stock count.";
+    sub = mgr ? `${cap(people.operator)} uploads the Excel; what needs your sign-off comes to you.`
+      : "The agent goes through it in four steps, left to right. Nothing goes out until you approve.";
+  } else if (data.run) {
+    title = headline(data, groups.CRITICAL);
+    const tip = data.dates?.moved && data.dates.file
+      ? `${data.run.source} is dated ${fmt.long(data.dates.file)}; its dates were moved forward so the stock count is today.` : data.run.source;
+    sub = <span className="cursor-default" title={tip}>Stock count {fmt.day(data.run.snapshot)} · {data.run.source}</span>;
+  }
+  const o = data.outcome, p = data.plan;
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex-1 overflow-y-auto no-scrollbar">
-        <div className="max-w-[880px] mx-auto px-8 pt-9 pb-44">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <div className="text-[26px] font-semibold">{hello}</div>
-              {data?.run && (
-                <div className="text-[13px] text-mute mt-1 flex items-center gap-2 flex-wrap">
-                  <span className={clsx("size-1.5 rounded-full", data.auto_enabled ? "bg-brand-500" : "bg-warn-700")} />
-                  {data.auto_enabled ? "Agent on" : <Link href="/settings" className="text-warn-700 font-medium">Automatic sending is off: everything waits for you</Link>}
-                  <span><span className="max-sm:hidden">· </span>last run {agoText(data.run.at)} · stock count of {fmtDay(data.run.snapshot)}
-                    {data.dates?.moved ? <span title={`The file's stock count is dated ${data.dates.file}; every date was moved forward so the plan starts today.`}> (file dated {data.dates.file}, moved to today)</span> : null}</span>
-                </div>
-              )}
-            </div>
-            {canRun && <Button variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setUpload(true)}><Upload className="size-4" />Upload this week&apos;s Excel</Button>}
-          </div>
-
-          {isLoading && <Spinner />}
-          {note && <div className="mt-5 rounded-xl bg-brand-50 border border-brand-100 px-4 py-3 text-[13.5px] text-brand-700">{note}</div>}
-
-          {data && !data.run && (
-            <div className="mt-7 flex gap-3.5">
-              <AgentAvatar />
-              <Card className="flex-1 px-5 py-4">
-                <div className="text-[15px] leading-7">
-                  Upload this week&apos;s stock count. I&apos;ll check every item and store, plan orders and transfers,
-                  send the routine emails your settings allow, and bring you the rest.
-                </div>
-                {canRun && <div className="flex flex-wrap items-center gap-2 mt-3">
-                  <Button variant="primary" loading={busy} onClick={runSample}>Try it with the sample data</Button>
-                  <Button onClick={() => setUpload(true)}>Upload my file</Button>
-                  <span className="text-[12.5px] text-mute">Sample: 30 items, 10 stores in 3 states, 5 suppliers</span>
-                </div>}
-              </Card>
-            </div>
-          )}
-
-          {data?.run && s && p && o && (
-            <>
-              {/* one line: what waits for a person; the list itself is in the Inbox */}
-              {waiting > 0 && (
-                <Link href="/inbox" className="mt-6 flex items-center gap-3 rounded-2xl bg-white border border-line px-4 py-3 hover:border-brand-200">
-                  <span className="size-2 rounded-full bg-[#f5a524] shrink-0" />
-                  <span className="flex-1 text-[14px]"><b className="font-semibold">{waiting}</b> {waiting === 1 ? "item waits" : "items wait"} for your approval
-                    <span className="text-mute"> · nothing goes out until you approve</span></span>
-                  <span className="text-[13px] font-medium text-brand-700 whitespace-nowrap">Review in Inbox →</span>
-                </Link>
-              )}
-              <StockAlerts />
-
-              {/* about this plan, in two lines */}
-              <div className="mt-9 text-[13px] text-mute leading-6">
-                <div>
-                  This plan: {plural(p.orders, "order")} ({p.order_value}) · {plural(p.transfers, "store")} sending stock to others
-                  {p.transfer_saving ? ` (saves ${p.transfer_saving} vs buying)` : ""}{p.overstock ? ` · ${plural(p.overstock, "overstock plan")}` : ""}.{" "}
-                  <Link href="/inbox#done" className="hover:text-ink">{plural(o.auto, "email")} went out on their own under your rules.</Link>
-                </div>
-                {data.forecast && (
-                  <Link href="/data?tab=forecast" className="block hover:text-ink">
-                    Forecast: <span className="text-ink/80 font-medium">{data.forecast.used}</span>{data.forecast.models > 1 ? `, ${data.forecast.why}` : ""}.
-                    {data.forecast.disagree > 0 && <span className="text-warn-700"> Forecasts disagree on {data.forecast.disagree} item-store positions.</span>}
-                  </Link>
-                )}
-                {data.notes?.map((n) => <div key={n} className="text-warn-700">{n}</div>)}
-              </div>
-            </>
-          )}
-
-          {!!turns.length && <div className="mt-8 space-y-5">
-            {turns.map((t, i) => t.role === "user" ? (
-              <div key={i} className="flex justify-end"><div className="max-w-[75%] rounded-2xl rounded-br-md bg-ink text-white text-[14.5px] px-4 py-2.5">{t.content}</div></div>
-            ) : (
-              <div key={i} className="flex gap-3.5">
-                <AgentAvatar />
-                <div className="flex-1 min-w-0 space-y-3">
-                  {t.pending ? <div className="text-[14px] text-mute flex items-center gap-2 py-1"><Loader2 className="size-4 animate-spin" />Working on it…</div> : (
-                    <>
-                      {t.reply && <ToolSteps steps={t.reply.steps} />}
-                      <div className="text-[15px] leading-7"><RichText text={t.content} /></div>
-                      {t.reply?.tables.map((tb, j) => <ToolTableView key={j} t={tb} />)}
-                      {t.reply?.proposals.map((pp, j) => <ProposalCard key={j} p={pp} onDone={reload} />)}
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>}
-          <div ref={end} />
+    <div className="h-full flex flex-col overflow-y-auto xl:overflow-hidden thin-scroll bg-[#f6f4ef]">
+      <header className={clsx("shrink-0 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 px-8 max-md:px-4 pt-6 max-md:pt-4 pb-5", reveal && "animate-rise")}>
+        <div className="min-w-0">
+          <h1 key={title} className="text-28 max-md:text-20 font-semibold tracking-[-0.022em] text-balance animate-fade-in">{title}</h1>
+          <p className="mt-1 text-14 text-ink-3 text-pretty flex items-center gap-2">
+            {running && <Loader2 className="size-3.5 animate-spin shrink-0" />}{sub}
+          </p>
+          {runErr && <p className="mt-1 text-14 text-risk-ink">{runErr}</p>}
+          {ready && data.notes?.map((n) => <p key={n} className="mt-1 text-12 text-warn-ink">{n}</p>)}
         </div>
+        {ready && canRun && (
+          <Button className="max-md:hidden" onClick={() => setUpload(true)}><Upload className="size-4" strokeWidth={1.75} />Upload this week’s Excel</Button>
+        )}
+      </header>
+
+      <div className="flex-1 min-h-0 px-8 max-md:px-4 pb-4 grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-4">
+        {/* 1 your stock count */}
+        <Column n={1} state={state(0)} title={COLS[0]}
+          big={ready ? fmt.n0(data.summary?.positions ?? 0) : undefined} unit="item-store positions"
+          line={ready ? `${storeCount(plan)} stores · ${itemCount(plan)} items · ${(data.pipeline?.nodes[0]?.headline ?? "").split(";")[0]}` : undefined}
+          idle={empty ? "Stock on hand for every item at every store. Upload it as Excel; the agent matches your columns." : "Reading the sheets and matching your columns."}
+          foot={ready && canRun ? <Button size="sm" className="w-full justify-center" onClick={() => setUpload(true)}><Upload className="size-4" strokeWidth={1.75} />Upload a new stock count</Button> : null}>
+          {empty && canRun && (
+            <div className="rounded-[10px] bg-white p-3 space-y-2 shadow-[0_1px_2px_rgba(20,23,20,0.06)]">
+              <Button variant="primary" className="w-full justify-center" onClick={() => setUpload(true)}><Upload className="size-4" />Upload Excel</Button>
+              <Button className="w-full justify-center" onClick={runSample}>Try it with the sample data</Button>
+              <button onClick={() => download("/template", "upload_template.xlsx").catch((e) => setRunErr((e as Error).message))}
+                className="block w-full pt-1 text-12 font-medium text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:text-ink">Download the blank template</button>
+            </div>
+          )}
+          {ready && data.inputs && <SheetCard inputs={data.inputs} models={data.forecast?.models ?? 1} used={data.forecast?.used || MODEL} />}
+          {ready && plan && <StoreRows plan={plan} />}
+        </Column>
+
+        {/* 2 what will run out */}
+        <Column n={2} state={state(1)} title={COLS[1]}
+          big={ready ? fmt.n0(groups.CRITICAL.length) : undefined} unit={ready ? runOutWhen(data, groups.CRITICAL) : ""}
+          line={ready ? (groups.REORDER.length ? `${plural(groups.REORDER.length, "more is", "more are")} getting low` : "Nothing else is getting low") : undefined}
+          idle={empty ? `The agent forecasts each item’s daily sales with ${MODEL} and counts how many days the stock lasts.` : `Forecasting with ${MODEL}, day by day, for every item at every store.`}>
+          {ready && (
+            <div>
+              {groups.CRITICAL.map((a) => <AlertRow key={keyOf(a)} a={a} on={sheet && selA === a} onClick={() => select(a)} />)}
+              {groups.REORDER.length > 0 && (
+                <>
+                  <p className="px-4 pt-4 pb-2 text-12 font-medium text-ink-3">Getting low · {fmt.n0(groups.REORDER.length)}</p>
+                  {(lowAll ? groups.REORDER : groups.REORDER.slice(0, 4)).map((a) => <AlertRow key={keyOf(a)} a={a} on={sheet && selA === a} onClick={() => select(a)} />)}
+                  {!lowAll && groups.REORDER.length > 4 && (
+                    <button onClick={() => setLowAll(true)} className="w-full px-4 py-3 text-left text-12 font-medium text-ink-2 hover:bg-subtle hover:text-ink">
+                      Show all {fmt.n0(groups.REORDER.length)}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </Column>
+
+        {/* 3 the fix */}
+        <Column n={3} state={state(2)} title={COLS[2]}
+          big={ready ? fmt.n0((p?.transfers ?? 0) + (p?.orders ?? 0)) : undefined} unit="fixes planned"
+          line={ready ? `${plural(p?.transfers ?? 0, "store move")} · ${plural(p?.orders ?? 0, "supplier order")}` : undefined}
+          idle={empty ? "First it moves stock from stores that have plenty; what is still missing is ordered from the supplier." : "Comparing store moves with supplier orders, item by item."}
+          foot={ready && p?.transfer_saving ? <p className="text-12 text-ink-3">Moving instead of buying saves <b className="font-semibold text-ink">{p.transfer_saving}</b>.</p> : null}>
+          {ready && plan && <FixRows plan={plan} />}
+        </Column>
+
+        {/* 4 your approval */}
+        <Column n={4} state={step != null ? state(3) : empty ? "todo" : (o?.needs ?? 0) > 0 ? "now" : "done"} title={COLS[3]}
+          big={ready ? fmt.n0(o?.needs ?? 0) : undefined} unit={mgr ? "wait for your sign-off" : "emails wait for you"}
+          line={ready ? (mgr ? "Each one is sent once you sign it off." : "Nothing is sent until you approve.") : undefined}
+          idle={empty ? "Every order and store move becomes an email. You read it and approve; only then is it sent." : "Writing an email for each order and store move, and checking every number."}
+          foot={ready ? (
+            <Link href="/inbox" className="flex items-center justify-center gap-2 h-9 rounded-ctl bg-[#3f7a5e] text-white text-14 font-medium shadow-ctl hover:bg-[#356a51]">
+              Open the Inbox<ArrowRight className="size-4" strokeWidth={2} />
+            </Link>) : null}>
+          {ready && <TodoRows items={todo?.items ?? []} onDone={() => { reTodo(); reloadAll(); }} />}
+        </Column>
       </div>
 
-      {me?.llm && <div className="absolute bottom-0 left-0 right-0 pb-6 pt-10 bg-gradient-to-t from-canvas via-canvas to-transparent">
-        <div className="max-w-[880px] mx-auto px-8">
-          <form onSubmit={(e) => { e.preventDefault(); ask(q); }}
-            className="rounded-2xl bg-white border border-line shadow-[0_6px_24px_rgba(16,40,28,.08)] flex items-center gap-2 pl-4 pr-2 py-2">
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about this week…"
-              className="flex-1 min-w-0 outline-none text-[14.5px] py-1.5 placeholder:text-mute" />
-            <div className="hidden lg:flex gap-1.5 text-[12px]">
-              {SUGGEST.map((t) => (
-                <button type="button" key={t} onClick={() => ask(t)} className="px-2.5 py-1 rounded-full bg-canvas text-mute whitespace-nowrap hover:text-ink">{t}</button>
-              ))}
-            </div>
-            <button type="submit" aria-label="Send" disabled={!q.trim()} className="size-8 shrink-0 rounded-lg bg-brand-600 text-white grid place-items-center disabled:opacity-40"><ArrowUp className="size-4" /></button>
-          </form>
-        </div>
-      </div>}
+      {ready && me?.llm && <div className="shrink-0 px-8 max-md:px-4"><AskBar onAsk={ask} busy={chatBusy} chips={!turns.length} suggest={suggestions(groups.CRITICAL, plan)} /></div>}
 
-      <UploadModal open={upload} onClose={() => setUpload(false)}
-        onDone={(r) => { setNote(doneNote(r)); reload(); }} />
+      {/* details and chat: a drawer from the right, only when asked for */}
+      <div onClick={() => setSheet(false)} aria-hidden="true"
+        className={clsx("fixed inset-0 z-40 bg-ink/25 transition-opacity duration-150", sheet ? "opacity-100" : "opacity-0 pointer-events-none")} />
+      <aside aria-label={view === "chat" ? "Ask Replenish" : "Alert details"}
+        className={clsx("@container fixed inset-y-0 right-0 z-50 w-[min(640px,94vw)] max-md:w-screen flex flex-col overflow-hidden bg-surface shadow-pop",
+          "transition-[opacity,visibility,translate] duration-150", sheet ? "opacity-100 visible translate-x-0" : "opacity-0 invisible translate-x-4")}>
+        {view === "chat" ? (
+          <ChatPanel turns={turns} back={selA ? `${selA.item} at ${selA.store}` : null} busy={chatBusy} withInput onAsk={ask}
+            onBack={() => { if (selA) setView("alert"); else setSheet(false); }} onProposalDone={reloadAll} />
+        ) : selA ? (
+          <AlertDetail key={keyOf(selA)} a={selA} pos={groups[selA.status].indexOf(selA) + 1} total={groups[selA.status].length}
+            onNav={nav} onClose={() => setSheet(false)} me={me} people={people} onApproved={reloadAll} />
+        ) : null}
+      </aside>
+      {modal}
     </div>
   );
+}
+
+// ---------- the four columns: pillars with a coloured head, a tinted body and white cards ----------
+// four colours, kept calm: a coloured stripe and number, a soft tinted head, an almost neutral body
+const PILLAR = [
+  { c: "#5b7085", head: "#e9edf1", body: "#f2f4f5" },   // 1 your stock count: slate
+  { c: "#b8524b", head: "#f5e6e4", body: "#f8f2f1" },   // 2 will run out: brick
+  { c: "#a87a2e", head: "#f3eadb", body: "#f8f4ec" },   // 3 the fix: ochre
+  { c: "#3f7a5e", head: "#e3eee8", body: "#f1f6f3" },   // 4 your approval: sage
+];
+
+function Column({ n, state, title, big, unit, line, idle, foot, children }: {
+  n: number; state: ColState; title: string; big?: string; unit?: string; line?: string; idle?: string; foot?: ReactNode; children?: ReactNode;
+}) {
+  const c = PILLAR[n - 1];
+  const working = state === "now" && big == null;
+  const off = state === "todo";
+  return (
+    <div className="relative min-h-0 max-xl:h-[600px] max-md:h-auto max-md:max-h-[600px]">
+      <section className="h-full flex flex-col rounded-[14px] overflow-hidden ring-1 ring-inset ring-black/[0.05] transition-colors duration-300"
+        style={{ background: off ? "#efeee9" : c.body }}>
+        <div className="shrink-0 h-12 px-4 flex items-center gap-2.5 border-t-[3px] transition-colors duration-300"
+          style={{ background: off ? "#e7e6e1" : c.head, borderTopColor: off ? "#c9c8c2" : c.c }}>
+          <span className="size-6 rounded-full grid place-items-center text-12 font-semibold shrink-0 text-white transition-colors duration-300"
+            style={{ background: off ? "#b3b2ac" : c.c }}>
+            {working ? <Loader2 className="size-3.5 animate-spin" /> : state === "done" && big == null ? <Check className="size-3.5" strokeWidth={2.5} /> : n}
+          </span>
+          <span className={clsx("text-14 font-semibold truncate", off ? "text-ink-3" : "text-ink")}>{title}</span>
+          {big != null && <span className="ml-auto h-6 min-w-6 px-2 rounded-full bg-white grid place-items-center text-12 font-semibold tabular-nums" style={{ color: c.c }}>{big}</span>}
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-3 space-y-2.5">
+          {big != null ? (
+            <div className="px-1 pt-1 pb-1 animate-fade-in">
+              <p className="text-16 font-semibold text-ink">{big} {unit}</p>
+              {line && <p className="mt-0.5 text-12 text-ink-2 text-pretty">{line}</p>}
+            </div>
+          ) : (
+            <div className={clsx("rounded-[10px] p-4 text-14 text-pretty", off ? "text-ink-3 border border-dashed border-[#cfcec8]" : "bg-white text-ink-2 shadow-[0_1px_2px_rgba(20,23,20,0.06)]")}>
+              {working && <p className="mb-2 text-12 font-semibold uppercase tracking-[0.04em] text-ink">Working on it…</p>}
+              {idle}
+            </div>
+          )}
+          {children}
+        </div>
+        {foot && <div className={clsx("shrink-0 p-3 pt-0", off ? "" : "")}>{foot}</div>}
+      </section>
+    </div>
+  );
+}
+
+/** A white card inside a pillar. */
+function Tile({ children, onClick, on, className }: { children: ReactNode; onClick?: () => void; on?: boolean; className?: string }) {
+  const cls = clsx("block w-full text-left rounded-[10px] bg-white p-3.5 shadow-[0_1px_2px_rgba(20,23,20,0.06)] ring-1 ring-inset transition-[box-shadow]",
+    on ? "ring-ink" : "ring-black/[0.04]", onClick && "hover:shadow-[0_4px_12px_rgba(20,23,20,0.08)]", className);
+  return onClick ? <button onClick={onClick} className={cls}>{children}</button> : <div className={cls}>{children}</div>;
+}
+
+const storeCount = (p?: Plan) => (p ? new Set(p.positions.map((x) => x.store_id)).size : 0);
+const itemCount = (p?: Plan) => (p ? new Set(p.positions.map((x) => x.item_id)).size : 0);
+
+/** Column 1: the sheets the Excel held; suppliers, costs and contacts all come from here. */
+function SheetCard({ inputs, models, used }: { inputs: NonNullable<AgentHome["inputs"]>; models: number; used: string }) {
+  const rows: [string, string][] = [
+    ["Stock count", `${fmt.n0(inputs.inventory)} rows`],
+    ["Forecast", models > 1 ? `${models} models, uses ${used}` : used],
+    ["Items", `${fmt.n0(inputs.items)} items: supplier, price, minimum order`],
+    ["Suppliers", `${fmt.n0(inputs.suppliers)} suppliers: email, order fee, freight`],
+    ["Transport", `${fmt.n0(inputs.transport)} routes and costs`],
+    ["Contacts", `${fmt.n0(inputs.contacts)} store and team emails`],
+  ];
+  return (
+    <Tile>
+      <p className="text-14 font-semibold">From your Excel</p>
+      <dl className="mt-2 space-y-1.5 text-12">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex gap-2"><dt className="w-[74px] shrink-0 text-ink-3">{k}</dt><dd className="text-ink-2 min-w-0">{v}</dd></div>
+        ))}
+      </dl>
+    </Tile>
+  );
+}
+
+/** Column 1: each store as a card: how many of its items run out or are getting low. */
+function StoreRows({ plan }: { plan: Plan }) {
+  const by = new Map<string, { n: number; out: number; low: number }>();
+  plan.positions.forEach((x) => {
+    if (x.status === "NO DATA") return;
+    const r = by.get(x.store_id) ?? { n: 0, out: 0, low: 0 };
+    r.n += 1;
+    if (x.status === "CRITICAL") r.out += 1;
+    if (x.status === "REORDER") r.low += 1;
+    by.set(x.store_id, r);
+  });
+  return (
+    <>
+      {[...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([st, r]) => (
+        <Tile key={st}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-14 font-semibold">Store <span className="code">{st}</span></span>
+            <span className="text-12 text-ink-3">{r.n} items</span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5 text-12">
+            {r.out > 0 && <span className="px-2 py-0.5 rounded-full bg-[#f5e6e4] text-risk-ink font-medium">{r.out} run out</span>}
+            {r.low > 0 && <span className="px-2 py-0.5 rounded-full bg-[#f3eadb] text-warn-ink font-medium">{r.low} getting low</span>}
+            {!r.out && !r.low && <span className="px-2 py-0.5 rounded-full bg-[#e3eee8] text-accent-ink font-medium">all fine</span>}
+          </div>
+        </Tile>
+      ))}
+    </>
+  );
+}
+
+/** Column 2: one alert as a card: the alarm (item, store, day) and the action under it. */
+function AlertRow({ a, on, onClick }: { a: StockAlert; on: boolean; onClick: () => void }) {
+  const red = a.status === "CRITICAL";
+  const act = a.actions[0];
+  return (
+    <Tile onClick={onClick} on={on}>
+      <div className="flex items-center justify-between gap-2 text-12 font-medium">
+        <span className={clsx("inline-flex items-center gap-1.5", red ? "text-risk-ink" : "text-warn-ink")}>
+          <span className={clsx("size-1.5 rounded-full", red ? "bg-risk" : "bg-warn")} />
+          {a.runs_out ? `Runs out ${fmt.day(a.runs_out)}` : "Getting low"}
+        </span>
+        <span className="text-ink-3 tabular-nums">{fmt.days(a.dos)} days left</span>
+      </div>
+      <p className="mt-2 text-14 font-semibold">{rich(`${a.item} at ${a.store}`, { code: true })}</p>
+      {act && <p className="mt-1 text-12 text-ink-2 text-pretty">{rich(act.text, { code: true, nums: true, b: "font-semibold" })}</p>}
+    </Tile>
+  );
+}
+
+/** Column 3: the moves (one card per sending store) and the orders (one card per supplier). */
+function FixRows({ plan }: { plan: Plan }) {
+  const moves = new Map<string, { to: Set<string>; units: number; cost: number; items: Set<string> }>();
+  plan.transfers.forEach((t) => {
+    const m = moves.get(t.from_store) ?? { to: new Set<string>(), units: 0, cost: 0, items: new Set<string>() };
+    m.to.add(t.to_store);
+    m.units += t.units;
+    m.cost += t.transport_cost;
+    m.items.add(t.item_id);
+    moves.set(t.from_store, m);
+  });
+  const mv = [...moves.entries()].sort((a, b) => b[1].units - a[1].units);
+  const Tag = ({ children, tone }: { children: ReactNode; tone: "move" | "order" }) => (
+    <span className={clsx("px-2 py-0.5 rounded-full text-12 font-medium",
+      tone === "move" ? "bg-[#e9edf1] text-[#46596c]" : "bg-[#f3eadb] text-[#7a5518]")}>{children}</span>
+  );
+  return (
+    <>
+      {mv.map(([from, m]) => (
+        <Tile key={from}>
+          <div className="flex items-center justify-between gap-2"><Tag tone="move">Store move</Tag><span className="text-12 text-ink-3 tabular-nums">{fmt.usd(m.cost)} transport</span></div>
+          <p className="mt-2 text-14 font-semibold"><span className="code">{from}</span> <span className="text-ink-3 font-normal">→</span>{" "}
+            {[...m.to].sort().map((x, k) => <span key={x}>{k > 0 && ", "}<span className="code">{x}</span></span>)}</p>
+          <p className="mt-1 text-12 text-ink-2">{fmt.n0(m.units)} units of {plural(m.items.size, "item")}</p>
+        </Tile>
+      ))}
+      {plan.purchase_orders.map((po) => (
+        <Tile key={po.po_id}>
+          <div className="flex items-center justify-between gap-2"><Tag tone="order">Supplier order</Tag><span className="text-12 text-ink-3 tabular-nums">{fmt.usd(po.total)}</span></div>
+          <p className="mt-2 text-14 font-semibold">{po.supplier_name}</p>
+          <p className="mt-1 text-12 text-ink-2">{fmt.n0(po.units)} units, {plural(po.lines, "line")} · arrives {fmt.day(po.delivery_date)}</p>
+        </Tile>
+      ))}
+    </>
+  );
+}
+
+/** Column 4: the emails waiting for this person; approve one right here (it asks once more) or open it in the Inbox. */
+function TodoRows({ items, onDone }: { items: Todo[]; onDone: () => void }) {
+  const [sure, setSure] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  if (!items.length) return <Tile><p className="text-14 text-ink-3">Nothing waits for you.</p></Tile>;
+  async function approve(t: Todo) {
+    const k = `${t.type}${t.id}`;
+    if (sure !== k) { setSure(k); return; }
+    setBusy(k);
+    setErr("");
+    try {
+      await approveOne(Number(t.id), t.status);
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+      setSure(null);
+    }
+  }
+  return (
+    <>
+      {err && <p className="px-1 text-12 text-risk-ink">{err}</p>}
+      {items.map((t) => {
+        const k = `${t.type}${t.id}`;
+        const reply = t.type === "reply";
+        const href = reply ? `/inbox#reply-${t.id}` : `/inbox#${t.id}`;
+        return (
+          <Tile key={k}>
+            <Link href={href} className="block group">
+              <p className="text-14 font-medium group-hover:underline decoration-line-strong underline-offset-2 text-pretty">
+                {reply ? `${t.supplier ?? t.counterpart} replied` : sepTitle(t.title)}
+              </p>
+              <p className="text-12 text-ink-3 truncate">{reply ? t.summary : [t.counterpart, t.value].filter(Boolean).join(" · ")}</p>
+            </Link>
+            {!reply && t.ask === "approve" && (
+              <div className="mt-2 flex items-center gap-2">
+                <Button size="sm" variant={sure === k ? "primary" : undefined} loading={busy === k} onClick={() => approve(t)}>
+                  {sure === k ? "Confirm: approve" : "Approve"}
+                </Button>
+                {sure === k && <button onClick={() => setSure(null)} className="text-12 text-ink-3 hover:text-ink">Cancel</button>}
+              </div>
+            )}
+          </Tile>
+        );
+      })}
+    </>
+  );
+}
+
+/** Questions about this plan's own items and suppliers. */
+function suggestions(crit: StockAlert[], plan?: Plan) {
+  const out: string[] = [];
+  const a = crit[0];
+  if (a) out.push(`Why will ${a.item} at ${a.store} run out?`);
+  out.push("Why move stock instead of ordering more?");
+  const po = plan?.purchase_orders[0];
+  if (po) out.push(`What if ${po.supplier_name.replace(/ \(demo\)$/, "")} delivers 3 days late?`);
+  return out;
+}
+
+const sepTitle = (s?: string) => (s ?? "").replace(/\b(\d{4,})\b/g, (m) => Number(m).toLocaleString("en-US"));
+const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+
+/** "run out within 3 days" / "run out by tomorrow" for column 2. */
+function runOutWhen(d: AgentHome, crit: StockAlert[]) {
+  const last = crit.map((a) => a.runs_out).filter(Boolean).sort().pop();
+  const days = last && d.run ? Math.round((Date.parse(last) - Date.parse(d.run.snapshot.slice(0, 10))) / 864e5) : null;
+  return days == null ? "run out before a delivery" : days <= 1 ? "run out by tomorrow" : `run out within ${days} days`;
+}
+
+/** The page title once the plan is there: what runs out and whether it is covered. */
+function headline(d: AgentHome, crit: StockAlert[]) {
+  const s = d.summary!;
+  const n = s.critical;
+  if (!n) return "Nothing runs out before its next delivery.";
+  const cov = s.covered ?? 0;
+  const when = runOutWhen(d, crit).replace("run out ", "");
+  return cov >= n ? `${plural(n, "item")} will run out ${when}. Store moves cover all of them.`
+    : `${plural(n, "item")} will run out ${when}. The agent planned a fix for each.`;
 }

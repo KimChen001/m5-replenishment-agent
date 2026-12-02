@@ -4,7 +4,6 @@ import clsx from "clsx";
 import { Download, File as FileIcon, FileSpreadsheet, FileText, ImageIcon, Mail } from "lucide-react";
 import { useState } from "react";
 import { agoText, download } from "@/lib/api";
-import { Card } from "./ui";
 
 export type FileCard = {
   id: number; name: string; kind: "email" | "attachment"; direction: "in" | "out"; size: number; mime: string; at: string;
@@ -17,11 +16,7 @@ function Icon({ f }: { f: FileCard }) {
   const n = f.name.toLowerCase();
   const I = f.kind === "email" ? Mail : /\.(xlsx|xls|xlsm|csv)$/.test(n) ? FileSpreadsheet : n.endsWith(".pdf") ? FileText
     : f.mime.startsWith("image/") ? ImageIcon : FileIcon;
-  return (
-    <span className={clsx("size-8 rounded-lg grid place-items-center shrink-0", f.direction === "in" ? "bg-info-50 text-info-700" : "bg-brand-50 text-brand-700")}>
-      <I className="size-4" />
-    </span>
-  );
+  return <I className="size-4 shrink-0 text-ink-3" strokeWidth={1.75} aria-hidden="true" />;
 }
 
 /** Every original on one order: what the supplier sent and what we sent, kept as they were, with fingerprints. */
@@ -37,40 +32,47 @@ export function FilesCard({ files, poId, poRef }: { files: FileCard[]; poId: num
   const get = (path: string, name: string) => download(path, name).catch((e) => setErr((e as Error).message));
 
   return (
-    <Card className="overflow-hidden text-[13.5px]">
-      <div className="flex items-center justify-between px-5 pt-4 pb-2">
-        <div className="text-[12px] text-mute">Files on {poRef ?? "this message"} <span className="opacity-70">· originals, kept as they were</span></div>
+    <section aria-label="Original files">
+      <div className="flex items-baseline justify-between gap-4 pb-2">
+        <h3 className="text-14 font-semibold">
+          Files on {poRef ? <span className="code">{poRef}</span> : "this message"}
+          <span className="ml-2 text-12 font-normal text-ink-3">originals, kept as they were</span>
+        </h3>
         {poId && (
           <button onClick={() => get(`/orders/${poId}/files.zip`, `${poRef ?? "order"}_originals.zip`)}
-            className="text-[12.5px] text-brand-700 font-medium flex items-center gap-1"><Download className="size-3.5" />Download all</button>
+            className="inline-flex items-center gap-1 text-12 font-medium text-ink-2 hover:text-ink shrink-0">
+            <Download className="size-3.5" strokeWidth={1.75} />Download all
+          </button>
         )}
       </div>
-      <ul className="divide-y divide-line">
+      <ul className="border-t border-line">
         {shown.map((f) => (
-          <li key={f.id}>
+          <li key={f.id} className="border-b border-line">
             <button onClick={() => get(`/files/${f.id}`, f.name)} title="Download the original"
-              className="w-full text-left flex items-center gap-3 px-5 py-2.5 hover:bg-canvas">
-              <Icon f={f} />
-              <div className="flex-1 min-w-0">
-                <div className="truncate"><span className="font-medium">{f.kind === "email" ? (f.direction === "in" ? (f.name.startsWith("store_") ? "Store's original message" : "Supplier's original message") : f.name) : f.name}</span>
-                  <span className="text-mute"> · {size(f.size)} · {agoText(f.at)}</span></div>
-                <div className={clsx("text-[12px] truncate", f.note?.startsWith("read") ? "text-brand-700" : f.note?.includes("person") ? "text-warn-700" : "text-mute")}>
+              className="w-full text-left grid grid-cols-[16px_minmax(0,1fr)_auto] gap-x-3 items-start py-3 px-1 hover:bg-subtle transition-colors">
+              <span className="mt-0.5"><Icon f={f} /></span>
+              <span className="min-w-0">
+                <span className="block truncate text-14">
+                  <span className="font-medium">{f.kind === "email" ? (f.direction === "in" ? (f.name.startsWith("store_") ? "Store's original message" : "Supplier's original message") : f.name) : f.name}</span>
+                  <span className="text-ink-3"> · {size(f.size)} · {agoText(f.at)}</span>
+                </span>
+                <span className={clsx("block mt-0.5 text-12 truncate", f.note?.includes("person") ? "text-warn-ink" : "text-ink-3")}>
                   {f.note ? `${f.note} · ` : ""}fingerprint {f.fingerprint}
-                </div>
-              </div>
-              <span className={clsx("text-[11.5px] px-2 py-0.5 rounded-full shrink-0", f.direction === "in" ? "bg-info-50 text-info-700" : "bg-brand-50 text-brand-700")}>
-                {f.direction === "in" ? (f.name.startsWith("store_") ? "from store" : "from supplier") : "we sent"}
+                </span>
+              </span>
+              <span className="text-12 text-ink-3 whitespace-nowrap mt-0.5">
+                {f.direction === "in" ? (f.name.startsWith("store_") ? "From the store" : "From the supplier") : "We sent"}
               </span>
             </button>
           </li>
         ))}
       </ul>
       {!!rest.length && (
-        <button onClick={() => setMore(!more)} className="w-full text-left px-5 py-2.5 border-t border-line text-[12.5px] text-mute hover:text-ink">
+        <button onClick={() => setMore(!more)} className="mt-2 text-12 font-medium text-ink-2 hover:text-ink">
           {more ? "Show less" : `+ ${rest.length} more email${rest.length > 1 ? "s" : ""} we sent about this order (store notices, notes)`}
         </button>
       )}
-      {err && <div className="px-5 pb-3 text-[12.5px] text-risk-700">{err}</div>}
-    </Card>
+      {err && <p className="mt-2 text-12 text-risk-ink">{err}</p>}
+    </section>
   );
 }

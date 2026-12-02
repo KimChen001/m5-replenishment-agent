@@ -1,58 +1,183 @@
 @import "tailwindcss";
 
-/* Replenish design tokens: the whole look lives here */
+/* Replenish design tokens (light). Every colour is a token; components use tokens only.
+   Warm neutrals, ink text, hairlines, one deep green accent for the one primary action and for covered / done.
+   Colour otherwise means stock risk only: red = will run out, amber = below safety stock, slate = overstocked.
+   Workflow states ("waits for approval", "sent") are grey words. */
 @theme {
-  --color-ink: #14201a;
-  --color-mute: #66746c;
-  --color-line: #e7ebe6;
-  --color-canvas: #f6f8f5;
-  --color-brand-50: #ecfbf2;
-  --color-brand-100: #d3f5e1;
-  --color-brand-200: #a7eac4;
-  --color-brand-500: #18a55a;
-  --color-brand-600: #12894a;
-  --color-brand-700: #0f6e3c;
-  --color-warn-50: #fff4e5;
-  --color-warn-700: #9a5200;
-  --color-risk-50: #fdecec;
-  --color-risk-500: #e5484d;
-  --color-risk-700: #b42318;
-  --color-info-50: #eaf1ff;
-  --color-info-700: #2453b3;
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  /* surfaces, slightly warm */
+  --color-page: #ffffff;
+  --color-surface: #ffffff;
+  --color-rail: #f8f8f6;
+  --color-subtle: #f7f7f5;          /* hover, table heads, the current strip step */
+  --color-selected: #f1f2ee;        /* selected row */
+  --color-rail-hover: #efefeb;
+  --color-rail-on: #e9eae5;         /* current page in the rail */
+  --color-line: #e8e8e3;            /* hairlines */
+  --color-line-strong: #d6d7d1;     /* control borders, empty rings */
+  --color-grid: #eeeeea;            /* chart gridlines */
+
+  /* text */
+  --color-ink: #141714;             /* text, key numbers */
+  --color-ink-2: #4a504b;           /* secondary text */
+  --color-ink-3: #646a64;           /* labels, meta, status */
+  --color-ink-4: #a3a8a2;           /* separators and ticks only, never text */
+  --color-on-ink: #ffffff;
+  --color-on-accent: #ffffff;
+  --color-avatar: #e6e7e2;
+  --color-logo: #141714;
+
+  /* one accent: deep pine green */
+  --color-accent: #17694a;
+  --color-accent-hover: #115a3e;
+  --color-accent-soft: #eef5f0;     /* the chosen option row */
+  --color-accent-ink: #145e42;      /* green text */
+  --color-accent-wash: rgb(23 105 74 / 0.1);
+
+  /* colour only for problems */
+  --color-risk: #d03c3c;            /* will run out */
+  --color-risk-ink: #ae2f2b;
+  --color-risk-soft: #fceeee;
+  --color-warn: #c48a0e;            /* below safety stock */
+  --color-warn-ink: #845700;
+  --color-warn-soft: #fbf3e1;
+  --color-over: #8a94a2;            /* overstocked: muted slate */
+  --color-ok-fill: #e3e5e0;         /* healthy, in bars only */
+
+  /* charts */
+  --color-chart-sold: #8e938d;
+  --color-chart-fc: #141714;
+  --color-chart-none: #2e332f;
+
+  /* the names the older pages use, mapped onto the new palette (phase 2 replaces them) */
+  --color-mute: #646a64;
+  --color-canvas: #f7f7f5;
+  --color-brand-50: #eef5f0;
+  --color-brand-100: #dcebe2;
+  --color-brand-200: #c2dacb;
+  --color-brand-500: #17694a;
+  --color-brand-600: #17694a;
+  --color-brand-700: #145e42;
+  --color-warn-50: #fbf3e1;
+  --color-warn-700: #845700;
+  --color-risk-50: #fceeee;
+  --color-risk-500: #d03c3c;
+  --color-risk-700: #ae2f2b;
+  --color-info-50: #f0f2f4;
+  --color-info-700: #4a5566;
+
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* one type scale: 12/16 · 14/20 · 16/24 · 20/28 · 28/36 · 40/48 */
+  --text-12: 12px;
+  --text-12--line-height: 16px;
+  --text-14: 14px;
+  --text-14--line-height: 20px;
+  --text-16: 16px;
+  --text-16--line-height: 24px;
+  --text-20: 20px;
+  --text-20--line-height: 28px;
+  --text-28: 28px;
+  --text-28--line-height: 36px;
+  --text-40: 40px;
+  --text-40--line-height: 48px;
+
+  /* the details panel sits beside the list from 1200px (wide:); below that it opens as a sheet */
+  --breakpoint-wide: 75rem;
+
+  --radius-ctl: 6px;                /* buttons, inputs, menus */
+  --radius-panel: 10px;             /* panels */
+
+  --shadow-ctl: 0 1px 1px rgb(20 23 20 / 0.05);
+  --shadow-pop: 0 12px 32px rgb(20 23 20 / 0.1), 0 2px 8px rgb(20 23 20 / 0.05);
+  --shadow-stuck: 0 1px 0 var(--color-line), 0 8px 12px -12px rgb(20 23 20 / 0.25);
+  --shadow-lift: 0 -8px 12px -12px rgb(20 23 20 / 0.25);
+
+  --animate-fade-in: fade-in 0.4s ease-out both;
+  --animate-rise: rise 0.45s ease-out both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 html,
 body {
-  background: var(--color-canvas);
+  background: var(--color-page);
   color: var(--color-ink);
 }
 
 body {
   font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+  border-radius: var(--radius-ctl);
+}
+
+/* item, store and PO codes: mono, one step down so they sit level with the sans around them */
+.code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .no-scrollbar::-webkit-scrollbar {
   width: 0;
   height: 0;
 }
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+/* while more sits below, the last 24px fade out (an alpha mask, no colour) */
+.fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+/* charts: 12px tabular ticks, every colour a token */
+.chart text { font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart .ax { fill: var(--color-ink-3); }
+.chart .lbl { fill: var(--color-ink-2); }
 
 /* email tables produced by the agent */
 .email-table table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
-  margin: 10px 0;
+  font-size: 14px;
+  margin: 12px 0;
 }
 .email-table th {
   text-align: left;
-  color: var(--color-mute);
+  color: var(--color-ink-3);
+  font-size: 12px;
   font-weight: 500;
   border-bottom: 1px solid var(--color-line);
-  padding: 6px 8px 6px 0;
+  padding: 8px 8px 8px 0;
 }
 .email-table td {
   border-bottom: 1px solid var(--color-line);
-  padding: 6px 8px 6px 0;
+  padding: 8px 8px 8px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation-duration: 0.01ms !important;
+  }
 }

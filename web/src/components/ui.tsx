@@ -2,38 +2,124 @@
 
 import clsx from "clsx";
 import { Loader2, X } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { BrandIcon, type Tone } from "./brand-icon";
+import { BRAND_ICONS } from "./brand-icons";
 
-// Content icons use the team's two-tone Figma set; UI chrome (menus, arrows, buttons) keeps thin line icons.
-export function KindIcon({ name, size = 22, tone = "green", className }: { name: string; size?: number; tone?: Tone; className?: string }) {
-  return <BrandIcon name={name} size={size} tone={tone} className={clsx("shrink-0", className)} />;
+// ---------- one formatting module: "Tue Dec 1", thousands separators, whole dollars, a real minus sign ----------
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const NB = " ";
+const asDate = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+};
+export const fmt = {
+  day: (iso?: string | null) => {
+    if (!iso) return "–";
+    const t = asDate(iso);
+    return `${WD[t.getUTCDay()]}${NB}${MON[t.getUTCMonth()]}${NB}${t.getUTCDate()}`;
+  },
+  short: (iso: string) => { const t = asDate(iso); return `${MON[t.getUTCMonth()]}${NB}${t.getUTCDate()}`; },
+  long: (iso: string) => { const t = asDate(iso); return `${MON[t.getUTCMonth()]} ${t.getUTCDate()}, ${t.getUTCFullYear()}`; },
+  n0: (x: number) => Math.round(x).toLocaleString("en-US"),
+  n1: (x: number) => (Math.round(x * 10) / 10).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  n2: (x: number) => x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  usd: (x: number | null | undefined, d = 0) =>
+    x == null ? "–" : "$" + Number(x).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }),
+  pct: (x: number | null | undefined) => (x == null ? "–" : `${Math.round(x * 100)}%`),
+  time: (s: string) => {
+    const [h, m] = s.slice(11, 16).split(":").map(Number);
+    return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${NB}${h < 12 ? "AM" : "PM"}`;
+  },
+  days: (x: number | null | undefined) => (x == null ? "–" : x < 100 ? (Math.round(x * 10) / 10).toFixed(1) : String(Math.round(x))),
+  minus: "−",
+};
+export const plural = (n: number, one: string, many = `${one}s`) => `${fmt.n0(n)} ${n === 1 ? one : many}`;
+
+// thousands separators inside backend sentences ("Move 1594 units" -> "Move 1,594 units"); codes, ISO dates and PO ids untouched
+export const sepNum = (s: string) => String(s).replace(/(?<![\w\-.$,])(\d{4,})(?![\w\-.,])/g, (m) => Number(m).toLocaleString("en-US"));
+const keepDates = (s: string) =>
+  s.replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, `$1${NB}$2${NB}$3`);
+const CODE = /\b([A-Z]+_\d_\d{3}|(?:CA|TX|WI)_\d|PO-\d{8}-[A-Z0-9-]+)\b/;
+const NUMS = /(\$[\d,]+(?:\.\d+)?|\b\d[\d,]*(?= (?:units|spare units)))/;
+
+/** A backend sentence as rich text. code: item, store and PO codes in mono (rows and tables only);
+ *  nums: quantities and dollars in ink. */
+export function rich(text: string, { code = false, nums = false, b = "font-semibold" } = {}): ReactNode[] {
+  return keepDates(sepNum(text)).split(CODE).flatMap((p, i) => {
+    if (i % 2) return code ? [<span key={i} className="code">{p}</span>] : [p];
+    if (!nums) return [p];
+    return p.split(NUMS).map((q, j) => (j % 2 ? <b key={`${i}-${j}`} className={clsx(b, "text-ink")}>{q}</b> : q));
+  });
 }
 
-export function IconTile({ name, size = 40, tone = "green" }: { name: string; size?: number; tone?: Tone }) {
+// ---------- marks ----------
+/** The Replenish mark: the team's truck in one tone on the one dark tile. */
+export function Mark({ size = 32, className }: { size?: number; className?: string }) {
+  const paths = BRAND_ICONS.truck;
+  const fill = { d: "var(--color-on-ink)", l: "var(--color-on-ink)", w: "var(--color-logo)" };
   return (
-    <div className={clsx("rounded-xl grid place-items-center shrink-0", tone === "amber" ? "bg-warn-50" : tone === "blue" ? "bg-info-50" : tone === "red" ? "bg-risk-50" : "bg-brand-50")}
-      style={{ width: size, height: size }}>
-      <BrandIcon name={name} size={Math.round(size * 0.66)} tone={tone} />
+    <span className={clsx("grid place-items-center rounded-ctl bg-logo shrink-0", className)} style={{ width: size, height: size }}>
+      <svg viewBox="40 40 432 432" width={Math.round(size * 0.62)} height={Math.round(size * 0.62)} aria-hidden="true">
+        {paths.map(([t, d], i) => <path key={i} d={d} fill={fill[t]} />)}
+      </svg>
+    </span>
+  );
+}
+
+export type DotTone = "risk" | "warn" | "over" | "ok" | "on";
+export function Dot({ tone, className }: { tone: DotTone; className?: string }) {
+  return (
+    <span aria-hidden="true" className={clsx("inline-block size-1.5 rounded-full shrink-0",
+      tone === "risk" ? "bg-risk" : tone === "warn" ? "bg-warn" : tone === "over" ? "bg-over" : tone === "on" ? "bg-accent" : "ring-1 ring-inset ring-line-strong",
+      className)} />
+  );
+}
+
+/** A workflow state: grey words with a small dashed ring. Only problems get colour. */
+export function StateTag({ label, className }: { label: string; className?: string }) {
+  return (
+    <span className={clsx("inline-flex items-center gap-1 text-12 text-ink-3 whitespace-nowrap", className)}>
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+        <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2.1 1.62" />
+      </svg>
+      <span>{label}</span>
+    </span>
+  );
+}
+
+// Content icons use the team's two-tone set, drawn neutral; UI chrome (menus, arrows, buttons) keeps thin line icons.
+export function KindIcon({ name, size = 22, className }: { name: string; size?: number; tone?: Tone; className?: string }) {
+  return <BrandIcon name={name} size={size} tone="muted" className={clsx("shrink-0", className)} />;
+}
+
+export function IconTile({ name, size = 40 }: { name: string; size?: number; tone?: Tone }) {
+  return (
+    <div className="rounded-panel grid place-items-center shrink-0 bg-subtle border border-line" style={{ width: size, height: size }}>
+      <BrandIcon name={name} size={Math.round(size * 0.6)} tone="muted" />
     </div>
   );
 }
 
+// ---------- controls ----------
+export type ButtonVariant = "primary" | "secondary" | "strong" | "ghost" | "soft" | "dark" | "confirm";
 export function Button({
   variant = "secondary", size = "md", loading, className, children, ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "soft" | "dark"; size?: "sm" | "md"; loading?: boolean }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: "sm" | "md" | "lg"; loading?: boolean }) {
   return (
     <button
       {...rest}
       disabled={rest.disabled || loading}
       className={clsx(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition disabled:opacity-50",
-        size === "sm" ? "text-[12.5px] px-3 py-1.5" : "text-[13.5px] px-3.5 py-2",
-        variant === "primary" && "bg-brand-600 text-white hover:bg-brand-700",
-        variant === "secondary" && "border border-line bg-white hover:bg-canvas",
-        variant === "ghost" && "text-mute hover:text-ink hover:bg-canvas",
-        variant === "soft" && "border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100",
-        variant === "dark" && "bg-ink text-white hover:opacity-90",
+        "inline-flex items-center justify-center shrink-0 rounded-ctl font-medium whitespace-nowrap transition-colors",
+        "disabled:opacity-50 disabled:cursor-not-allowed [&_svg]:shrink-0",
+        size === "sm" ? "h-7 px-3 gap-1 text-12" : size === "lg" ? "h-9 px-4 gap-2 text-14" : "h-8 px-3 gap-2 text-14",
+        variant === "primary" && "bg-accent text-on-accent shadow-ctl hover:bg-accent-hover",
+        (variant === "secondary" || variant === "soft") && "bg-surface text-ink shadow-ctl ring-1 ring-inset ring-line-strong hover:bg-subtle",
+        variant === "strong" && "bg-surface text-ink shadow-ctl ring-1 ring-inset ring-ink hover:bg-subtle",
+        (variant === "dark" || variant === "confirm") && "bg-ink text-on-ink hover:bg-ink/90",
+        variant === "ghost" && "text-ink-2 hover:bg-subtle hover:text-ink",
         className,
       )}
     >
@@ -43,69 +129,83 @@ export function Button({
   );
 }
 
+// Pills are for counts and exceptions only; workflow states are grey.
 const PILL: Record<string, string> = {
-  green: "bg-brand-50 text-brand-700", amber: "bg-warn-50 text-warn-700", red: "bg-risk-50 text-risk-700",
-  blue: "bg-info-50 text-info-700", gray: "bg-canvas text-mute",
+  green: "bg-accent-soft text-accent-ink", amber: "bg-warn-soft text-warn-ink", red: "bg-risk-soft text-risk-ink",
+  blue: "bg-subtle text-ink-2 ring-1 ring-inset ring-line", gray: "bg-subtle text-ink-2 ring-1 ring-inset ring-line",
 };
 
 export function Pill({ tone = "gray", children, className }: { tone?: keyof typeof PILL; children: ReactNode; className?: string }) {
-  return <span className={clsx("inline-flex items-center gap-1 text-[11.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap", PILL[tone], className)}>{children}</span>;
+  return <span className={clsx("inline-flex items-center gap-1 h-5 px-2 rounded-full text-12 font-medium whitespace-nowrap", PILL[tone], className)}>{children}</span>;
 }
 
 export const STATUS_TONE: Record<string, keyof typeof PILL> = {
-  draft: "amber", returned: "amber", pending_manager: "blue", approved_waiting: "blue", sent: "green",
-  rejected: "gray", send_failed: "red", CRITICAL: "red", REORDER: "amber", OK: "green", OVERSTOCK: "blue", "NO DATA": "gray",
+  draft: "gray", returned: "amber", pending_manager: "gray", approved_waiting: "gray", sent: "gray",
+  rejected: "gray", send_failed: "red", CRITICAL: "red", REORDER: "amber", OK: "gray", OVERSTOCK: "blue", "NO DATA": "gray",
 };
 export const STOCK_LABEL: Record<string, string> = {
   CRITICAL: "Will run out", REORDER: "Below safety stock", OK: "Healthy", OVERSTOCK: "Overstocked", "NO DATA": "No forecast",
 };
 export const STOCK_COLOR: Record<string, string> = {
-  CRITICAL: "#e5484d", REORDER: "#f5a524", OK: "#18a55a", OVERSTOCK: "#7c9cf0", "NO DATA": "#c9d1cc",
+  CRITICAL: "#d03c3c", REORDER: "#c48a0e", OK: "#8e938d", OVERSTOCK: "#8a94a2", "NO DATA": "#d6d7d1",
 };
 
+/** The one level of container: a flat panel with a hairline. */
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={clsx("rounded-2xl bg-white border border-line", className)}>{children}</div>;
+  return <div className={clsx("rounded-panel bg-surface border border-line", className)}>{children}</div>;
 }
 
-export function Stat({ value, label, note, tone, icon }: { value: ReactNode; label: string; note?: ReactNode; tone?: "green" | "red"; icon?: string }) {
+export function Stat({ value, label, note, tone }: { value: ReactNode; label: string; note?: ReactNode; tone?: "green" | "red"; icon?: string }) {
   return (
-    <Card className="px-4 py-3.5 flex items-start gap-3">
-      <div className="flex-1 min-w-0">
-        <div className="text-[12.5px] text-mute">{label}</div>
-        <div className="text-[26px] font-semibold mt-0.5 leading-tight">{value}</div>
-        {note && <div className={clsx("text-[12px] mt-0.5", tone === "green" ? "text-brand-600" : tone === "red" ? "text-risk-700" : "text-mute")}>{note}</div>}
-      </div>
-      {icon && <IconTile name={icon} size={42} tone={tone === "red" ? "red" : "green"} />}
+    <Card className="px-4 py-3">
+      <div className="text-12 font-medium text-ink-3">{label}</div>
+      <div className="text-20 font-semibold mt-1 tracking-[-0.01em]">{value}</div>
+      {note && <div className={clsx("text-12 mt-1", tone === "green" ? "text-accent-ink" : tone === "red" ? "text-risk-ink" : "text-ink-3")}>{note}</div>}
     </Card>
   );
 }
 
-export function Spinner({ label = "Loading" }: { label?: string }) {
-  return <div className="flex items-center gap-2 text-[13px] text-mute py-8 justify-center"><Loader2 className="size-4 animate-spin" />{label}</div>;
-}
-
-export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
-  if (!open) return null;
+/** Quiet text tabs with a grey count and an ink underline (Inbox, Data). */
+export function Tabs<K extends string>({ tabs, on, onChange, label, className }: {
+  tabs: { key: K; label: string; n?: number | null; tone?: "risk" }[]; on: K; onChange: (k: K) => void; label?: string; className?: string;
+}) {
   return (
-    <div className="fixed inset-0 z-50 bg-ink/30 flex items-center justify-center p-6" onClick={onClose}>
-      <div className={clsx("bg-white rounded-2xl shadow-xl w-full max-h-[85vh] overflow-y-auto", wide ? "max-w-3xl" : "max-w-lg")} onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-line">
-          <div className="font-semibold">{title}</div>
-          <button onClick={onClose} className="text-mute hover:text-ink" aria-label="Close"><X className="size-4" /></button>
-        </div>
-        <div className="p-5">{children}</div>
-      </div>
+    <div role="tablist" aria-label={label} className={clsx("flex gap-6 border-b border-line overflow-x-auto no-scrollbar [scrollbar-width:none]", className)}>
+      {tabs.map((t) => (
+        <button key={t.key} role="tab" aria-selected={on === t.key} onClick={() => onChange(t.key)}
+          className={clsx("relative shrink-0 inline-flex items-center gap-2 h-10 text-14 font-medium whitespace-nowrap transition-colors",
+            on === t.key ? "text-ink after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-ink" : "text-ink-3 hover:text-ink")}>
+          {t.label}
+          {t.n != null && <span className={clsx("font-normal tabular-nums", t.tone === "risk" ? "text-risk-ink" : "text-ink-3")}>{fmt.n0(t.n)}</span>}
+        </button>
+      ))}
     </div>
   );
 }
 
-export function AgentAvatar() {
+export function Spinner({ label = "Loading" }: { label?: string }) {
+  return <div className="flex items-center gap-2 text-14 text-ink-3 py-8 justify-center"><Loader2 className="size-4 animate-spin" />{label}</div>;
+}
+
+export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    if (!open) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open, onClose]);
+  if (!open) return null;
   return (
-    <div className="size-8 shrink-0 rounded-xl bg-brand-500 grid place-items-center text-white">
-      <svg viewBox="0 0 24 24" className="size-[17px]" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M9.9 2.6 11 6.4a2 2 0 0 0 1.4 1.4l3.8 1.1-3.8 1.1A2 2 0 0 0 11 11.4L9.9 15.2 8.8 11.4a2 2 0 0 0-1.4-1.4L3.6 8.9l3.8-1.1a2 2 0 0 0 1.4-1.4Z" />
-        <path d="M18 13.5 18.6 15.4a1.2 1.2 0 0 0 .9.9l1.9.6-1.9.6a1.2 1.2 0 0 0-.9.9L18 20.3l-.6-1.9a1.2 1.2 0 0 0-.9-.9l-1.9-.6 1.9-.6a1.2 1.2 0 0 0 .9-.9Z" />
-      </svg>
+    <div className="fixed inset-0 z-50 bg-ink/25 flex items-center justify-center p-4 md:p-6 animate-fade-in" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={title}
+        className={clsx("bg-surface rounded-panel shadow-pop ring-1 ring-line w-full max-h-[88vh] overflow-y-auto thin-scroll", wide ? "max-w-3xl" : "max-w-xl")}
+        onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 z-10 bg-surface flex items-center justify-between gap-4 px-6 h-14 border-b border-line">
+          <div className="text-16 font-semibold">{title}</div>
+          <button onClick={onClose} className="size-7 rounded-ctl grid place-items-center text-ink-3 hover:bg-subtle hover:text-ink" aria-label="Close"><X className="size-4" /></button>
+        </div>
+        <div className="p-6">{children}</div>
+      </div>
     </div>
   );
 }

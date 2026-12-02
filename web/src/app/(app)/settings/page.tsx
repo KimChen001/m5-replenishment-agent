@@ -1,11 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { Archive, FileQuestion, FileSearch, History, Lock, Mail, Power } from "lucide-react";
-import { useState } from "react";
+import { ChevronRight, Lock } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import useSWR from "swr";
-import { BrandIcon } from "@/components/brand-icon";
-import { Button, Card, Spinner } from "@/components/ui";
+import { Button, Spinner } from "@/components/ui";
 import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 
 type Settings = {
@@ -19,42 +18,63 @@ type Audit = { id: number; at: string; username: string; action: string; detail?
 type Mailbox = { mode: string; address: string | null; test_inbox: string | null; checked_at: string | null; error: string | null };
 
 const ROLE: Record<string, string> = { operator: "Operator · reviews drafts", line_manager: "Line manager · signs off", admin: "Admin · sets the rules" };
+const field = "w-full rounded-ctl bg-surface px-3 h-9 text-14 ring-1 ring-inset ring-line-strong outline-none focus:ring-ink placeholder:text-ink-3";
+const link = "font-medium text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:text-ink hover:decoration-ink-3";
 
-function Toggle({ on, disabled, onChange }: { on: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ on, disabled, onChange, label }: { on: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)}
-      className={clsx("w-10 h-6 rounded-full relative transition shrink-0 disabled:opacity-60", on ? "bg-brand-500" : "bg-line")}>
-      <span className={clsx("absolute top-0.5 size-5 rounded-full bg-white shadow transition-all", on ? "right-0.5" : "left-0.5")} />
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
+      className={clsx("relative w-9 h-5 rounded-full shrink-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed", on ? "bg-ink" : "bg-line-strong")}>
+      <span className={clsx("absolute top-0.5 size-4 rounded-full bg-surface shadow-ctl transition-[left]", on ? "left-[18px]" : "left-0.5")} />
     </button>
   );
 }
 
-function Num({ value, onChange, disabled, suffix, prefix, step = 1 }: { value: number; onChange: (v: number) => void; disabled?: boolean; suffix?: string; prefix?: string; step?: number }) {
+function Num({ value, onChange, disabled, suffix, prefix, step = 1, label }: {
+  value: number; onChange: (v: number) => void; disabled?: boolean; suffix?: string; prefix?: string; step?: number; label: string;
+}) {
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-line bg-canvas font-medium mx-1">
-      {prefix}
-      <input type="number" value={value} step={step} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))}
-        className="w-16 bg-transparent outline-none text-center" />
-      {suffix}
+    <span className="inline-flex items-center h-7 mx-1 px-2 gap-1 rounded-ctl bg-surface ring-1 ring-inset ring-line-strong focus-within:ring-ink align-middle">
+      {prefix && <span className="text-ink-3">{prefix}</span>}
+      <input type="number" value={value} step={step} disabled={disabled} aria-label={label} onChange={(e) => onChange(Number(e.target.value))}
+        className="w-16 bg-transparent outline-none text-right text-14 font-medium tabular-nums disabled:text-ink-2 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
+      {suffix && <span className="text-ink-3 whitespace-nowrap">{suffix}</span>}
     </span>
   );
 }
 
-const H = ({ children, tag }: { children: React.ReactNode; tag?: string }) => (
-  <div className="flex items-center gap-2 mt-8 mb-2.5">
-    <div className="text-[12px] font-semibold text-mute uppercase tracking-wider">{children}</div>
-    {tag && <span className="text-[11px] px-2 py-0.5 rounded-full bg-warn-50 text-warn-700">{tag}</span>}
-  </div>
-);
+/** A settings section: a quiet heading with one line of help on the left, hairline-separated rows on the right. */
+function Section({ title, help, children, id }: { title: string; help?: ReactNode; children: ReactNode; id?: string }) {
+  return (
+    <section id={id} className="grid grid-cols-[280px_minmax(0,1fr)] max-lg:grid-cols-1 gap-x-12 gap-y-3 py-8 border-t border-line">
+      <div>
+        <h2 className="text-16 font-semibold">{title}</h2>
+        {help && <p className="mt-1 text-14 text-ink-3 text-pretty">{help}</p>}
+      </div>
+      <div className="min-w-0 divide-y divide-line [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">{children}</div>
+    </section>
+  );
+}
+function Row({ title, help, control, muted }: { title: ReactNode; help?: ReactNode; control?: ReactNode; muted?: boolean }) {
+  return (
+    <div className={clsx("group flex items-start gap-6 py-4", muted && "opacity-50")}>
+      <div className="flex-1 min-w-0">
+        <div className="text-14 leading-5 has-[input,select]:leading-7">{title}</div>
+        {help && <div className="mt-0.5 text-12 text-ink-3 text-pretty">{help}</div>}
+      </div>
+      {control && <div className="shrink-0 group-has-[input,select]:pt-1">{control}</div>}
+    </div>
+  );
+}
 
-function EmailCard({ admin }: { admin: boolean }) {
+function EmailRows({ admin }: { admin: boolean }) {
   const { data: mb, mutate } = useSWR<Mailbox>("/mailbox", fetcher);
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ address: "", app_password: "", test_inbox: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [ti, setTi] = useState<string | null>(null);     // test inbox being edited (null = not editing)
-  if (!mb) return null;
+  if (!mb) return <div className="py-4"><Spinner /></div>;
   const live = mb.mode === "live";
   async function connect() {
     setBusy(true);
@@ -81,58 +101,58 @@ function EmailCard({ admin }: { admin: boolean }) {
       setBusy(false);
     }
   }
-  const input = "mt-1 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500 bg-white";
   return (
-    <Card className="px-5 py-4">
-      <div className="flex items-center gap-3">
-        <span className={clsx("size-9 rounded-xl grid place-items-center shrink-0", live ? "bg-brand-50 text-brand-700" : "bg-canvas text-mute")}><Mail className="size-4" /></span>
-        <div className="flex-1 min-w-0">
-          <div className="text-[14.5px] font-medium">{live ? `Sending and reading as ${mb.address}` : "Test mode: emails stay on this computer"}</div>
-          <div className="text-[12.5px] text-mute">
-            {live ? <>Supplier replies read every minute{mb.checked_at ? ` (last ${agoText(mb.checked_at)})` : ""}
-              {mb.test_inbox ? <> · every email goes to the test inbox <b className="font-medium text-ink">{mb.test_inbox}</b></> : " · emails go to the real addresses in your workbook"}</>
-              : "Connect the agent's Gmail to really send emails and read supplier replies."}
-          </div>
-        </div>
-        {admin && (live
-          ? <Button variant="secondary" onClick={async () => mutate(await post<Mailbox>("/mailbox/disconnect"), false)}>Disconnect</Button>
+    <>
+      <Row
+        title={<span className="inline-flex items-center gap-2">
+          <span className={clsx("size-1.5 rounded-full shrink-0", live ? (mb.error ? "bg-risk" : "bg-accent") : "ring-1 ring-inset ring-line-strong")} />
+          {live ? <>Sending and reading as <b className="font-medium">{mb.address}</b></> : "Test mode: emails stay on this computer"}
+        </span>}
+        help={live ? <>Supplier replies are read every minute{mb.checked_at ? ` (last ${agoText(mb.checked_at)})` : ""}
+            {mb.test_inbox ? <>; every email goes to the test inbox <b className="font-medium text-ink-2">{mb.test_inbox}</b></> : "; emails go to the real addresses in your workbook"}.</>
+          : "Connect the agent's Gmail to really send emails and read supplier replies."}
+        control={admin && (live
+          ? <Button onClick={async () => mutate(await post<Mailbox>("/mailbox/disconnect"), false)}>Disconnect</Button>
           : !open && <Button variant="primary" onClick={() => setOpen(true)}>Connect Gmail</Button>)}
-      </div>
-      {mb.error && live && <div className="mt-3 text-[12.5px] text-risk-700">Last check failed: {mb.error}</div>}
-      {admin && live && (ti === null
-        ? <button className="mt-2 ml-12 text-[12.5px] text-brand-700 hover:underline" onClick={() => { setTi(mb.test_inbox ?? ""); setErr(""); }}>
-            {mb.test_inbox ? "Change the test inbox" : "Set a test inbox"}</button>
-        : (
-          <div className="mt-3 ml-12 text-[13px]">
-            <div className="flex gap-2 items-center">
-              <input className="w-80 rounded-lg border border-line px-3 py-2 text-[13.5px] outline-none focus:border-brand-500 bg-white"
-                value={ti} onChange={(e) => setTi(e.target.value)} placeholder="your-own@gmail.com" autoComplete="off" />
-              <Button variant="primary" loading={busy} onClick={saveTestInbox}>Save</Button>
-              <Button variant="ghost" onClick={() => { setTi(null); setErr(""); }}>Cancel</Button>
-            </div>
-            <div className="text-[12px] text-mute mt-1">Every email goes here instead of the workbook&apos;s addresses; reply from it to play the supplier. Leave it empty to send to the real addresses.</div>
-            {err && <div className="text-risk-700 mt-1">{err}</div>}
+      />
+      {mb.error && live && <p className="py-3 text-14 text-risk-ink">Last check failed: {mb.error}</p>}
+      {admin && live && (ti === null ? (
+        <Row title="Test inbox" help={mb.test_inbox ?? "None: emails go to the workbook's addresses."}
+          control={<button className={clsx("text-14", link)} onClick={() => { setTi(mb.test_inbox ?? ""); setErr(""); }}>{mb.test_inbox ? "Change" : "Set one"}</button>} />
+      ) : (
+        <div className="py-4">
+          <label className="block text-14 font-medium" htmlFor="ti">Test inbox</label>
+          <div className="mt-2 flex flex-wrap gap-2 items-center">
+            <input id="ti" className={clsx(field, "w-80 max-w-full")} value={ti} onChange={(e) => setTi(e.target.value)} placeholder="your-own@gmail.com" autoComplete="off" />
+            <Button variant="primary" loading={busy} onClick={saveTestInbox}>Save</Button>
+            <Button variant="ghost" onClick={() => { setTi(null); setErr(""); }}>Cancel</Button>
           </div>
-        ))}
+          <p className="mt-2 text-12 text-ink-3">Every email goes here instead of the workbook&apos;s addresses; reply from it to play the supplier. Leave it empty to send to the real addresses.</p>
+          {err && <p className="mt-2 text-14 text-risk-ink">{err}</p>}
+        </div>
+      ))}
       {open && !live && (
-        <div className="mt-4 pt-4 border-t border-line grid gap-3 text-[13px]">
-          <label>Agent&apos;s Gmail address
-            <input className={input} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="replenish.agent@gmail.com" autoComplete="off" /></label>
-          <label>App password
-            <input className={input} type="password" value={f.app_password} onChange={(e) => setF({ ...f, app_password: e.target.value })} placeholder="16 letters" autoComplete="new-password" />
-            <span className="text-[12px] text-mute">Not the normal password. In that Google account: turn on 2-Step Verification, then{" "}
-              <a className="text-brand-700 underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">create an app password</a>.</span></label>
-          <label>Test inbox <span className="text-mute">(optional, for the demo)</span>
-            <input className={input} value={f.test_inbox} onChange={(e) => setF({ ...f, test_inbox: e.target.value })} placeholder="your-own@gmail.com" autoComplete="off" />
-            <span className="text-[12px] text-mute">Every email goes here instead of the workbook&apos;s addresses, so nothing reaches a real supplier. Reply from it to play the supplier.</span></label>
-          {err && <div className="text-risk-700">{err}</div>}
+        <div className="py-4 grid gap-4 max-w-[480px]">
+          <label className="block text-14 font-medium">Agent&apos;s Gmail address
+            <input className={clsx(field, "mt-2 font-normal")} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="replenish.agent@gmail.com" autoComplete="off" />
+          </label>
+          <label className="block text-14 font-medium">App password
+            <input className={clsx(field, "mt-2 font-normal")} type="password" value={f.app_password} onChange={(e) => setF({ ...f, app_password: e.target.value })} placeholder="16 letters" autoComplete="new-password" />
+            <span className="block mt-1 text-12 font-normal text-ink-3">Not the normal password. In that Google account, turn on 2-Step Verification, then{" "}
+              <a className={link} href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">create an app password</a>.</span>
+          </label>
+          <label className="block text-14 font-medium">Test inbox <span className="font-normal text-ink-3">(optional, for the demo)</span>
+            <input className={clsx(field, "mt-2 font-normal")} value={f.test_inbox} onChange={(e) => setF({ ...f, test_inbox: e.target.value })} placeholder="your-own@gmail.com" autoComplete="off" />
+            <span className="block mt-1 text-12 font-normal text-ink-3">Every email goes here instead of the workbook&apos;s addresses, so nothing reaches a real supplier. Reply from it to play the supplier.</span>
+          </label>
+          {err && <p className="text-14 text-risk-ink">{err}</p>}
           <div className="flex gap-2">
             <Button variant="primary" loading={busy} disabled={!f.address || !f.app_password} onClick={connect}>Test and connect</Button>
             <Button variant="ghost" onClick={() => { setOpen(false); setErr(""); }}>Cancel</Button>
           </div>
         </div>
       )}
-    </Card>
+    </>
   );
 }
 
@@ -157,6 +177,7 @@ export default function SettingsPage() {
   const tot = data.preview.po_totals;
   const auto = s.auto_enabled && lim > 0 ? tot.filter((t) => t <= lim) : [];
   const off = !s.auto_enabled;
+  const people = team?.filter((m) => m.active) ?? [];
 
   async function save() {
     setBusy(true);
@@ -172,10 +193,9 @@ export default function SettingsPage() {
     }
   }
 
-  const row = "flex items-center gap-4 px-5 py-4";
-  const approvals: [React.ReactNode, string, boolean?][] = [
+  const approvals: [ReactNode, string, boolean?][] = [
     ...(lim > 0 ? [[`Purchase order up to ${money(lim)}`, "Nobody: the agent sends it", true] as [string, string, boolean]] : []),
-    [<>Purchase order {lim > 0 ? `${money(lim)} – ` : "up to "}<Num value={s.approval_threshold} prefix="$" step={100} disabled={ro} onChange={(v) => set("approval_threshold", v)} /></>, "Operator"],
+    [<>Purchase order {lim > 0 ? `${money(lim)} – ` : "up to "}<Num value={s.approval_threshold} prefix="$" step={100} disabled={ro} label="Approval limit" onChange={(v) => set("approval_threshold", v)} /></>, "Operator"],
     [`Purchase order over ${money(s.approval_threshold)}`, "Operator, then line manager"],
     ["Store transfer, overstock plan", "Operator, then line manager"],
     ["Answer to a supplier", "Operator writes it"],
@@ -183,151 +203,141 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="h-full overflow-y-auto no-scrollbar">
-      <div className="max-w-[820px] mx-auto px-8 py-9 pb-28">
-        <div className="text-[26px] font-semibold">Settings</div>
-        <div className="text-[13.5px] text-mute mt-1">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</div>
+    <div className="h-full overflow-y-auto thin-scroll">
+      <div className="max-w-[1440px] mx-auto px-8 max-md:px-4 pt-6 max-md:pt-4 pb-12">
+        <div className="max-w-[1100px]">
+          <header className="pb-8">
+            <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">Settings</h1>
+            <p className="mt-1 text-14 text-ink-3 text-pretty">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</p>
+          </header>
 
-        <Card className={clsx("mt-6 px-5 py-4 flex items-center gap-4", off ? "border-warn-700/30 bg-warn-50/50" : "")}>
-          <span className={clsx("size-9 rounded-xl grid place-items-center shrink-0", off ? "bg-warn-50 text-warn-700" : "bg-brand-50 text-brand-700")}><Power className="size-4" /></span>
-          <div className="flex-1">
-            <div className="text-[14.5px] font-medium">{off ? "The agent sends nothing on its own" : "The agent may send on its own, within the rules below"}</div>
-            <div className="text-[12.5px] text-mute">{off ? "Everything it drafts waits for a person. Turn this on when you trust the rules." : "Turn this off and every email waits for a person, whatever the rules say."}</div>
-          </div>
-          <Toggle on={!off} disabled={ro} onChange={(v) => set("auto_enabled", +v)} />
-        </Card>
+          <Section title="Automatic sending" help="One switch over every rule below.">
+            <Row title={off ? "The agent sends nothing on its own" : "The agent may send on its own, within the rules below"}
+              help={off ? "Everything it drafts waits for a person. Turn this on when you trust the rules." : "Turn this off and every email waits for a person, whatever the rules say."}
+              control={<Toggle label="Automatic sending" on={!off} disabled={ro} onChange={(v) => set("auto_enabled", +v)} />} />
+          </Section>
 
-        <H>Do it without asking</H>
-        <Card className={clsx("divide-y divide-line", off && "opacity-50")}>
-          <div className={row}><BrandIcon name="store-pin" size={28} />
-            <div className="flex-1 text-[14.5px]">Tell stores about deliveries and date changes</div>
-            <Toggle on={!!s.auto_store_notices} disabled={ro} onChange={(v) => set("auto_store_notices", +v)} /></div>
-          <div className={row}><BrandIcon name="truck" size={28} />
-            <div className="flex-1"><div className="text-[14.5px]">Send purchase orders up to<Num value={s.auto_po_limit} prefix="$" step={50} disabled={ro} onChange={(v) => set("auto_po_limit", v)} /></div>
-              {!!tot.length && <div className="text-[12.5px] text-mute">On the latest stock count{data.preview.runs > 1 ? "s" : ""}, this sends {auto.length} of {tot.length} orders on its own
-                {auto.length ? ` (${money(auto.reduce((a, b) => a + b, 0))})` : ""}; the rest wait for a person.</div>}
-              {s.auto_po_limit > s.approval_threshold && <div className="text-[12.5px] text-mute">
-                Orders over the {money(s.approval_threshold)} approval limit still go to the line manager, so this works as {money(lim)}.</div>}</div>
-            <Toggle on={s.auto_po_limit > 0} disabled={ro} onChange={(v) => set("auto_po_limit", v ? 700 : 0)} /></div>
-          <div className={row}><BrandIcon name="mail" size={28} />
-            <div className="flex-1 text-[14.5px]">Keep the line manager posted</div>
-            <Toggle on={!!s.auto_internal} disabled={ro} onChange={(v) => set("auto_internal", +v)} /></div>
-        </Card>
+          <Section title="Do it without asking" help="What goes out with no person in between.">
+            <Row muted={off} title="Tell stores about deliveries and date changes"
+              control={<Toggle label="Tell stores about deliveries" on={!!s.auto_store_notices} disabled={ro} onChange={(v) => set("auto_store_notices", +v)} />} />
+            <Row muted={off}
+              title={<>Send purchase orders up to<Num value={s.auto_po_limit} prefix="$" step={50} disabled={ro} label="Automatic order limit" onChange={(v) => set("auto_po_limit", v)} /></>}
+              help={<>
+                {!!tot.length && <>On the latest stock count{data.preview.runs > 1 ? "s" : ""}, this sends {auto.length} of {tot.length} orders on its own{auto.length ? ` (${money(auto.reduce((a, b) => a + b, 0))})` : ""}; the rest wait for a person.</>}
+                {s.auto_po_limit > s.approval_threshold && <> Orders over the {money(s.approval_threshold)} approval limit still go to the line manager, so this works as {money(lim)}.</>}
+              </>}
+              control={<Toggle label="Send purchase orders on their own" on={s.auto_po_limit > 0} disabled={ro} onChange={(v) => set("auto_po_limit", v ? 700 : 0)} />} />
+            <Row muted={off} title="Keep the line manager posted"
+              control={<Toggle label="Keep the line manager posted" on={!!s.auto_internal} disabled={ro} onChange={(v) => set("auto_internal", +v)} />} />
+          </Section>
 
-        <H>Who approves what</H>
-        <Card className="overflow-hidden text-[13.5px]">
-          <div className="grid grid-cols-[1.4fr_1fr] px-5 py-2.5 bg-canvas text-[12px] text-mute font-medium"><span>When</span><span>Who approves</span></div>
-          {approvals.map(([when, who, byAgent], i) => (
-            <div key={i} className="grid grid-cols-[1.4fr_1fr] items-center px-5 py-3 border-t border-line">
-              <span>{when}</span><span className={clsx(byAgent && !off && "text-brand-700")}>{off && byAgent ? "Operator (automatic sending is off)" : who}</span>
-            </div>
-          ))}
-        </Card>
-        <div className="mt-2 text-[12.5px] text-mute flex items-start gap-1.5"><Lock className="size-3.5 mt-0.5 shrink-0" />
-          Always need a person, whatever the settings: answers to suppliers, store transfers, overstock plans and orders over {money(s.approval_threshold)}.</div>
-
-        <H>Email</H>
-        <EmailCard admin={!ro} />
-
-        <H>Original files</H>
-        <Card className="divide-y divide-line">
-          <div className={row}><span className="size-9 rounded-xl bg-canvas text-mute grid place-items-center shrink-0"><Archive className="size-4" /></span>
-            <div className="flex-1"><div className="text-[14.5px]">Keep the original of every email and file, sent and received, for {s.keep_months} months</div>
-              <div className="text-[12.5px] text-mute">Filed under the order number. Each file gets a fingerprint, so you can show it wasn&apos;t changed.</div></div>
-            <span className="flex items-center gap-1 text-[12px] text-mute shrink-0"><Lock className="size-3" />always on</span></div>
-          <div className={row}><span className="size-9 rounded-xl bg-brand-50 text-brand-700 grid place-items-center shrink-0"><FileSearch className="size-4" /></span>
-            <div className="flex-1"><div className="text-[14.5px]">Read attached Excel, CSV and PDF files</div>
-              <div className="text-[12.5px] text-mute">I compare them with our order. Scanned PDFs and photos are kept for a person to look at (no OCR).</div></div>
-            <Toggle on={!!s.read_attachments} disabled={ro} onChange={(v) => set("read_attachments", +v)} /></div>
-          <div className={row}><span className="size-9 rounded-xl bg-brand-50 text-brand-700 grid place-items-center shrink-0"><FileQuestion className="size-4" /></span>
-            <div className="flex-1"><div className="text-[14.5px]">If a supplier confirms without a document, ask for one on orders over<Num value={s.ask_document_over} prefix="$" step={100} disabled={ro} onChange={(v) => set("ask_document_over", v)} /></div>
-              <div className="text-[12.5px] text-mute">The order shows “confirmed, no document” until it arrives.</div></div>
-            <Toggle on={!!s.ask_for_document} disabled={ro} onChange={(v) => set("ask_for_document", +v)} /></div>
-        </Card>
-
-        <H>Planning</H>
-        <Card className="text-[14px]">
-          {!planning ? (
-            <div className="px-5 py-4 text-mute">Safety stock {s.safety_weeks} weeks · overstock above {s.overstock_weeks} weeks · stores give stock above {s.transfer_keep_days ?? 10} days · order size by EOQ
-              · forecast: {s.forecast_model && s.forecast_model !== "auto" ? s.forecast_model : `best in backtest${fc?.used ? ` (${fc.used})` : ""}`}
-              <button onClick={() => setPlanning(true)} className="text-brand-700 font-medium ml-3">{ro ? "Details" : "Change"}</button></div>
-          ) : (
-            <div className="divide-y divide-line">
-              <div className="px-5 py-3.5">Reorder when stock at delivery falls below<Num value={s.safety_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("safety_weeks", v)} />of supply
-                <div className="text-[12.5px] text-mute mt-1">Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts.
-                  The order is the largest of EOQ (the cheapest order size given the order fee and holding cost), the minimum order and the amount short of safety stock, in whole cases.</div></div>
-              <div className="px-5 py-3.5">Call it overstock above<Num value={s.overstock_weeks} suffix=" weeks" disabled={ro} onChange={(v) => set("overstock_weeks", v)} />of supply
-                <div className="text-[12.5px] text-mute mt-1">Overstock goes to merchandising in the overstock plan (discount, promotion or other stores).</div></div>
-              <div className="px-5 py-3.5">A store can give another store its stock above<Num value={s.transfer_keep_days ?? 10} suffix=" days" disabled={ro} onChange={(v) => set("transfer_keep_days", v)} />of stock
-                <div className="text-[12.5px] text-mute mt-1">When a store is short, the agent looks at the other stores first, then the supplier. Days of stock = units on the shelf ÷ average daily forecast
-                  over the next 4 weeks; a store gives (days of stock − this line) × daily forecast, and only when moving costs less than buying.
-                  The line is fixed, so stores never feed each other in a loop: a store does not give and receive in the same plan, and one that gives is reordered on the next stock count if it needs to be.</div></div>
-              <div className="px-5 py-3.5">Plan with
-                <select value={s.forecast_model || "auto"} disabled={ro} onChange={(e) => set("forecast_model", e.target.value)}
-                  className="mx-1.5 px-2 py-1 rounded-md border border-line bg-canvas font-medium">
-                  <option value="auto">the forecast with the lowest backtest error{fc?.used && (!s.forecast_model || s.forecast_model === "auto") ? ` (now ${fc.used})` : ""}</option>
-                  {(fc?.models ?? []).map((m) => <option key={m.model} value={m.model}>{m.model}{m.wape != null ? ` · WAPE ${Math.round(m.wape * 100)}%` : ""}</option>)}
-                </select>
-                <div className="text-[12.5px] text-mute mt-1">Takes effect on the next run. The scores are on Data, Forecast.</div></div>
-
-            </div>
-          )}
-        </Card>
-
-        <H>Team</H>
-        <Card className="text-[14px]">
-          <div className="px-5 py-3.5 flex items-center gap-3">
-            <div className="flex -space-x-2">
-              {team?.filter((m) => m.active).slice(0, 5).map((m) => (
-                <span key={m.key} className="size-8 rounded-full bg-brand-100 text-brand-700 grid place-items-center text-[13px] font-semibold ring-2 ring-white">{m.display_name.slice(0, 1)}</span>
-              ))}
-            </div>
-            <span className="flex-1 text-mute">{team?.filter((m) => m.active).length ?? 0} people · operator, line manager, admin</span>
-            <button onClick={() => setShowTeam(!showTeam)} className="text-brand-700 font-medium text-[13px]">{showTeam ? "Hide" : "Show"}</button>
-          </div>
-          <div className="px-5 py-3.5 flex items-center gap-3 border-t border-line">
-            <div className="flex-1"><div>Demo: switch between Olivia, Max and Ada in one click</div>
-              <div className="text-[12.5px] text-mute">No password on the sign-in page or in the sidebar. Turn it off on a shared server.</div></div>
-            <Toggle on={!!s.demo_switch} disabled={ro} onChange={(v) => set("demo_switch", +v)} />
-          </div>
-          {showTeam && (
-            <div className="divide-y divide-line border-t border-line">
-              {team?.map((m) => (
-                <div key={m.key} className={clsx("flex items-center gap-3 px-5 py-3", !m.active && "opacity-50")}>
-                  <div className="flex-1 min-w-0"><div className="truncate">{m.display_name.split(" (")[0]}</div>{(m.email || m.username) && <div className="text-[12px] text-mute truncate">{m.email || m.username}</div>}</div>
-                  <span className="text-mute text-[13px]">{ROLE[m.role] ?? m.role}</span>
-                </div>
-              ))}
-              <div className="px-5 py-3 text-[12.5px] text-mute">The admin adds people and resets passwords on the server: <code>python seed_users.py</code>, <code>python reset_password.py &lt;name&gt;</code>.</div>
-            </div>
-          )}
-        </Card>
-
-        <button onClick={() => setShowLog(!showLog)} className="text-[13px] text-brand-700 font-medium mt-6 flex items-center gap-1.5">
-          <History className="size-4" />{showLog ? "Hide history" : "See everything the agent and the team did"}
-        </button>
-        {showLog && (
-          <Card className="mt-3 divide-y divide-line text-[13px]">
-            {log?.map((a) => (
-              <div key={a.id} className="px-5 py-2.5 flex gap-3">
-                <span className="text-mute w-14 shrink-0">{ago(a.at)}</span>
-                <span className={clsx("font-medium w-24 shrink-0 truncate", a.username === "agent" && "text-brand-700")}>{a.username}</span>
-                <span className="flex-1 min-w-0"><span>{a.action}</span>{a.detail && <span className="text-mute"> · {String(a.detail).slice(0, 110)}</span>}</span>
+          <Section title="Who approves what" help={<>Always need a person, whatever the settings: answers to suppliers, store transfers, overstock plans and orders over {money(s.approval_threshold)}.</>}>
+            <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-x-6 py-2 text-12 font-medium text-ink-3"><span>When</span><span>Who approves</span></div>
+            {approvals.map(([when, who, byAgent], i) => (
+              <div key={i} className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-x-6 items-center min-h-12 py-2 text-14">
+                <span>{when}</span>
+                <span className={clsx(byAgent && !off ? "text-ink" : "text-ink-2")}>{off && byAgent ? "Operator (automatic sending is off)" : who}</span>
               </div>
             ))}
-          </Card>
-        )}
+          </Section>
+
+          <Section title="Email" help="The agent's mailbox: where orders go out from and replies come in.">
+            <EmailRows admin={!ro} />
+          </Section>
+
+          <Section title="Original files" help="Every email and file, sent and received, kept as it was.">
+            <Row title={`Keep the original of every email and file for ${s.keep_months} months`}
+              help="Filed under the order number. Each file gets a fingerprint, so you can show it wasn't changed."
+              control={<span className="inline-flex items-center gap-1 text-12 text-ink-3"><Lock className="size-3.5" strokeWidth={1.75} />Always on</span>} />
+            <Row title="Read attached Excel, CSV and PDF files"
+              help="The agent compares them with the order. Scanned PDFs and photos are kept for a person to look at (no OCR)."
+              control={<Toggle label="Read attached files" on={!!s.read_attachments} disabled={ro} onChange={(v) => set("read_attachments", +v)} />} />
+            <Row title={<>If a supplier confirms without a document, ask for one on orders over<Num value={s.ask_document_over} prefix="$" step={100} disabled={ro} label="Ask for a document over" onChange={(v) => set("ask_document_over", v)} /></>}
+              help="The order shows “confirmed, no document” until it arrives."
+              control={<Toggle label="Ask for a document" on={!!s.ask_for_document} disabled={ro} onChange={(v) => set("ask_for_document", +v)} />} />
+          </Section>
+
+          <Section title="Planning" help="How the agent sizes orders and moves.">
+            {!planning ? (
+              <Row title={<span className="text-ink-2">Safety stock {s.safety_weeks} weeks · overstock above {s.overstock_weeks} weeks · stores give stock above {s.transfer_keep_days ?? 10} days · order size by EOQ ·
+                forecast: {s.forecast_model && s.forecast_model !== "auto" ? s.forecast_model : `best in backtest${fc?.used ? ` (${fc.used})` : ""}`}</span>}
+                control={<Button onClick={() => setPlanning(true)}>{ro ? "Details" : "Change"}</Button>} />
+            ) : (
+              <>
+                <Row title={<>Reorder when stock at delivery falls below<Num value={s.safety_weeks} suffix="weeks" disabled={ro} label="Safety stock in weeks" onChange={(v) => set("safety_weeks", v)} />of supply</>}
+                  help="Weeks of supply = units ÷ average weekly forecast over the next 4 weeks. Stock on order counts. The order is the largest of EOQ (the cheapest order size given the order fee and holding cost), the minimum order and the amount short of safety stock, in whole cases." />
+                <Row title={<>Call it overstock above<Num value={s.overstock_weeks} suffix="weeks" disabled={ro} label="Overstock line in weeks" onChange={(v) => set("overstock_weeks", v)} />of supply</>}
+                  help="Overstock goes to merchandising in the overstock plan (discount, promotion or other stores)." />
+                <Row title={<>A store can give another store its stock above<Num value={s.transfer_keep_days ?? 10} suffix="days" disabled={ro} label="Days a store keeps" onChange={(v) => set("transfer_keep_days", v)} />of stock</>}
+                  help="When a store is short, the agent looks at the other stores first, then the supplier. Days of stock = units on the shelf ÷ average daily forecast over the next 4 weeks; a store gives (days of stock − this line) × daily forecast, and only when moving costs less than buying. The line is fixed, so stores never feed each other in a loop: a store does not give and receive in the same plan, and one that gives is reordered on the next stock count if it needs to be." />
+                <Row title={<>Plan with
+                  <select value={s.forecast_model || "auto"} disabled={ro} onChange={(e) => set("forecast_model", e.target.value)} aria-label="Forecast the plan uses"
+                    className="mx-1 h-7 px-2 rounded-ctl bg-surface ring-1 ring-inset ring-line-strong text-14 font-medium outline-none focus:ring-ink align-middle max-w-full">
+                    <option value="auto">the forecast with the lowest backtest error{fc?.used && (!s.forecast_model || s.forecast_model === "auto") ? ` (now ${fc.used})` : ""}</option>
+                    {(fc?.models ?? []).map((m) => <option key={m.model} value={m.model}>{m.model}{m.wape != null ? ` · WAPE ${Math.round(m.wape * 100)}%` : ""}</option>)}
+                  </select></>}
+                  help="Takes effect on the next run. The scores are on Data, Forecast." />
+                <div className="py-3"><button onClick={() => setPlanning(false)} className={clsx("text-14", link)}>Show less</button></div>
+              </>
+            )}
+          </Section>
+
+          <Section title="Team" help="Who reviews, who signs off and who sets the rules.">
+            <Row
+              title={<span className="inline-flex items-center gap-3">
+                <span className="flex -space-x-1.5">
+                  {people.slice(0, 5).map((m) => (
+                    <span key={m.key} className="size-7 rounded-full bg-avatar text-ink grid place-items-center text-12 font-semibold ring-2 ring-surface">{m.display_name.slice(0, 1)}</span>
+                  ))}
+                </span>
+                <span className="text-ink-2">{people.length} people · operator, line manager, admin</span>
+              </span>}
+              control={<button onClick={() => setShowTeam(!showTeam)} className={clsx("text-14", link)}>{showTeam ? "Hide" : "Show"}</button>} />
+            {showTeam && (
+              <>
+                {team?.map((m) => (
+                  <div key={m.key} className={clsx("flex items-center gap-4 py-3 text-14", !m.active && "opacity-50")}>
+                    <span className="size-7 rounded-full bg-avatar text-ink grid place-items-center text-12 font-semibold shrink-0">{m.display_name.slice(0, 1)}</span>
+                    <div className="flex-1 min-w-0"><div className="truncate font-medium">{m.display_name.split(" (")[0]}</div>{(m.email || m.username) && <div className="text-12 text-ink-3 truncate">{m.email || m.username}</div>}</div>
+                    <span className="text-ink-3 text-14 text-right">{ROLE[m.role] ?? m.role}</span>
+                  </div>
+                ))}
+                <p className="py-3 text-12 text-ink-3">The admin adds people and resets passwords on the server: <span className="font-medium text-ink-2">python seed_users.py</span> and <span className="font-medium text-ink-2">python reset_password.py &lt;name&gt;</span>.</p>
+              </>
+            )}
+            <Row title="Demo: switch between Olivia, Max and Ada in one click"
+              help="No password on the sign-in page or in the account menu. Turn it off on a shared server."
+              control={<Toggle label="Demo account switch" on={!!s.demo_switch} disabled={ro} onChange={(v) => set("demo_switch", +v)} />} />
+          </Section>
+
+          <Section title="History" help="Everything the agent and the team did, newest first.">
+            <div className="py-3">
+              <button onClick={() => setShowLog(!showLog)} aria-expanded={showLog} className="inline-flex items-center gap-2 text-14 font-medium text-ink-2 hover:text-ink">
+                <ChevronRight className={clsx("size-4 text-ink-3 transition-transform", showLog && "rotate-90")} strokeWidth={2} />
+                {showLog ? "Hide the history" : "Show the history"}
+              </button>
+            </div>
+            {showLog && (log ? log.map((a) => (
+              <div key={a.id} className="grid grid-cols-[56px_112px_minmax(0,1fr)] max-md:grid-cols-[48px_minmax(0,1fr)] gap-x-3 py-2.5 text-14">
+                <span className="text-12 leading-5 text-ink-3 tabular-nums" title={a.at}>{ago(a.at)}</span>
+                <span className="truncate font-medium max-md:hidden">{a.username === "agent" ? "the agent" : a.username}</span>
+                <span className="min-w-0 text-ink-2"><span className="md:hidden font-medium text-ink">{a.username === "agent" ? "the agent" : a.username} </span>{a.action}{a.detail && <span className="text-ink-3"> · {String(a.detail).slice(0, 110)}</span>}</span>
+              </div>
+            )) : <div className="py-3"><Spinner /></div>)}
+          </Section>
+        </div>
       </div>
 
       {!ro && (dirty || saved) && (
-        <div className="fixed bottom-0 left-[232px] right-0 bg-white/90 backdrop-blur border-t border-line">
-          <div className="max-w-[820px] mx-auto px-8 py-3 flex items-center gap-3">
+        <div className="sticky bottom-0 z-10 bg-page border-t border-line">
+          <div className="max-w-[1440px] mx-auto px-8 max-md:px-4 py-3 flex flex-wrap items-center gap-3">
             {dirty && <Button variant="primary" loading={busy} onClick={save}>Save changes</Button>}
             {dirty && <Button variant="ghost" onClick={() => { setEdits({}); setSaved(""); }}>Undo</Button>}
-            {saved && <span className="text-[13px] text-brand-700">{saved}</span>}
+            {saved && <span className="text-14 text-ink-2">{saved}</span>}
           </div>
         </div>
       )}
     </div>
   );
 }
+

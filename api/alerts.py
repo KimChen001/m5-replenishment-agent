@@ -8,7 +8,7 @@ from math import ceil, floor
 import numpy as np
 import pandas as pd
 
-from agent import store
+from agent import brief, store
 from agent.engine import _simulate
 from agent.workflow import base_ref
 
@@ -60,8 +60,8 @@ def _names(rid: int) -> dict:
     return dict(zip(sup.supplier_id.astype(str), sup.supplier_name.astype(str)))
 
 
-def _status(msgs: pd.DataFrame, kind: str, ref: str) -> dict | None:
-    """Where the message carrying this action is now."""
+def _status(msgs: pd.DataFrame, kind: str, ref: str, card=None) -> dict | None:
+    """Where the message carrying this action is now; with card, also what the whole email is (see _email)."""
     if not len(msgs):
         return None
     m = msgs[(msgs.kind == kind) & (msgs.ref.astype(str).map(base_ref) == ref)]
@@ -76,7 +76,35 @@ def _status(msgs: pd.DataFrame, kind: str, ref: str) -> dict | None:
         label = "Sent earlier" if str(r.get("comment") or "").startswith("already sent") else "Replaced by a newer plan"
     else:
         label = STATUS.get(st, st)
-    return {"id": int(r.id), "status": st, "label": label}
+    out = {"id": int(r.id), "status": st, "label": label}
+    if card is not None:
+        out.update(card(r))
+    return out
+
+
+def _email(settings: dict):
+    """The whole email an action goes out in, as the Home decision bar names it: its title and value (the Inbox card,
+    brief.describe), how many lines it carries and whether the line manager signs after the operator. Cached per message."""
+    seen: dict[int, dict] = {}
+
+    def card(r) -> dict:
+        mid = int(r.id)
+        if mid not in seen:
+            row = r.to_dict()
+            try:
+                c = brief.describe(row, settings)
+            except Exception:                       # an odd row never breaks the alert list
+                c = {}
+            try:
+                f = json.loads(row.get("facts") or "{}")
+            except (TypeError, ValueError):
+                f = {}
+            seen[mid] = {"kind": str(row.get("kind") or ""), "title": c.get("title") or str(row.get("subject") or ""),
+                         "value": c.get("value") or "", "lines": int(_num(f.get("lines") or f.get("rows"), 1)),
+                         "needs_manager": bool(row.get("needs_manager"))}
+        return seen[mid]
+
+    return card
 
 
 def _can_give(p: pd.DataFrame, keep: float) -> np.ndarray:
@@ -105,6 +133,7 @@ def alerts(rid: int) -> dict:
     lines = store.run_table(rid, "order_lines")
     pos_ = store.run_table(rid, "purchase_orders")
     msgs = store.messages(run_id=rid)
+    card = _email(store.settings())
     names = _names(rid)
     po_of = {str(r.supplier_id): str(r.po_id) for r in pos_.itertuples()} if len(pos_) else {}
     tag = f"{snap:%Y%m%d}"
@@ -130,7 +159,7 @@ def alerts(rid: int) -> dict:
             u = int(ins.units.sum())
             src = " and ".join(f"{f} ({int(x)})" for f, x in zip(ins.from_store, ins.units)) if len(ins) > 1 else str(ins.from_store.iloc[0])
             actions.append({"kind": "transfer", "text": f"Move {u:,} units from {src} today, ${float(ins.transport_cost.sum()):,.0f} transport.",
-                            "status": _status(msgs, "transfer", f"TR-{tag}-{ins.from_store.iloc[0]}")})
+                            "status": _status(msgs, "transfer", f"TR-{tag}-{ins.from_store.iloc[0]}", card)})
         ln = lines[(lines.item_id.astype(str) == item) & (lines.store_id.astype(str) == st)] if len(lines) else lines
         if len(ln):
             l0 = ln.iloc[0]
@@ -140,16 +169,16 @@ def alerts(rid: int) -> dict:
             arrive = snap + pd.Timedelta(days=int(ceil(_num(l0.lead_time_days, 7))))
             actions.append({"kind": "order", "po": po_of.get(sid),
                             "text": f"Order {units:,} units from {names.get(sid, sid)} today, about ${cost:,.0f}; arrives {day(arrive)}.",
-                            "status": _status(msgs, "supplier_po", po_of.get(sid, ""))})
+                            "status": _status(msgs, "supplier_po", po_of.get(sid, ""), card)})
         if status == "OVERSTOCK":
             outs = tr[(tr.item_id.astype(str) == item) & (tr.from_store.astype(str) == st)] if len(tr) else tr
             if len(outs):
                 actions.append({"kind": "transfer", "text": f"Give {int(outs.units.sum()):,} units to {', '.join(sorted(set(outs.to_store.astype(str))))} today.",
-                                "status": _status(msgs, "transfer", f"TR-{tag}-{st}")})
+                                "status": _status(msgs, "transfer", f"TR-{tag}-{st}", card)})
             left = _num(r.get("excess_after_transfers"))
             if left >= 1:
                 actions.append({"kind": "overstock", "text": f"{left:,.0f} spare units go to merchandising in the overstock plan (discount, promotion or other stores).",
-                                "status": _status(msgs, "overstock_plan", f"OS-{tag}")})
+                                "status": _status(msgs, "overstock_plan", f"OS-{tag}", card)})
         if not actions and status in NEEDS:
             text = (f"Not ordered: {names.get(str(r.get('supplier_id')), r.get('supplier_id'))} has no route to {st} in the transport sheet."
                     if str(r.get("supplier_serves")) in ("False", "0") else "No new order: stock already on order covers it.")

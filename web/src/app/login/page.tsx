@@ -1,11 +1,20 @@
 "use client";
 
+import { ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
-import { BrandIcon } from "@/components/brand-icon";
-import { Button } from "@/components/ui";
+import { Button, Mark } from "@/components/ui";
 import { fetcher, post, setToken, switchTo, type DemoAccount } from "@/lib/api";
+
+const STEPS = [
+  "Reads this week’s stock count from your Excel",
+  "Forecasts demand with XGBoost M3, the team’s model",
+  "Plans store moves first, then supplier orders",
+  "Writes the emails and checks every number",
+  "Waits for your approval before anything goes out",
+];
+const field = "mt-2 w-full h-10 rounded-ctl bg-surface px-3 text-14 outline-none ring-1 ring-inset ring-line-strong hover:ring-ink-4 focus:ring-ink transition-shadow";
 
 export default function Login() {
   const router = useRouter();
@@ -31,46 +40,51 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen grid lg:grid-cols-2">
-      <div className="hidden lg:flex flex-col justify-between bg-white border-r border-line p-12">
-        <div className="flex items-center gap-2.5"><div className="size-9 rounded-xl bg-brand-600 grid place-items-center"><BrandIcon name="truck" size={26} tone="white" /></div><span className="font-semibold text-[15px]">Replenish</span></div>
-        <div>
-          <div className="flex gap-2.5 mb-8">
-            {["truck", "store-pin", "box-transfer", "mail", "box-open-check"].map((n) => (
-              <div key={n} className="size-14 rounded-2xl bg-brand-50 grid place-items-center"><BrandIcon name={n} size={36} /></div>
+    <div className="min-h-dvh grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] bg-page">
+      <div className="hidden lg:flex flex-col justify-between bg-rail border-r border-line p-12">
+        <div className="flex items-center gap-3"><Mark size={32} /><span className="text-16 font-semibold">Replenish</span></div>
+        <div className="max-w-[520px]">
+          <p className="text-14 text-ink-3">Replenishment agent</p>
+          <h1 className="mt-2 text-40 font-semibold tracking-[-0.025em] text-balance">
+            The routine runs itself. <span className="text-ink-3">You decide the exceptions.</span>
+          </h1>
+          <ol className="mt-8 border-t border-line">
+            {STEPS.map((s, i) => (
+              <li key={s} className="flex items-center gap-3 h-11 border-b border-line text-14 text-ink-2">
+                <span className="w-4 text-12 font-semibold text-ink-3 tabular-nums">{i + 1}</span>{s}
+              </li>
             ))}
-          </div>
-          <div className="text-[40px] leading-[1.1] font-semibold tracking-tight max-w-md">
-            The routine runs itself. <span className="text-brand-600">You decide the exceptions.</span>
-          </div>
-          <p className="text-mute mt-4 max-w-md text-[15px] leading-7">
-            Replenish reads the stock count, plans orders and store transfers, sends the routine emails within your
-            rules, and asks you about the rest, with the numbers behind every suggestion.
-          </p>
+          </ol>
         </div>
-        <div className="text-[12px] text-mute">15.071 Project 2 · M5 Walmart data · XGBoost forecast</div>
+        <div className="text-12 text-ink-3">15.071 Project 2 · M5 Walmart data · XGBoost forecast</div>
       </div>
-      <div className="flex items-center justify-center p-8">
-        <form onSubmit={submit} className="w-full max-w-sm">
-          <div className="text-[22px] font-semibold">Sign in</div>
-          <div className="text-[13.5px] text-mute mt-1 mb-6">Use your email or username.</div>
-          <label htmlFor="u" className="text-[13px] font-medium">Email or username</label>
-          <input id="u" value={u} onChange={(e) => setU(e.target.value)} autoComplete="username"
-            className="mt-1.5 mb-4 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[14px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
-          <label htmlFor="p" className="text-[13px] font-medium">Password</label>
-          <input id="p" type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password"
-            className="mt-1.5 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[14px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
-          {err && <div className="text-[13px] text-risk-700 mt-3">{err}</div>}
-          <Button variant="primary" className="w-full mt-6 py-2.5" loading={busy} type="submit">Sign in</Button>
+      <div className="flex items-center justify-center p-8 max-md:p-6">
+        <form onSubmit={submit} className="w-full max-w-[360px]">
+          <div className="lg:hidden flex items-center gap-3 mb-10"><Mark size={28} /><span className="text-16 font-semibold">Replenish</span></div>
+          <h2 className="text-28 font-semibold tracking-[-0.022em]">Sign in</h2>
+          <p className="mt-1 mb-8 text-14 text-ink-3">Use your email or username.</p>
+          <label htmlFor="u" className="block text-12 font-medium text-ink-2">Email or username</label>
+          <input id="u" value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" className={field} />
+          <label htmlFor="p" className="block mt-4 text-12 font-medium text-ink-2">Password</label>
+          <input id="p" type="password" value={p} onChange={(e) => setP(e.target.value)} autoComplete="current-password" className={field} />
+          {err && <p className="text-14 text-risk-ink mt-3">{err}</p>}
+          <Button variant="primary" size="lg" className="w-full mt-6 h-10" loading={busy} type="submit">Sign in</Button>
           {!!demo?.length && (
-            <div className="mt-8 pt-5 border-t border-line">
-              <div className="text-[12.5px] text-mute mb-2">Demo: sign in as</div>
-              <div className="flex flex-wrap gap-2">
-                {demo.map((a) => (
-                  <Button key={a.username} type="button" onClick={() => switchTo(a.username).catch((x) => setErr((x as Error).message))}>
-                    {a.display_name}
-                  </Button>
-                ))}
+            <div className="mt-10 pt-6 border-t border-line">
+              <div className="text-12 font-medium text-ink-3 mb-3">Demo: sign in as</div>
+              <div className="flex flex-col gap-2">
+                {demo.map((a) => {
+                  const [name, role] = a.display_name.replace(")", "").split(" (");
+                  return (
+                    <button key={a.username} type="button" onClick={() => switchTo(a.username).catch((x) => setErr((x as Error).message))}
+                      className="flex items-center gap-3 h-11 px-3 rounded-ctl bg-surface ring-1 ring-inset ring-line hover:bg-subtle hover:ring-line-strong text-left group">
+                      <span className="size-7 rounded-full bg-avatar grid place-items-center text-12 font-semibold">{name.slice(0, 1)}</span>
+                      <span className="text-14 font-medium">{name}</span>
+                      <span className="text-12 text-ink-3">{role ? role.charAt(0).toUpperCase() + role.slice(1) : ""}</span>
+                      <ArrowRight className="ml-auto size-4 text-ink-4" aria-hidden="true" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}

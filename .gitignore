@@ -19,3 +19,7 @@ video/blank.html
 data/forecast_feed/
 # demo backups of filed originals
 data/files_backup*/
+
+# local preview of the redesign (its own database, files and outbox)
+data/preview/
+web/.next-*/

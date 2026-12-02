@@ -123,3 +123,33 @@ export async function download(path: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 export type Explain = { kind: string; steps: Step[]; facts: Record<string, unknown>; rule?: string | null; more?: number };
+
+// ---------- Home ----------
+/** The whole email an alert's action goes out in (GET /api/alerts, action.status). */
+export type EmailRef = { id: number; status: string; label: string; kind?: string; title?: string; value?: string; lines?: number;
+  needs_manager?: boolean };
+export type AlertAction = { kind: "transfer" | "order" | "overstock" | "none"; text: string; po?: string | null; status: EmailRef | null };
+export type StockStatus = "CRITICAL" | "REORDER" | "OVERSTOCK";
+export type StockAlert = { item: string; store: string; status: StockStatus; alarm: string; actions: AlertAction[];
+  dos: number | null; runs_out: string | null; exact: boolean; risk: number };
+export type Alerts = { run: number | null; snapshot?: string; keep_days?: number; safety_days?: number;
+  counts: { run_out?: number; below_safety?: number; healthy?: number; overstock?: number; no_data?: number }; alerts: StockAlert[] };
+export type AgentHome = {
+  run: { id: number; snapshot: string; source: string; at: string } | null;
+  summary?: { positions: number; critical: number; risk: number; risk_after?: number; covered?: number; pos: number; po_total: number;
+    transfers: number; auto: number };
+  plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number;
+    already_sent?: number };
+  notes?: string[];
+  outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
+  forecast?: { used: string; why: string; models: number; disagree: number } | null;
+  dates?: { moved: number; file: string | null };
+  auto_enabled?: boolean;
+  pipeline?: Pipeline;
+  inputs?: { inventory: number; items: number; suppliers: number; transport: number; contacts: number };
+};
+/** One message as GET /api/messages/{id} returns it (the fields Home needs). */
+export type Message = Card & { actions: string[]; status_label?: string; subject?: string; to_name?: string };
+/** POST /api/messages/{id}/approve with the status the person saw; a different one is a 409 ("This just changed..."). */
+export const approveOne = (id: number, status: string) =>
+  post<{ status: string; label?: string }>(`/messages/${id}/approve`, { expect: status });
