@@ -175,9 +175,93 @@ body {
   padding: 8px 8px 8px 0;
 }
 
+/* sign-in page: the holiday panel and Rep the beaver (components/rep.tsx) */
+.holiday-panel {
+  background: radial-gradient(120% 80% at 20% 0%, #1d5b41 0%, #0f3a2a 55%, #0b2c20 100%);
+}
+.rep-snow {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: #fff;
+  animation: rep-snow linear infinite;
+  will-change: transform;
+}
+@keyframes rep-snow {
+  to { transform: translate3d(var(--drift), calc(100dvh + 24px), 0); }
+}
+.rep-bulb { animation: rep-twinkle 2.4s ease-in-out infinite; }
+@keyframes rep-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.rep { --tx: 0; --ty: 0; }
+.rep-body, .rep-breathe, .rep-boing, .rep-wave, .rep-tail, .rep-shake, .rep-shadow, .rep-cover { transform-box: view-box; }
+/* head turn: the face moves most, the ears the other way, so the head reads as round */
+.rep-turn-face, .rep-turn-eyes, .rep-turn-hat, .rep-turn-ears { transition: transform 0.25s ease-out; }
+.rep-turn-face { transform: translate(calc(var(--tx) * 5px), calc(var(--ty) * 3.5px)); }
+.rep-turn-eyes { transform: translate(calc(var(--tx) * 2.5px), calc(var(--ty) * 2.5px)); }
+.rep-turn-hat { transform: translate(calc(var(--tx) * 2px), calc(var(--ty) * 1.2px)); }
+.rep-turn-ears { transform: translate(calc(var(--tx) * -2.5px), calc(var(--ty) * -1px)); }
+.rep-breathe { transform-origin: 110px 236px; animation: rep-breathe 3.6s ease-in-out infinite; }
+@keyframes rep-breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.012, 1.02); }
+}
+.rep-boing { transform-origin: 110px 236px; animation: rep-boing 0.5s ease-out; }
+@keyframes rep-boing {
+  0%, 100% { transform: scale(1, 1); }
+  25% { transform: scale(1.07, 0.92); }
+  55% { transform: scale(0.96, 1.05); }
+  80% { transform: scale(1.02, 0.98); }
+}
+.rep[data-mood="yay"] .rep-body { animation: rep-jump 0.6s ease-out; }
+@keyframes rep-jump {
+  0%, 100% { transform: translateY(0); }
+  40% { transform: translateY(-18px); }
+  70% { transform: translateY(2px); }
+}
+.rep-shadow { transform-origin: 104px 239px; }
+.rep[data-mood="yay"] .rep-shadow { animation: rep-shadow 0.6s ease-out; }
+@keyframes rep-shadow {
+  40% { transform: scale(0.75); opacity: 0.1; }
+}
+.rep-wave { transform-origin: 72px 170px; animation: rep-wave 1.3s ease-in-out 0.3s; }
+@keyframes rep-wave {
+  0%, 100% { transform: rotate(0); }
+  15%, 45%, 75% { transform: rotate(-14deg); }
+  30%, 60%, 90% { transform: rotate(8deg); }
+}
+.rep-tail { transform-origin: 150px 220px; animation: rep-tail 3.2s ease-in-out infinite; }
+@keyframes rep-tail {
+  0%, 100% { transform: rotate(0); }
+  50% { transform: rotate(6deg); }
+}
+.rep-shake { transform-origin: 110px 156px; animation: rep-shake 0.55s ease-in-out; }
+@keyframes rep-shake {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(-7deg); }
+  40% { transform: rotate(6deg); }
+  60% { transform: rotate(-4deg); }
+  80% { transform: rotate(2deg); }
+}
+/* password: the arms go up and the paws cover his eyes */
+.rep-arms { transition: opacity 0.15s; }
+.rep[data-mood="shy"] .rep-arms { opacity: 0; }
+.rep-cover { opacity: 0; transform: translateY(30px); transition: opacity 0.18s ease-out, transform 0.32s cubic-bezier(0.3, 1.4, 0.5, 1); }
+.rep[data-mood="shy"] .rep-cover { opacity: 1; transform: none; }
+.rep-blink { transform-box: fill-box; transform-origin: center; animation: rep-blink 5s infinite; }
+@keyframes rep-blink {
+  0%, 94%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition: none !important;
     animation-duration: 0.01ms !important;
   }
+  /* the loops stop outright; the snow stays as still flakes */
+  .rep *, .rep-snow, .rep-bulb { animation: none !important; }
+  .rep-snow { top: var(--y); }
 }
