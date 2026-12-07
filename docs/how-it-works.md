@@ -30,6 +30,8 @@ Every step is recorded (`agent/trace.py`) and shown under *Advanced → How it r
 
 ## What decides each step
 
+![How the plan is computed: days of stock, the 42 and 182 day lines, the move and order costs with EOQ, and who approves what](figures/method.png)
+
 | Step | What decides | Why |
 |---|---|---|
 | Field matching | A saved mapping if this file layout was confirmed before; otherwise rules first, the LLM only for headers the rules cannot place; anything under 0.8 confidence is shown for one-click confirmation | Unsure matches are visible, never silent; a layout is confirmed once, then reused |

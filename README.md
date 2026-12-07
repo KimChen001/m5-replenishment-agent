@@ -3,17 +3,15 @@
 **15.071 Project 2 · Generative and agentic AI · December 8, 2026**
 
 <p align="center">
-  <a href="docs/overview.md"><img src="docs/project-overview.png" width="49%" alt="Slide 1: the business needs, and what the AI agent does"></a>
-  <a href="docs/overview.md#how-it-works"><img src="docs/how-it-works.png" width="49%" alt="Slide 2: check stock, sort each item, pick the cheaper fix, approve and send"></a>
+  <a href="docs/overview.md"><img src="docs/figures/overview.png" width="49%" alt="The agent in four steps: read the week's stock count with the XGBoost forecast, find what will run out (14 of 300 positions), pick the cheaper fix (a move at $0.25 a unit against $2.91 to order), and people approve the emails; lost sales $6,060 to $659 in the replay"></a>
+  <a href="docs/how-it-works.md#what-decides-each-step"><img src="docs/figures/method.png" width="49%" alt="How the plan is computed: days of stock, the 42 and 182 day lines, the move and order costs with EOQ, and who approves what"></a>
 </p>
 
 An AI agent reads a store team's weekly stock count, flags the items that will run out or are overstocked, picks the cheaper fix (move stock from another store, or order from the supplier) and drafts every email, while people approve what goes out. Replayed on what really sold in April 2016 (30 items in 10 Walmart stores), the plan cuts lost sales from **2,662 units ($6,060) to 437 ($659)**. In the sample week, moving stock instead of buying saves **$7,461**, and every order over **$1,000** needs two approvals.
 
-**Watch** · [2-minute video](https://drive.google.com/file/d/18OYltx1dgPhybEX0NQdyqoH4iT1dF-IL/view) · [Slides](https://docs.google.com/presentation/d/19_t5o960jBhQr9NBAKs8z3UckDNsAqzk/edit)
+**Contents** · [Task and data](#task-and-data) · [What the agent does](#what-the-agent-does) · [Moving stock between stores](#moving-stock-between-stores) · [Results](#results) · [Open questions](#open-questions) · [Run the code](#run-the-code) · [Repository map](#repository-map) · [Limitations](#limitations)
 
-**Contents** · [Task and data](#task-and-data) · [What the agent does](#what-the-agent-does) · [Results](#results) · [Run the code](#run-the-code) · [Repository map](#repository-map) · [Limitations](#limitations)
-
-**More** · [Business overview](docs/overview.md) · [How it works](docs/how-it-works.md) · [Run, demo and deploy](docs/run.md) · [Evaluation report](eval/report.md) · [Replay on real sales](eval/replay.md)
+**More** · [Business overview](docs/overview.md) · [How it works](docs/how-it-works.md) · [Run, demo and deploy](docs/run.md) · [Evaluation report](eval/report.md) · [Replay on real sales](eval/replay.md) · [Slides](https://docs.google.com/presentation/d/19_t5o960jBhQr9NBAKs8z3UckDNsAqzk/edit)
 
 ## Task and data
 
@@ -61,6 +59,22 @@ flowchart LR
 - **People stay in control.** Each email shows its approval chain: the operator first, then the line manager when needed, then who receives it. Admin rules let routine messages go on their own, and each automatic send is logged with its rule.
 - **Every alert shows its math.** Forecast, days of stock, gap and the cheaper fix, with the working one click away ([screens](docs/overview.md#what-a-planner-sees)).
 
+## Moving stock between stores
+
+Each week's plan is a small network problem. Ten stores in three states share stock over store-to-store lanes inside each state, and five suppliers deliver to the stores with lead times of 3 to 10 days. A shortfall can be covered by a move that arrives the next day or by an order that arrives after its lead time, and the agent takes whichever costs less per unit.
+
+<p align="center"><img src="docs/figures/network.png" width="100%" alt="The sample week as a network: three state panels with each store as a card of 30 squares, one per item, coloured by stock health; arcs between stores sized by units moved and labelled with units and transport cost; 6,493 units on 16 lanes for $3,380 against $10,841 to buy, and 2,982 units in 3 supplier orders"></p>
+
+In the sample week the plan moves **6,493 units of 26 items on 16 lanes** (67 move lines) for $3,380 of transport, against $10,841 to buy the same units, and orders 2,982 units from 3 suppliers for $4,314. How the moves are chosen (`agent/engine.py`):
+
+- **Who can give.** A store holding more than 10 days of stock of an item can give the rest, (days of stock − 10) × daily demand.
+- **Who receives first.** Items that run out before an order could arrive come first, then the rest by sales at risk.
+- **Which donor.** The cheapest lane first, and only when transport costs less than buying.
+- **How much.** The whole gap when the donors hold enough; otherwise only the part that the smallest order (EOQ or the supplier minimum) would not cover.
+- **No loops.** A store never gives and receives the same item in one plan, so stores cannot feed each other back and forth.
+
+This is a greedy rule, item by item, with transport priced per unit. It is easy to check by hand (31 of 31 scenarios), but it is not an optimal solution; see [Open questions](#open-questions).
+
 ## Results
 
 `python eval/run_eval.py` writes the [evaluation report](eval/report.md); last run 30 Nov 2026 with `claude-sonnet-5-5`.
@@ -73,7 +87,9 @@ flowchart LR
 | Instructions hidden in supplier names | Reached a draft in 3 of 6 before the fix; **0 of 6** now (blocked at upload) |
 | Supplier replies, 28 labelled (Chinese, a delay without a date, mixed replies, an injected instruction) | LLM **100%** everything right; keyword rules 86% |
 
-[Replay](eval/replay.md) on the sales that really happened, April 1–28, 2016, 30 items in 10 stores:
+[Replay](eval/replay.md) on the sales that really happened, April 1–28, 2016, 30 items in 10 stores. Each day a sale the shelf cannot cover is lost; orders arrive after their lead time, moves the next day.
+
+<p align="center"><img src="docs/figures/replay.png" width="100%" alt="Replay, April 1 to 28, 2016: doing nothing loses $6,060; planning with our XGBoost forecast loses $659 and spends $7,694; the same weekday 4 weeks ago loses $602 and spends $8,618; the 28-day average loses $580 and spends $8,728; the same rules fed the actual sales still lose $318"></p>
 
 | Plan | Sales lost | Ordered + transport |
 |---|---:|---:|
@@ -81,8 +97,19 @@ flowchart LR
 | **Plan with XGBoost** (the app's choice) | **437 units ($659)** | **$7,694** |
 | Plan with the same weekday 4 weeks ago | 410 units ($602) | $8,618 |
 | Plan with the 28-day average | 407 units ($580) | $8,728 |
+| Same rules, fed the actual sales (a reference, not a plan) | 174 units ($318) | $8,209 |
 
-All three forecasts save about 84% of the lost sales. XGBoost, chosen for the lowest WAPE in the backtest, spends the least on orders and transport but loses 27 to 30 units more than the two baselines; within four weeks, moves that arrive the next day matter as much as the forecast.
+All three forecasts cut lost units by about 84% (lost dollars by about 90%). XGBoost, chosen for the lowest WAPE in the backtest, spends the least on orders and transport but loses 27 to 30 units more than the two baselines; within four weeks, moves that arrive the next day matter as much as the forecast. Even a perfect forecast still loses $318 under the same rules, so better decisions, not only a better forecast, would close the rest of the gap.
+
+## Open questions
+
+The agent uses fixed rules and a greedy choice, with no optimisation solver and no reinforcement learning. These are the questions the prototype raises, not things it does:
+
+1. **Plan the whole network at once.** Pose each week as one min-cost flow or integer program over all items, lanes and suppliers, with truck trips priced per stop instead of per unit, case packs, supplier minimums and shelf space, and measure how far the greedy plan is from the optimum.
+2. **Safety stock from forecast uncertainty.** Replace the fixed 42 days with a service level per item, using quantile forecasts or the backtest errors, in a stochastic or robust version of the same problem.
+3. **Learn the decision rule.** The replay (`eval/replay.py`) is a day-by-day simulator on real sales. It could serve as the environment for a learned or learning-guided policy (reinforcement learning, or tuning the 10-day give line and the 42-day safety stock), judged on the $318 that a perfect forecast still loses.
+4. **Route the moves.** Turn the moves into vehicle routes (pickup and delivery between stores) and test the plan at the full M5 scale of 30,490 item-store series, where the Project 1 forecast was benchmarked.
+5. **Earn autonomy from the log.** The activity log records every approval, return and automatic send; learn from it when a message can go out without a person, instead of fixed dollar limits.
 
 ## Run the code
 
@@ -111,8 +138,8 @@ Sign in as `operator`, `manager` or `admin` with the passwords from `.env`, then
 | [`deploy/`](deploy) · [`scripts/`](scripts) | Server set-up and push; sending a shared forecast feed |
 | `seed_users.py` · `reset_password.py` · `reset_demo.py` | Accounts and the demo reset |
 | `app.py` · `ui.py` · [`assets/`](assets) | Streamlit fallback of the platform |
-| [`video/`](video) | How the project video was made |
-| [`docs/`](docs) | Business overview, how it works, run and deploy, early design mockups |
+| [`video/`](video) | Scripts that recorded an early demo video |
+| [`docs/`](docs) | Business overview, how it works, run and deploy, early design mockups; [`docs/figures`](docs/figures) holds the figures above |
 
 ## Limitations
 

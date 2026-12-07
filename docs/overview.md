@@ -2,7 +2,7 @@
 
 [← README](../README.md) · [How it works](how-it-works.md) · [Run, demo and deploy](run.md) · [Evaluation report](../eval/report.md)
 
-![Slide 1: the business needs (see problems early, fix shortfalls at the lowest cost, make planners faster) and what the AI agent does](project-overview.png)
+![The agent in four steps: read the week's stock count with the XGBoost forecast, find what will run out, pick the cheaper fix, and people approve the emails](figures/overview.png)
 
 Store planners check stock item by item, decide what to reorder and write the emails by hand. Our agent does the routine part every week: it reads the stock count, projects every item at every store forward with the Project 1 forecast, finds the cheaper fix for each shortfall and drafts the emails, while a planner and a line manager approve what goes out. Replayed on what really sold in April 2016, it cuts lost sales from $6,060 to $659 for 30 items in 10 stores.
 
@@ -29,7 +29,7 @@ What the agent does for that:
 
 ## How it works
 
-![Slide 2: 1 check stock, 2 sort each item, 3 pick the cheaper fix, 4 approve and send](how-it-works.png)
+![How the plan is computed: days of stock, the 42 and 182 day lines, the move and order costs with EOQ, and who approves what](figures/method.png)
 
 1. **Check stock.** Will the stock last until the next delivery? Days of stock = units on hand ÷ average daily forecast over the next 4 weeks, projected to the day a new order would arrive, then compared with safety stock (42 days).
 2. **Sort each item.** Each item at each store lands in one of three groups: below safety stock (an alert to the planner), healthy (no action) or overstocked, above 182 days (a list for merchandising: discount, promotion or a move to another store).
@@ -37,6 +37,12 @@ What the agent does for that:
 4. **Approve and send.** The planner reviews; the line manager approves orders over $1,000, store moves and the overstock list. A rejected draft goes back with feedback; an approved one is emailed and the order is placed.
 
 EOQ is the economic order quantity, the order size that balances the order fee against the holding cost. The full rules, with the reasons for each, are in [How it works](how-it-works.md#what-decides-each-step).
+
+Across the 10 stores, the sample week's plan looks like this: stock moves inside each state wherever a move is cheaper than an order, and the suppliers cover the rest.
+
+![The sample week as a network: each store a card of 30 squares, one per item, coloured by stock health; arcs sized by units moved and labelled with units and transport cost; 6,493 units on 16 lanes for $3,380 against $10,841 to buy, and 2,982 units in 3 supplier orders](figures/network.png)
+
+The moves are chosen by a greedy rule, most urgent shortfall first and cheapest lane first; the [README](../README.md#moving-stock-between-stores) lists the rules and the [open questions](../README.md#open-questions) they raise.
 
 ## What a planner sees
 
@@ -77,6 +83,8 @@ The Data page shows what the agent planned with: stock health across all positio
 ## Results
 
 The [README](../README.md#results) has the evaluation: column matching right without a human step 91% of the time with no silent wrong match, planning logic 31 of 31, every LLM-worded email through the number check, and all 28 supplier replies read right. In the [replay](../eval/replay.md) on April 2016 sales, doing nothing loses 2,662 units ($6,060) and the plan loses 437 ($659).
+
+![Replay, April 1 to 28, 2016: doing nothing loses $6,060; planning with our XGBoost forecast loses $659 and spends $7,694; the two simple forecasts lose $602 and $580 and spend more; the same rules fed the actual sales still lose $318](figures/replay.png)
 
 ## Next steps
 
