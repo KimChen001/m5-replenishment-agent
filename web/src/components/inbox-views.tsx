@@ -45,7 +45,8 @@ const AGENT_NAME: Record<string, string> = { intake: "Intake", stock: "Stock", p
 const SOURCE: Record<string, string> = { imap: "by email", pasted: "added by hand", simulated: "simulated" };
 /** What came back that changes the plan (a delay, fewer units, can't supply) is a problem: amber words. */
 export const PROBLEM_INTENTS = new Set(["delay", "quantity_change", "cannot_supply"]);
-export const FLAG_RE = /(Forecasts disagree on [^.]+\.(?: Check those quantities\.)?)/;
+// the sentence ends at a period followed by a space or the end, not at the decimal point in "(3.4 vs 2.1 a day)"
+export const FLAG_RE = /(Forecasts disagree on .+?\.(?=\s|$)(?: Check those quantities\.)?)/;
 const LIMIT_RE = / ?(Over the \$[\d,]+ limit, so the line manager signs off\.|The line manager signs off \(it was over the limit in force when it was planned\)\.)/;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "since 2026-12-01 00:12" in a backend sentence reads "since Tue Dec 1, 12:12 AM". */
