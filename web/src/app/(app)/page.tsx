@@ -9,7 +9,7 @@ import { AlertDetail, groupAlerts, keyOf } from "@/components/alerts";
 import { AskBar, ChatPanel, type Turn } from "@/components/chat";
 import { takeUploadFlag, UPLOAD_EVENT, usePeople } from "@/components/shell";
 import { UploadModal, type RunBody, type RunResult } from "@/components/upload";
-import { Button, fmt, plural, rich } from "@/components/ui";
+import { Button, Dot, fmt, plural, rich } from "@/components/ui";
 import { approveOne, download, fetcher, post, type AgentHome, type Alerts, type ChatReply, type Me, type StockAlert } from "@/lib/api";
 
 // Home is the agent's logic laid out as four columns, left to right:
@@ -248,7 +248,7 @@ export default function HomePage() {
           line={ready ? pendingMoney(todo?.items ?? []) : undefined}
           idle={empty ? "Every order and store move becomes an email. You read it and approve; only then is it sent." : "Writing an email for each order and store move, and checking every number."}
           foot={ready ? (
-            <Link href="/inbox" className="flex items-center justify-center gap-2 h-9 rounded-ctl bg-[#3f7a5e] text-white text-14 font-medium shadow-ctl hover:bg-[#356a51]">
+            <Link href="/inbox" className="flex items-center justify-center gap-2 h-9 rounded-ctl bg-accent text-on-accent text-14 font-medium shadow-ctl hover:bg-accent-hover">
               Open the Inbox<ArrowRight className="size-4" strokeWidth={2} />
             </Link>) : null}>
           {ready && <TodoRows items={todo?.items ?? []} onDone={() => { reTodo(); reloadAll(); }} />}
@@ -277,12 +277,13 @@ export default function HomePage() {
 }
 
 // ---------- the four columns: pillars with a coloured head, a tinted body and white cards ----------
-// four colours, kept calm: a coloured stripe and number, a soft tinted head, an almost neutral body
+// the app's own colours, in the order of the story: grey data, red problem, amber fix, green go.
+// c = stripe and number, on = the number's ink, ink = the count on white, then a soft head and an almost neutral body
 const PILLAR = [
-  { c: "#5b7085", head: "#e9edf1", body: "#f2f4f5" },   // 1 your stock count: slate
-  { c: "#b8524b", head: "#f5e6e4", body: "#f8f2f1" },   // 2 will run out: brick
-  { c: "#a87a2e", head: "#f3eadb", body: "#f8f4ec" },   // 3 the fix: ochre
-  { c: "#3f7a5e", head: "#e3eee8", body: "#f1f6f3" },   // 4 your approval: sage
+  { c: "#646a64", on: "#ffffff", ink: "#4a504b", head: "#ebebe6", body: "#f4f3ef" },   // 1 your stock count: ink grey (just the data)
+  { c: "#dc3c3d", on: "#ffffff", ink: "#ae2f2b", head: "#fbe8e8", body: "#fcf4f4" },   // 2 will run out: risk red, as on Data
+  { c: "#ec9a1c", on: "#3a2700", ink: "#845700", head: "#fbefd9", body: "#fcf7ee" },   // 3 the plan: warn amber, the fix for what is low
+  { c: "#17694a", on: "#ffffff", ink: "#145e42", head: "#e2efe7", body: "#f1f7f3" },   // 4 your approval: the accent green of Approve
 ];
 
 function Column({ busy, n, state, title, big, unit, line, idle, foot, children }: {
@@ -297,12 +298,12 @@ function Column({ busy, n, state, title, big, unit, line, idle, foot, children }
         style={{ background: off ? "#efeee9" : c.body }}>
         <div className="shrink-0 h-12 px-4 flex items-center gap-2.5 border-t-[3px] transition-colors duration-300"
           style={{ background: off ? "#e7e6e1" : c.head, borderTopColor: off ? "#c9c8c2" : c.c }}>
-          <span className="size-6 rounded-full grid place-items-center text-12 font-semibold shrink-0 text-white transition-colors duration-300"
-            style={{ background: off ? "#b3b2ac" : c.c }}>
+          <span className="size-6 rounded-full grid place-items-center text-12 font-semibold shrink-0 transition-colors duration-300"
+            style={{ background: off ? "#b3b2ac" : c.c, color: off ? "#ffffff" : c.on }}>
             {working ? <Loader2 className="size-3.5 animate-spin" /> : state === "done" && big == null ? <Check className="size-3.5" strokeWidth={2.5} /> : n}
           </span>
           <span className={clsx("text-14 font-semibold truncate", off ? "text-ink-3" : "text-ink")}>{title}</span>
-          {big != null && <span className="ml-auto h-6 min-w-6 px-2 rounded-full bg-white grid place-items-center text-12 font-semibold tabular-nums" style={{ color: c.c }}>{big}</span>}
+          {big != null && <span className="ml-auto h-6 min-w-6 px-2 rounded-full bg-white grid place-items-center text-12 font-semibold tabular-nums" style={{ color: c.ink }}>{big}</span>}
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-3 space-y-2.5">
           {big != null ? (
@@ -376,9 +377,9 @@ function StoreRows({ plan }: { plan: Plan }) {
             <span className="text-12 text-ink-3">{r.n} items</span>
           </div>
           <div className="mt-2 flex flex-wrap gap-1.5 text-12">
-            {r.out > 0 && <span className="px-2 py-0.5 rounded-full bg-[#f5e6e4] text-risk-ink font-medium">{r.out} run out</span>}
-            {r.low > 0 && <span className="px-2 py-0.5 rounded-full bg-[#f3eadb] text-warn-ink font-medium">{r.low} getting low</span>}
-            {!r.out && !r.low && <span className="px-2 py-0.5 rounded-full bg-[#e3eee8] text-accent-ink font-medium">all fine</span>}
+            {r.out > 0 && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-risk-soft text-risk-ink font-medium"><Dot tone="risk" />{r.out} run out</span>}
+            {r.low > 0 && <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-warn-soft text-warn-ink font-medium"><Dot tone="warn" />{r.low} getting low</span>}
+            {!r.out && !r.low && <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent-ink font-medium">all fine</span>}
           </div>
         </Tile>
       ))}
@@ -419,7 +420,7 @@ function FixRows({ plan }: { plan: Plan }) {
   const mv = [...moves.entries()].sort((a, b) => b[1].units - a[1].units);
   const Tag = ({ children, tone }: { children: ReactNode; tone: "move" | "order" }) => (
     <span className={clsx("px-2 py-0.5 rounded-full text-12 font-medium",
-      tone === "move" ? "bg-[#e9edf1] text-[#46596c]" : "bg-[#f3eadb] text-[#7a5518]")}>{children}</span>
+      tone === "move" ? "bg-subtle text-ink-2 ring-1 ring-inset ring-line" : "bg-warn-soft text-warn-ink")}>{children}</span>
   );
   return (
     <>
