@@ -36,7 +36,7 @@ HOW = [
     "IDs must match across sheets: the same item_id, store_id and supplier_id everywhere. Dates as YYYY-MM-DD.",
     "M5 has 10 stores: CA_1 to CA_4, TX_1 to TX_3, WI_1 to WI_3. Each item has one supplier.",
     "Forecast: one row per item, store and day for the next 28 days. Several models can share the sheet (model "
-    "column, e.g. XGBoost M3, V6). Add past rows (dates up to the stock count) with actual_units, and the app scores "
+    "column, e.g. XGBoost, V6). Add past rows (dates up to the stock count) with actual_units, and the app scores "
     "every model and two baselines on them and plans with the most accurate one (or the one chosen in Settings).",
     "Transport: rows from a supplier to a store set the freight on orders. Rows from one store to another set the cost "
     "of moving stock. Once any store-to-store row exists, only the listed pairs can transfer, so list same-state pairs "

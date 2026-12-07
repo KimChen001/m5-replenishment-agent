@@ -19,10 +19,12 @@ STATUS = {"draft": "Waits for approval", "returned": "Sent back for changes", "p
           "rejected": "Rejected", "cancelled": "Cancelled"}
 
 
-# what each forecast is, in one line (the uploaded models come from Project 1; the baselines are computed here)
+# what each forecast is, in one line (the uploaded model comes from Project 1; the baselines are computed here)
+XGBOOST = ("the team's Project 1 model: calendar, price, SNAP and event features plus lagged sales "
+           "and 7- to 180-day averages, trained on 2011-2015 M5 Walmart sales")
 MODEL_ABOUT = {
-    "XGBoost M3": "the team's Project 1 XGBoost model: calendar, price, SNAP and event features plus sales from "
-                  "4 or more weeks earlier, trained on 2011-2015 M5 Walmart sales",
+    "XGBoost": XGBOOST,
+    "XGBoost M3": XGBOOST,                 # the same model under its Project 1 name, in runs made before Dec 7, 2026
     "XGBoost M1": "Project 1 XGBoost with calendar and item/store features only",
     "28-day average": "the average daily sale over the last 28 days",
     "Same weekday 4 weeks ago": "the sale on the same weekday 4 weeks earlier",
@@ -284,7 +286,8 @@ def detail(rid: int, item: str, st: str) -> dict | None:
         a = a[a.date <= snap].sort_values("date").tail(28)
         demand = [{"date": str(x.date.date()), "sold": round(float(x.actual_units), 1)} for x in a.itertuples()]
     sc = store.run_table(rid, "model_scores")
-    scores = [{"model": str(x.model), "wape": None if pd.isna(x.wape) else round(float(x.wape), 3), "weeks": _num(x.weeks),
+    # 4 decimals: the page shows whole percents, and 0.8046 rounded to 0.805 first would show 81% instead of 80%
+    scores = [{"model": str(x.model), "wape": None if pd.isna(x.wape) else round(float(x.wape), 4), "weeks": _num(x.weeks),
                "kind": str(x.kind), "used": bool(x.used)} for x in sc.itertuples()] if len(sc) else []
     fw = store.run_table(rid, "forecast_weekly")        # each model's average demand over the horizon (x 7)
     others = [{"model": str(x.model), "daily": round(float(x.weekly) / 7, 2)} for x in

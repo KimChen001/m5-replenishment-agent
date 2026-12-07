@@ -47,7 +47,7 @@ TABLES: dict[str, list[Field]] = {
               ("forecast", "fcst", "forecast qty", "predicted units", "prediction", "demand", "y pred", "yhat", "y hat",
                "预测销量", "预测")),
         Field("model", "str", False,
-              "Which forecast this row comes from (e.g. XGBoost M3); several models can share the sheet",
+              "Which forecast this row comes from (e.g. XGBoost); several models can share the sheet",
               ("model name", "forecast model", "method", "source model", "模型")),
         Field("actual_units", "float", False,
               "Units actually sold that day, for rows on or before the stock count; used to score each model",

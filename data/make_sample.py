@@ -4,7 +4,7 @@
 
 e.g. (Project 1 outputs from ORCD job 29323394 and the TimesFM runs)
     python data/make_sample.py ../Project1 \
-        "XGBoost M3=../Project1/outputs/xgb_ALL_ALL/test_predictions.csv.gz:xgb_M3_full" \
+        "XGBoost=../Project1/outputs/xgb_ALL_ALL/test_predictions.csv.gz:xgb_M3_full" \
         "TimesFM 3=../Project1/outputs/timesfm3_ALL_ALL/test_predictions.csv.gz:<its column>" \
         "TimesFM=../Project1/outputs/timesfm_ALL_ALL/test_predictions.csv.gz:<its column>"
 Several files may be given for one model (e.g. one per state): separate them with "+".

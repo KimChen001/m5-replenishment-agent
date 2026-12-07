@@ -44,7 +44,7 @@ const HEALTH = ["CRITICAL", "REORDER", "OK", "OVERSTOCK"] as const;
 const STATUS_ORDER = ["CRITICAL", "REORDER", "OK", "OVERSTOCK", "NO DATA"];
 const TONE: Record<string, DotTone> = { CRITICAL: "risk", REORDER: "warn", OK: "ok", OVERSTOCK: "over" };
 const FILL: Record<string, string> = { CRITICAL: "bg-risk", REORDER: "bg-warn", OK: "bg-ok-fill", OVERSTOCK: "bg-over" };
-const MODEL = "XGBoost M3";
+const MODEL = "XGBoost";
 const pct = (x: number | null) => (x == null ? "–" : `${Math.round(x * 1000) / 10}%`);
 const th = "h-10 px-3 bg-subtle border-y border-line text-12 font-medium text-ink-3 whitespace-nowrap";
 const td = "h-11 px-3 border-b border-line text-14 whitespace-nowrap";

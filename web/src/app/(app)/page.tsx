@@ -16,7 +16,7 @@ import { approveOne, download, fetcher, post, type AgentHome, type Alerts, type 
 //   1 your stock count -> 2 what will run out -> 3 the replenishment plan (moves, orders) -> 4 pending approval.
 // Empty before the first upload; during a run each column lights up in turn; then each fills with the plan.
 
-const MODEL = "XGBoost M3";   // the team's Project 1 forecast; the run names the model it used
+const MODEL = "XGBoost";   // the team's Project 1 forecast; the run names the model it used
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // milliseconds per step while the request is in flight; the last step waits for the answer
 const STEP_MS = [1800, 2400, 2400];
