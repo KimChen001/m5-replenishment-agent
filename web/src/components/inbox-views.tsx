@@ -8,6 +8,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { agoText, api, approveMany, fetcher, post, type Card as CardT, type Explain, type Me, type Step as PlanStep } from "@/lib/api";
+import { ApprovalChain, chainFor } from "./approval";
 import { FilesCard, type FileCard } from "./files";
 import { usePeople } from "./shell";
 import { Button, fmt, Modal, rich, Spinner, StateTag } from "./ui";
@@ -156,7 +157,8 @@ function Path({ title, steps }: { title: string; steps: PathStep[] }) {
 }
 
 /** The two-column body of a reader: the document, and the path in a side column (above it when narrow). */
-function Body({ doc, side }: { doc: ReactNode; side: ReactNode }) {
+function Body({ doc, side }: { doc: ReactNode; side?: ReactNode }) {
+  if (!side) return <div className="px-8 pb-8 border-t border-line @max-[820px]:px-6 @max-[560px]:px-4"><div className="min-w-0">{doc}</div></div>;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_200px] gap-x-8 px-8 pb-8 border-t border-line @max-[820px]:grid-cols-1 @max-[820px]:px-6 @max-[560px]:px-4">
       <div className="min-w-0">{doc}</div>
@@ -332,29 +334,13 @@ export function MessageView({ id, frame, onChanged, openOrder }: { id: number; f
 
   // the approval path: who approves, in order, and who gets the email
   const st = d.status;
-  const opName = role === "operator" ? "You" : cap(people.operator);
-  const mgName = isMgr ? "You" : cap(people.manager);
   const limit = d.gate?.why.match(/over the (\$[\d,]+) limit/i);
   const mgWhy = limit ? `Over the ${limit[1]} limit` : d.kind === "transfer" ? "Store moves always need the line manager"
     : d.kind === "overstock_plan" ? "Overstock lists always need the line manager" : "Signs off after the operator";
-  const who = (u: string | null | undefined, name: string) => (u && u === me?.user.username ? "You" : name);
-  const recipient: PathStep = st === "sent" ? { who: d.to_name, why: d.sent_at ? `Sent ${fmt.day(d.sent_at)}, ${fmt.time(d.sent_at)}` : "Sent", state: "done" }
-    : st === "send_failed" ? { who: d.to_name, why: "Couldn't send", state: "next", tone: "risk" }
-    : st === "approved_waiting" ? { who: d.to_name, why: "Goes out with its order", state: "next" }
-    : { who: d.to_name, why: "Gets the email after that", state: "next" };
-  const path: PathStep[] = st === "rejected" || st === "superseded" ? []
-    : d.approved_by === "agent" ? [{ who: "The agent", why: "Under your rules, no person needed", state: "done" }, recipient]
-    : [
-      st === "draft" || st === "returned"
-        ? { who: opName, why: role === "operator" ? (st === "returned" ? "Change it or reject it" : "Approve now") : "Reviews it first", state: "now" }
-        : { who: who(d.submitted_by ?? d.approved_by, cap(people.operator)), why: "Approved", state: "done" },
-      ...(d.needs_manager ? [
-        st === "draft" || st === "returned" ? { who: mgName, why: mgWhy, state: "next" as const }
-          : st === "pending_manager" ? { who: mgName, why: isMgr ? "Approve now" : "Signs off next", state: "now" as const }
-          : { who: who(d.approved_by, cap(people.manager)), why: "Approved", state: "done" as const },
-      ] : []),
-      recipient,
-    ];
+  const chain = chainFor({
+    status: st, needsManager: !!d.needs_manager, role, me: me?.user.username, operator: people.operator, manager: people.manager,
+    to: d.to_name, byAgent: d.approved_by === "agent", submittedBy: d.submitted_by, approvedBy: d.approved_by, sentAt: d.sent_at, managerWhy: mgWhy,
+  });
 
   const open = !!d.actions.length && !msg?.ok;
   const approveLabel = st === "pending_manager" || !d.needs_manager ? "Approve and send" : `Approve, send to ${cap(people.manager)}`;
@@ -433,8 +419,14 @@ export function MessageView({ id, frame, onChanged, openOrder }: { id: number; f
                 <span><b className="font-medium text-ink">{cap(people.manager)} returned it:</b> {d.comment}</span>
               </p>
             )}
+            {chain.length ? (
+              <div className="mt-5 flex items-center gap-x-4 gap-y-2 rounded-panel bg-subtle px-3 py-2.5 @max-[820px]:flex-col @max-[820px]:items-start">
+                <span className="shrink-0 pl-1 text-12 font-medium text-ink-3">Approval chain</span>
+                <ApprovalChain steps={chain} />
+              </div>
+            ) : (d.audit || d.status_label) && <p className="mt-4 text-12 text-ink-3">{when(d.audit || d.status_label || "")}</p>}
           </header>
-          <Body doc={doc} side={path.length ? <Path title="Approval" steps={path} /> : <p className="text-12 text-ink-3">{d.audit || d.status_label}</p>} />
+          <Body doc={doc} />
         </div>
       </div>
 

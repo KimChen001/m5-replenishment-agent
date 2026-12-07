@@ -76,24 +76,34 @@ function Spark({ v, w = 88, h = 24 }: { v: number[]; w?: number; h?: number }) {
   );
 }
 
-const groupOf = (s: string) => s.split("_")[0];
-/** Ten quiet store dots grouped by state: colour only for problems, a hollow ring for healthy. */
-function StoreDots({ stores, groups, only }: { stores: StoreRow[]; groups: string[]; only: string }) {
+/** Short chip words, the same as Home's store tiles ("3 run out", "4 getting low"). */
+const CHIP: Record<string, { word: string; cls: string }> = {
+  CRITICAL: { word: "run out", cls: "bg-risk-soft text-risk-ink" },
+  REORDER: { word: "getting low", cls: "bg-warn-soft text-warn-ink" },
+  // too much is not urgent: an outline with the blue dot, so the filled red and amber chips lead
+  OVERSTOCK: { word: "overstocked", cls: "bg-surface ring-1 ring-inset ring-line text-ink-2" },
+};
+/** A SKU across its stores, as counts in words: "1 run out", "4 getting low", "2 overstocked"; the stores are in the tooltip and the panel. */
+function StoreChips({ stores, only }: { stores: StoreRow[]; only: string }) {
+  const by = (k: string) => stores.filter((s) => s.status === k).map((s) => s.store);
+  const shown = (["CRITICAL", "REORDER", "OVERSTOCK"] as const).map((k) => [k, by(k)] as const).filter(([, ss]) => ss.length);
+  if (!shown.length) {
+    const ok = by("OK").length;
+    return <span className="text-12 text-ink-3">{ok === stores.length ? `All ${ok} healthy` : `${ok} of ${stores.length} healthy`}</span>;
+  }
   return (
-    <span className="inline-flex gap-4 align-middle">
-      {groups.map((g) => (
-        <span key={g} className="inline-flex gap-2">
-          {stores.filter((s) => groupOf(s.store) === g).map((s) => (
-            <i key={s.store} title={`${s.store}: ${STOCK_LABEL[s.status] ?? s.status}, ${fmt.n0(s.on_hand)} on hand${s.days != null ? `, ${fmt.days(s.days)} days` : ""}`}
-              className={clsx("block size-2 rounded-full transition-opacity",
-                s.status === "OK" ? "ring-1 ring-inset ring-line-strong" : s.status === "NO DATA" ? "ring-1 ring-inset ring-ink-4" : FILL[s.status],
-                only && s.status !== only && "opacity-20")} />
-          ))}
+    <span className="inline-flex flex-wrap gap-1.5 align-middle">
+      {shown.map(([k, ss]) => (
+        <span key={k} title={`${STOCK_LABEL[k]}: ${ss.join(", ")}`}
+          className={clsx("inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-12 font-medium whitespace-nowrap transition-opacity", CHIP[k].cls, only && only !== k && "opacity-30")}>
+          <Dot tone={TONE[k]} />{ss.length} {CHIP[k].word}
         </span>
       ))}
     </span>
   );
 }
+/** Most urgent first: more stores running out, then more getting low; ties keep the file's order. */
+const urgency = (s: Sku) => s.stores.reduce((a, x) => a + (x.status === "CRITICAL" ? 100 : x.status === "REORDER" ? 1 : 0), 0);
 
 function Select({ value, onChange, label, children }: { value: string; onChange: (v: string) => void; label: string; children: ReactNode }) {
   return (
@@ -361,9 +371,8 @@ function SkuPanel({ id, row, onClose }: { id: string; row?: Sku; onClose: () => 
 }
 
 // ---------- SKUs ----------
-function Health({ counts, perStore, store, only, onStore, onOnly, snapshot }: {
-  counts: Record<string, number>; perStore: [string, Record<string, number>][]; store: string; only: string;
-  onStore: (s: string) => void; onOnly: (k: string) => void; snapshot: string;
+function Health({ counts, store, only, onOnly, snapshot }: {
+  counts: Record<string, number>; store: string; only: string; onOnly: (k: string) => void; snapshot: string;
 }) {
   const total = HEALTH.reduce((a, k) => a + (counts[k] ?? 0), 0) || 1;
   return (
@@ -384,51 +393,29 @@ function Health({ counts, perStore, store, only, onStore, onOnly, snapshot }: {
           </button>
         ))}
       </div>
-      {perStore.length > 1 && (
-        <div className="mt-6 pt-4 border-t border-line grid grid-cols-5 max-lg:grid-cols-3 max-md:grid-cols-2 gap-x-8 max-md:gap-x-6 gap-y-2">
-          {perStore.map(([id, c]) => {
-            const need = (c.CRITICAL ?? 0) + (c.REORDER ?? 0);
-            return (
-              <button key={id} onClick={() => onStore(store === id ? "" : id)} aria-pressed={store === id}
-                title={`${c.CRITICAL ?? 0} will run out, ${c.REORDER ?? 0} below safety stock. ${store === id ? "Show every store again" : `Show only ${id}`}`}
-                className={clsx("text-left -mx-2 px-2 py-2 rounded-ctl transition-colors", store === id ? "bg-selected" : "hover:bg-subtle")}>
-                <span className="flex items-baseline justify-between gap-2 mb-2">
-                  <span className="text-14 font-medium">{id}</span>
-                  <span className="text-12 text-ink-3 whitespace-nowrap">{need ? `${need} need action` : "all fine"}</span>
-                </span>
-                <Bar counts={c} only={only} className="h-1.5" label={`${id}: ${HEALTH.map((k) => `${STOCK_LABEL[k]} ${c[k] ?? 0}`).join(", ")}`} />
-              </button>
-            );
-          })}
-        </div>
-      )}
     </section>
   );
 }
 
-function Skus() {
+function Skus({ initStore = "" }: { initStore?: string }) {
   const { data } = useSWR<{ items: Sku[]; snapshot: string; has_sales: boolean }>("/data/skus", fetcher);
   const { data: fc } = useSWR<ForecastView>("/data/forecast", fetcher);
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [store, setStore] = useState("");     // "" = all stores
+  const [store, setStore] = useState(initStore);     // "" = all stores
   const [only, setOnly] = useState("");       // "" = any status
   if (!data) return <Spinner />;
   const storeIds = [...new Set(data.items.flatMap((s) => s.stores.map((x) => x.store)))].sort();
-  const groups = [...new Set(storeIds.map(groupOf))];
   const scope = (s: Sku) => (store ? s.stores.filter((x) => x.store === store) : s.stores);
   const found = data.items.filter((s) => !q || `${s.item_id} ${s.supplier} ${s.dept}`.toLowerCase().includes(q.toLowerCase()));
   const counts: Record<string, number> = {};
   found.forEach((s) => scope(s).forEach((x) => { counts[x.status] = (counts[x.status] ?? 0) + 1; }));
-  const perStore: [string, Record<string, number>][] = storeIds.map((id) => {
-    const c: Record<string, number> = {};
-    found.forEach((s) => s.stores.forEach((x) => { if (x.store === id) c[x.status] = (c[x.status] ?? 0) + 1; }));
-    return [id, c];
-  });
   let rows = found.filter((s) => !only || scope(s).some((x) => x.status === only));
   if (store) {
     const rank = (s: Sku) => STATUS_ORDER.indexOf(scope(s)[0]?.status ?? "NO DATA");
     rows = [...rows].sort((a, b) => rank(a) - rank(b) || (scope(b)[0]?.forecast_per_day ?? 0) - (scope(a)[0]?.forecast_per_day ?? 0));
+  } else {
+    rows = [...rows].sort((a, b) => urgency(b) - urgency(a));
   }
   const view = (s: Sku) => {
     const x = store ? scope(s)[0] : undefined;
@@ -436,13 +423,12 @@ function Skus() {
       : { on_hand: s.on_hand, sold: s.sold_per_day, forecast: s.forecast_per_day, spark: s.spark };
   };
   const model = fc?.used ?? MODEL;
-  const widths = groups.map((g) => storeIds.filter((x) => groupOf(x) === g).length * 16 - 8);
   return (
     <>
-      <Health counts={counts} perStore={perStore} store={store} only={only} onStore={setStore} onOnly={setOnly} snapshot={data.snapshot} />
+      <Health counts={counts} store={store} only={only} onOnly={setOnly} snapshot={data.snapshot} />
       <div className="mt-8 flex items-center justify-between gap-4 max-md:flex-col max-md:items-stretch max-md:gap-3">
         <p className="text-14 text-ink-3 text-pretty">
-          {fmt.n0(rows.length)} SKUs{store ? `, numbers for ${store} only` : ", totals across all stores"}
+          {fmt.n0(rows.length)} SKUs{store ? `, numbers for ${store} only` : ", totals across all stores, most urgent first"}
           <span className="mx-2 text-ink-4" aria-hidden="true">·</span>
           {data.has_sales ? "sales up to the stock count" : "your file has no past sales (actual_units)"}
           <span className="mx-2 text-ink-4" aria-hidden="true">·</span>forecast {model}
@@ -468,9 +454,7 @@ function Skus() {
             <tr>
               <th className={clsx(th, "text-left")}>SKU</th>
               <th className={clsx(th, "text-left max-md:hidden")}>Supplier</th>
-              <th className={clsx(th, "text-left")}>
-                {store ? `Status at ${store}` : <span className="inline-flex gap-4">{groups.map((g, i) => <span key={g} style={{ width: widths[i] }}>{g}</span>)}</span>}
-              </th>
+              <th className={clsx(th, "text-left")}>{store ? `Status at ${store}` : `Across the ${storeIds.length} stores`}</th>
               <th className={clsx(th, "text-right")}>On hand</th>
               <th className={clsx(th, "text-right")}>Sold a day</th>
               <th className={clsx(th, "text-right")} title={`The ${model} forecast the plan uses`}>Forecast a day</th>
@@ -492,7 +476,7 @@ function Skus() {
                         <span className={x.status === "OK" ? "text-ink-3" : "text-ink-2"}>{STOCK_LABEL[x.status] ?? x.status}</span>
                         {x.days != null && <span className="text-12 text-ink-3">{fmt.days(x.days)} days</span>}
                       </span>
-                    ) : <span className="text-ink-3">not stocked</span>) : <StoreDots stores={s.stores} groups={groups} only={only} />}
+                    ) : <span className="text-ink-3">not stocked</span>) : <StoreChips stores={s.stores} only={only} />}
                   </td>
                   <td className={clsx(td, "text-right")}>{fmt.n0(v.on_hand)}</td>
                   <td className={clsx(td, "text-right")}>{v.sold == null ? "–" : fmt.n1(v.sold)}</td>
@@ -511,41 +495,118 @@ function Skus() {
 }
 
 // ---------- Stores ----------
-function Stores() {
+type StoreSort = "need" | "store" | "risk" | "sales" | "forecast" | "stock" | "excess";
+const needOf = (s: StoreT) => (s.counts.CRITICAL ?? 0) + (s.counts.REORDER ?? 0);
+const STORE_SORT: Record<StoreSort, (s: StoreT) => number | string> = {
+  // most running out first, then most getting low
+  need: (s) => (s.counts.CRITICAL ?? 0) * 1000 + (s.counts.REORDER ?? 0), store: (s) => s.store, risk: (s) => s.sales_at_risk,
+  sales: (s) => s.revenue_28d ?? -1, forecast: (s) => s.forecast_28d, stock: (s) => s.stock_value, excess: (s) => s.excess_value,
+};
+
+/** All stores in one table so they compare at a glance; a row opens that store's SKUs. */
+function Stores({ onOpen }: { onOpen: (store: string) => void }) {
   const { data } = useSWR<{ stores: StoreT[]; overstock_days: number; price_basis: string }>("/data/stores", fetcher);
+  const [sort, setSort] = useState<{ k: StoreSort; up: boolean }>({ k: "need", up: false });
   if (!data) return <Spinner />;
+  const key = STORE_SORT[sort.k];
+  const rows = [...data.stores].sort((a, b) => {
+    const x = key(a), y = key(b);
+    const c = typeof x === "string" ? x.localeCompare(String(y)) : x - (y as number);
+    return (sort.up ? c : -c) || a.store.localeCompare(b.store);
+  });
+  const total = (f: (s: StoreT) => number | null) => data.stores.reduce((a, s) => a + (f(s) ?? 0), 0);
+  const all: Record<string, number> = {};
+  data.stores.forEach((s) => HEALTH.forEach((k) => { all[k] = (all[k] ?? 0) + (s.counts[k] ?? 0); }));
+  const sortTh = (k: StoreSort, children: ReactNode, className?: string) => (
+    <th key={k} className={clsx(th, className)} aria-sort={sort.k === k ? (sort.up ? "ascending" : "descending") : undefined}>
+      <button onClick={() => setSort(sort.k === k ? { k, up: !sort.up } : { k, up: k === "store" })}
+        className={clsx("inline-flex items-center gap-1 hover:text-ink", sort.k === k && "text-ink")}>
+        {children}{sort.k === k && <ChevronDown className={clsx("size-3", sort.up && "rotate-180")} strokeWidth={2.25} />}
+      </button>
+    </th>
+  );
+  const sales = data.price_basis === "cost" ? "Sales at cost" : "Sales";
+  // when store moves cover every run-out, a column of dashes says nothing: the line above says it once
+  const anyRisk = data.stores.some((s) => s.sales_at_risk > 0);
   return (
-    <div className="mt-6 grid grid-cols-3 max-lg:grid-cols-2 max-md:grid-cols-1 gap-4">
-      {data.stores.map((s) => {
-        const facts: [string, string][] = [
-          [data.price_basis === "cost" ? "Sales at cost, last 28 days" : "Sales, last 28 days", s.revenue_28d == null ? "–" : money(s.revenue_28d)],
-          ["Units sold, last 28 days", s.sold_28d == null ? "–" : fmt.n0(s.sold_28d)],
-          ["Forecast, next 28 days", `${fmt.n0(s.forecast_28d)} units`], ["Stock at cost", money(s.stock_value)],
-          ["Incoming from orders", `${fmt.n0(s.incoming_units)} units`], ["Moves in · out", `${fmt.n0(s.transfers_in)} · ${fmt.n0(s.transfers_out)} units`],
-          [`Above ${fmt.n0(data.overstock_days)} days, at cost`, money(s.excess_value)],
-        ];
-        return (
-          <article key={s.store} className="rounded-panel border border-line p-5">
-            <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-16 font-semibold">{s.store}</h3>
-              {s.sales_at_risk > 0 ? <span className="text-14 font-medium text-risk-ink">{money(s.sales_at_risk)} of sales at risk</span>
-                : <span className="text-12 text-ink-3">No sales at risk</span>}
-            </div>
-            <p className="text-12 text-ink-3">{s.state} · {s.positions} SKUs</p>
-            <Bar counts={s.counts} className="h-1.5 mt-4" label={HEALTH.map((k) => `${STOCK_LABEL[k]} ${s.counts[k] ?? 0}`).join(", ")} />
-            <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-12 text-ink-3">
-              {HEALTH.map((k) => s.counts[k] ? <span key={k} className="inline-flex items-center gap-1.5 whitespace-nowrap"><Dot tone={TONE[k]} />{s.counts[k]} {STOCK_LABEL[k].toLowerCase()}</span> : null)}
-            </p>
-            <dl className="mt-4 pt-4 border-t border-line grid grid-cols-2 gap-x-6 gap-y-3">
-              {facts.map(([l, v]) => <div key={l}><dt className="text-12 text-ink-3">{l}</dt><dd className="mt-0.5 text-14">{v}</dd></div>)}
-            </dl>
-            {!!s.critical_items.length && (
-              <p className="mt-4 text-12 text-ink-3">Still short after store moves: {s.critical_items.map((x, i) => <span key={x}>{i > 0 && ", "}<span className="code text-ink">{x}</span></span>)}</p>
-            )}
-          </article>
-        );
-      })}
-    </div>
+    <>
+      <p className="mt-6 text-14 text-ink-3 text-pretty">
+        {data.stores.length} stores, most in need first{!anyRisk && <><span className="mx-2 text-ink-4" aria-hidden="true">·</span>no sales at risk after store moves</>}
+        <span className="mx-2 text-ink-4" aria-hidden="true">·</span>stock at cost
+        <span className="mx-2 text-ink-4" aria-hidden="true">·</span>click a store to see its SKUs
+      </p>
+      <div className="mt-3 overflow-x-auto thin-scroll">
+        <table className="w-full">
+          <thead>
+            <tr>
+              {sortTh("store", "Store", "text-left")}
+              {sortTh("need", "Stock health", "text-left w-[34%]")}
+              {anyRisk && sortTh("risk", "Sales at risk", "text-right")}
+              {sortTh("sales", `${sales}, last 28 days`, "text-right")}
+              {sortTh("forecast", "Forecast, next 28 days", "text-right max-lg:hidden")}
+              {sortTh("stock", "Stock", "text-right")}
+              {sortTh("excess", `Above ${fmt.n0(data.overstock_days)} days`, "text-right max-lg:hidden")}
+              <th className={clsx(th, "text-right max-lg:hidden")}>Moves in · out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => {
+              const need = needOf(s);
+              return (
+                <tr key={s.store} onClick={() => onOpen(s.store)} title={`Show the SKUs at ${s.store}`} className="cursor-pointer hover:bg-subtle transition-colors align-top">
+                  <td className={clsx(td, "h-auto py-3")}>
+                    <div className="code text-ink font-medium">{s.store}</div>
+                    <div className="text-12 text-ink-3">{s.state} · {s.positions} SKUs</div>
+                  </td>
+                  <td className={clsx(td, "h-auto py-3 whitespace-normal")}>
+                    <Bar counts={s.counts} className="h-2 mt-1.5 max-w-[360px]" label={HEALTH.map((k) => `${STOCK_LABEL[k]} ${s.counts[k] ?? 0}`).join(", ")} />
+                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-12 text-ink-3">
+                      {need ? (["CRITICAL", "REORDER", "OVERSTOCK"] as const).map((k) => s.counts[k] ? (
+                        <span key={k} className="inline-flex items-center gap-1.5 whitespace-nowrap"><Dot tone={TONE[k]} />{s.counts[k]} {CHIP[k].word}</span>
+                      ) : null) : <span>All fine{s.counts.OVERSTOCK ? `, ${s.counts.OVERSTOCK} overstocked` : ""}</span>}
+                    </div>
+                  </td>
+                  {anyRisk && <td className={clsx(td, "h-auto py-3 text-right")}>
+                    {s.sales_at_risk > 0 ? (
+                      <>
+                        <div className="font-medium text-risk-ink">{money(s.sales_at_risk)}</div>
+                        {!!s.critical_items.length && <div className="text-12 text-ink-3" title={`Still short after store moves: ${s.critical_items.join(", ")}`}>
+                          {s.critical_items.length} still short after moves</div>}
+                      </>
+                    ) : <span className="text-ink-3">–</span>}
+                  </td>}
+                  <td className={clsx(td, "h-auto py-3 text-right")}>
+                    <div>{s.revenue_28d == null ? "–" : money(s.revenue_28d)}</div>
+                    {s.sold_28d != null && <div className="text-12 text-ink-3">{fmt.n0(s.sold_28d)} units</div>}
+                  </td>
+                  <td className={clsx(td, "h-auto py-3 text-right max-lg:hidden")}>{fmt.n0(s.forecast_28d)} <span className="text-ink-3">units</span></td>
+                  <td className={clsx(td, "h-auto py-3 text-right")}>
+                    <div>{money(s.stock_value)}</div>
+                    {s.incoming_units > 0 && <div className="text-12 text-ink-3">+{fmt.n0(s.incoming_units)} units ordered</div>}
+                  </td>
+                  <td className={clsx(td, "h-auto py-3 text-right max-lg:hidden", s.excess_value > 0 ? "text-ink" : "text-ink-3")}>{s.excess_value > 0 ? money(s.excess_value) : "–"}</td>
+                  <td className={clsx(td, "h-auto py-3 text-right max-lg:hidden text-ink-2")}>{fmt.n0(s.transfers_in)} · {fmt.n0(s.transfers_out)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="font-medium">
+              <td className={clsx(td, "h-auto py-3 border-b-0")}>All stores</td>
+              <td className={clsx(td, "h-auto py-3 border-b-0")}>
+                <Bar counts={all} className="h-2 max-w-[360px]" label={HEALTH.map((k) => `${STOCK_LABEL[k]} ${all[k] ?? 0}`).join(", ")} />
+              </td>
+              {anyRisk && <td className={clsx(td, "h-auto py-3 border-b-0 text-right text-risk-ink")}>{money(total((s) => s.sales_at_risk))}</td>}
+              <td className={clsx(td, "h-auto py-3 border-b-0 text-right")}>{money(total((s) => s.revenue_28d))}</td>
+              <td className={clsx(td, "h-auto py-3 border-b-0 text-right max-lg:hidden")}>{fmt.n0(total((s) => s.forecast_28d))} <span className="text-ink-3 font-normal">units</span></td>
+              <td className={clsx(td, "h-auto py-3 border-b-0 text-right")}>{money(total((s) => s.stock_value))}</td>
+              <td className={clsx(td, "h-auto py-3 border-b-0 text-right max-lg:hidden")}>{money(total((s) => s.excess_value))}</td>
+              <td className={clsx(td, "h-auto py-3 border-b-0 text-right max-lg:hidden")}>{fmt.n0(total((s) => s.transfers_in))} units</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -620,7 +681,7 @@ function Forecast() {
         {data.source && data.source !== "the workbook" && <p className="mt-1 text-12 text-ink-3">From {data.source}</p>}
         {ms.length ? (
           <div className="mt-6 overflow-x-auto thin-scroll">
-            <table className="w-full max-w-[1040px]">
+            <table className="w-full">
               <thead>
                 <tr>
                   <th className={clsx(th, "text-left")}>Forecast</th>
@@ -633,12 +694,12 @@ function Forecast() {
               <tbody>
                 {ms.map((m) => (
                   <tr key={m.model} className={m.used ? "text-ink" : "text-ink-2"}>
-                    <td className={clsx(td, m.used && "font-medium")}>{m.model}{m.used && <span className="ml-2 text-12 font-medium text-ink-3">used</span>}</td>
+                    <td className={clsx(td, m.used && "font-medium")}>{m.model}{m.used && <span className="ml-2 inline-flex items-center h-5 px-2 rounded-full bg-accent-soft text-12 font-medium text-accent-ink">The plan uses this</span>}</td>
                     <td className={clsx(td, "text-ink-3")}>{m.kind === "baseline" ? "Baseline, from actual sales" : "From the file"}</td>
                     <td className={clsx(td, "text-right")}>
                       {m.wape == null ? <span className="text-ink-3">not backtested</span> : (
                         <>
-                          <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 max-md:hidden", m.used ? "bg-ink" : "bg-ok-fill")} style={{ width: Math.round((m.wape / maxW) * 120) }} />
+                          <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 max-md:hidden", m.used ? "bg-ink" : "bg-ok-fill")} style={{ width: Math.round((m.wape / maxW) * 160) }} />
                           {pct(m.wape)}
                         </>
                       )}
@@ -652,11 +713,16 @@ function Forecast() {
           </div>
         ) : <p className="mt-4 text-14 text-ink-3">The file has no past sales, so there is nothing to compare. Add past rows with actual_units to see how each model did.</p>}
         {!!ms.length && (
-          <p className="mt-4 max-w-[880px] text-12 text-ink-3 text-pretty">
+          <details className="group mt-3">
+            <summary className="inline-flex items-center gap-1.5 h-8 text-14 font-medium text-ink-2 cursor-pointer list-none hover:text-ink [&::-webkit-details-marker]:hidden">
+              <ChevronDown className="size-4 text-ink-3 -rotate-90 group-open:rotate-0 transition-transform" strokeWidth={2} />How is this scored?
+            </summary>
+          <p className="mt-1 ml-5.5 max-w-[880px] text-12 text-ink-3 text-pretty">
             Backtest: the {weeks} weeks before the stock count of {fmt.day(data.snapshot)}, the same item-store days for every forecast. WAPE is the total error as a share of what sold, MAE the average error in units per item, store and day: lower is better. R² is the share of day-to-day ups and downs the forecast explains: higher is better.
             Baselines come from the actual sales in the file: the sale on the same weekday 4 weeks earlier, and the average of the 28 days before each forecast.
             To add a model, such as the team&apos;s V6 ensemble, add its rows to the forecast sheet under its own name.
           </p>
+          </details>
         )}
       </section>
       {!!data.disagree.length && (
@@ -664,7 +730,7 @@ function Forecast() {
           <h2 className="text-16 font-semibold">Where the forecasts disagree</h2>
           <p className="mt-1 text-14 text-ink-3 text-pretty">The plan&apos;s forecast is more than 50% (and 1 unit a day) away from the other forecasts. Worth a look before approving.</p>
           <div className="mt-4 overflow-x-auto thin-scroll">
-            <table className="w-full max-w-[1040px]">
+            <table className="w-full">
               <thead>
                 <tr>
                   <th className={clsx(th, "text-left")}>Item</th>
@@ -701,12 +767,14 @@ export default function DataPage() {
   // ?tab= is read through the store (empty on the server), so a link to a tab renders it without a hydration mismatch
   const search = useSyncExternalStore(subSearch, () => window.location.search, () => "");
   const [picked, setPicked] = useState<TabKey | null>(null);
+  const [atStore, setAtStore] = useState("");
   const tab = picked ?? asTab(new URLSearchParams(search).get("tab")) ?? "skus";
   const { data: skus } = useSWR<{ items: Sku[] }>("/data/skus", fetcher);
   const { data: stores } = useSWR<{ stores: StoreT[] }>("/data/stores", fetcher);
   const { data: sups } = useSWR<{ suppliers: SupplierT[] }>("/data/suppliers", fetcher);
-  function pick(k: TabKey) {
+  function pick(k: TabKey, store = "") {
     setPicked(k);
+    setAtStore(store);
     window.history.replaceState(null, "", k === "skus" ? "/data" : `/data?tab=${k}`);
   }
   return (
@@ -716,13 +784,13 @@ export default function DataPage() {
           <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">Data</h1>
           <p className="mt-1 text-14 text-ink-3 text-pretty">What the agent plans with, from your file: sales, prices, the forecast, stock and suppliers.</p>
         </header>
-        <Tabs label="Data" className="mt-4" on={tab} onChange={pick} tabs={[
+        <Tabs label="Data" className="mt-4" on={tab} onChange={(k) => pick(k)} tabs={[
           { key: "skus", label: "SKUs", n: skus?.items.length ?? null },
           { key: "stores", label: "Stores", n: stores?.stores.length ?? null },
           { key: "suppliers", label: "Suppliers", n: sups?.suppliers.length ?? null },
           { key: "forecast", label: "Forecast" },
         ]} />
-        {tab === "skus" ? <Skus /> : tab === "stores" ? <Stores /> : tab === "suppliers" ? <Suppliers /> : <Forecast />}
+        {tab === "skus" ? <Skus key={atStore} initStore={atStore} /> : tab === "stores" ? <Stores onOpen={(st) => pick("skus", st)} /> : tab === "suppliers" ? <Suppliers /> : <Forecast />}
       </div>
     </div>
   );

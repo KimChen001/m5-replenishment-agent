@@ -147,7 +147,7 @@ export const STOCK_LABEL: Record<string, string> = {
   CRITICAL: "Will run out", REORDER: "Below safety stock", OK: "Healthy", OVERSTOCK: "Overstocked", "NO DATA": "No forecast",
 };
 export const STOCK_COLOR: Record<string, string> = {
-  CRITICAL: "#d03c3c", REORDER: "#c48a0e", OK: "#8e938d", OVERSTOCK: "#8a94a2", "NO DATA": "#d6d7d1",
+  CRITICAL: "#dc3c3d", REORDER: "#ec9a1c", OK: "#8e938d", OVERSTOCK: "#4f7fd6", "NO DATA": "#d6d7d1",
 };
 
 /** The one level of container: a flat panel with a hairline. */

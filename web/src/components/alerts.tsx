@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { approveOne, fetcher, type Message, type Me, type StockAlert, type StockStatus } from "@/lib/api";
+import { ApprovalChain, chainFor } from "./approval";
 import { Button, Dot, fmt, rich, sepNum, StateTag, type DotTone } from "./ui";
 
 // The team's format (board, 2026-11-30): one sentence for the alarm, one for the action, the details on a click.
@@ -632,7 +633,7 @@ function DecisionBar({ a, me, people, onApproved, barRef }: {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const role = me?.user.role;
-  const wrap = "shrink-0 relative z-[2] flex items-center @max-[460px]:flex-wrap gap-2 px-6 py-3 @max-[460px]:px-4 @max-[460px]:pb-4 border-t border-line bg-surface transition-shadow";
+  const wrap = "shrink-0 relative z-[2] flex flex-wrap items-center gap-2 px-6 py-3 @max-[460px]:px-4 @max-[460px]:pb-4 border-t border-line bg-surface transition-shadow";
 
   if (!em) {
     return (
@@ -649,8 +650,9 @@ function DecisionBar({ a, me, people, onApproved, barRef }: {
   const others = (em.lines ?? 1) - 1;
   const scope = `Goes out in one email${others > 0 ? ` with ${fmt.n0(others)} other ${em.kind === "overstock_plan" ? (others === 1 ? "position" : "positions") : (others === 1 ? "line" : "lines")}` : ""}`;
   const isMgr = role === "line_manager";
-  const who = status === "pending_manager" ? (isMgr ? ` ${cap(people.operator)} approved it; it goes out when you approve.` : "")
-    : (status === "draft" || status === "returned") && em.needs_manager && !isMgr ? ` ${cap(people.manager)} signs after you.` : "";
+  // who approves, in order, and who gets it: the same chain as on the email
+  const chain = chainFor({ status, needsManager: !!(msg?.needs_manager ?? em.needs_manager), role, me: me?.user.username,
+    operator: people.operator, manager: people.manager, to: msg?.to_name ?? (em.kind === "supplier_po" ? "Supplier" : "Stores") });
   const where = status === "sent" ? em.label
     : status === "pending_manager" ? (isMgr ? "Waits for you" : `With ${people.manager}`)
     : status === "draft" || status === "returned" ? (isMgr ? `With ${people.operator}` : em.label)
@@ -694,7 +696,7 @@ function DecisionBar({ a, me, people, onApproved, barRef }: {
           <>
             <div className="text-12 font-medium text-ink-3">{scope}</div>
             <p className="mt-1 text-14 text-ink-2 text-pretty">
-              <b className="font-medium text-ink">{rich(em.title ?? "")}</b>{em.value ? `, ${em.value}` : ""}.{who}
+              <b className="font-medium text-ink">{rich(em.title ?? "")}</b>{em.value ? `, ${em.value}` : ""}.
             </p>
             {err && <p className="mt-1 text-12 text-risk-ink">{err}</p>}
           </>
@@ -710,6 +712,8 @@ function DecisionBar({ a, me, people, onApproved, barRef }: {
           {!busy && <Check className="size-4" strokeWidth={2.25} />}{confirm ? "Confirm: approve this email" : "Approve"}
         </Button>
       )}
+      {/* who approves, in order, on its own row under the decision */}
+      <ApprovalChain steps={chain} compact className="basis-full -ml-1" />
     </div>
   );
 }

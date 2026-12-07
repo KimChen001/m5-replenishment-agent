@@ -2,7 +2,8 @@
 
 /* Replenish design tokens (light). Every colour is a token; components use tokens only.
    Warm neutrals, ink text, hairlines, one deep green accent for the one primary action and for covered / done.
-   Colour otherwise means stock risk only: red = will run out, amber = below safety stock, slate = overstocked.
+   Colour otherwise means stock risk only: red = will run out, amber = below safety stock, blue = overstocked.
+   The three were checked for colour-blind separation (dataviz validate_palette.js): red/amber ΔE 16 for deutan.
    Workflow states ("waits for approval", "sent") are grey words. */
 @theme {
   /* surfaces, slightly warm */
@@ -35,14 +36,16 @@
   --color-accent-wash: rgb(23 105 74 / 0.1);
 
   /* colour only for problems */
-  --color-risk: #d03c3c;            /* will run out */
+  --color-risk: #dc3c3d;            /* will run out */
   --color-risk-ink: #ae2f2b;
   --color-risk-soft: #fceeee;
-  --color-warn: #c48a0e;            /* below safety stock */
+  --color-warn: #ec9a1c;            /* below safety stock: marks only; text uses warn-ink */
   --color-warn-ink: #845700;
   --color-warn-soft: #fbf3e1;
-  --color-over: #8a94a2;            /* overstocked: muted slate */
-  --color-ok-fill: #e3e5e0;         /* healthy, in bars only */
+  --color-over: #4f7fd6;            /* overstocked: calm blue, too much rather than danger */
+  --color-over-ink: #2d5aa8;
+  --color-over-soft: #ebf1fc;
+  --color-ok-fill: #e0e7e2;         /* healthy, in bars only: a quiet sage grey */
 
   /* charts */
   --color-chart-sold: #8e938d;
@@ -61,7 +64,7 @@
   --color-warn-50: #fbf3e1;
   --color-warn-700: #845700;
   --color-risk-50: #fceeee;
-  --color-risk-500: #d03c3c;
+  --color-risk-500: #dc3c3d;
   --color-risk-700: #ae2f2b;
   --color-info-50: #f0f2f4;
   --color-info-700: #4a5566;
