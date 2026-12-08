@@ -99,7 +99,11 @@ export function playMusicBox(ctx: AudioContext, beat = 0.46): () => void {
   return stop;
 }
 
-/** "Jingle Bells", slow and soft, twice through the chorus (about 45 s); the context stays open for the next round */
+const CHORUS_BEATS = CHORUS.reduce((n, [, d]) => n + d, 0);
+/** How long playJingleBox lasts, in seconds, with the last note's ring */
+export const jingleSeconds = (beat = 0.36) => 0.25 + CHORUS_BEATS * beat * (1 + 1.06) + 2.4;
+
+/** "Jingle Bells", slow and soft, twice through the chorus (about 50 s); the context stays open for the next round */
 export function playJingleBox(ctx: AudioContext, beat = 0.36): () => void {
   const { master, stop } = box(ctx, false);
   const t0 = ctx.currentTime + 0.25;

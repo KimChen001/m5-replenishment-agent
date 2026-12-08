@@ -7,7 +7,7 @@
 import clsx from "clsx";
 import { ImagePlus, Music, Play, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { playChime, playJingleBox } from "./musicbox";
+import { jingleSeconds, playChime, playJingleBox } from "./musicbox";
 
 const DB = "replenish-cameo", STORE = "files", SETTINGS = "replenish.cameo";
 
@@ -83,18 +83,25 @@ export function useCameo() {
   };
 }
 
-/** The sound: a soft chime as the face pops in, then the song (or the music box). Returns a function that stops it. */
-export function playEnding(ctx: AudioContext | null, c: Cameo): () => void {
+export type Ending = { stop: () => void; playing: () => boolean };
+
+/** The sound: a soft chime as the face pops in, then the song (or the music box), played to its end.
+    stop() fades it out; playing() says whether it is still going. */
+export function playEnding(ctx: AudioContext | null, c: Cameo): Ending {
   const timers: ReturnType<typeof setTimeout>[] = [];
   const stops: (() => void)[] = [];
-  if (!c.music) return () => {};
+  if (!c.music) return { stop: () => {}, playing: () => false };
+  let until = Date.now() + 1400 + jingleSeconds() * 1000;   // the music box; a song file says when it ends
+  let stopped = false;
   if (ctx) timers.push(setTimeout(() => stops.push(playChime(ctx)), 300));
   timers.push(setTimeout(() => {
     if (c.song) {
       const a = new Audio(c.song);
       a.volume = 0;
+      until = Infinity;
       a.addEventListener("loadedmetadata", () => { a.currentTime = Math.min(c.songStart, Math.max(0, a.duration - 5)); }, { once: true });
-      a.play().catch(() => {});
+      a.addEventListener("ended", () => { until = 0; }, { once: true });
+      a.play().catch(() => { until = 0; });
       let v = 0;
       const up = setInterval(() => { v = Math.min(1, v + 0.05); a.volume = v; if (v >= 1) clearInterval(up); }, 50);
       const fade = () => {
@@ -102,14 +109,13 @@ export function playEnding(ctx: AudioContext | null, c: Cameo): () => void {
         const down = setInterval(() => { a.volume = Math.max(0, a.volume - 0.05); if (a.volume <= 0) { clearInterval(down); a.pause(); } }, 50);
       };
       stops.push(fade);
-      timers.push(setTimeout(fade, 75_000));     // about a minute of the song, then it fades
     } else if (ctx) {
       stops.push(playJingleBox(ctx));
     }
   }, 1400));
-  return () => {
-    timers.forEach(clearTimeout);
-    stops.forEach((s) => s());
+  return {
+    stop: () => { stopped = true; timers.forEach(clearTimeout); stops.forEach((s) => s()); },
+    playing: () => !stopped && Date.now() < until,
   };
 }
 

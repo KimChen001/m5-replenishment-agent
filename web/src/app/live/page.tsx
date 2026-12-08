@@ -9,7 +9,7 @@ import { ArrowLeft, Download, Lock, Play, RotateCcw, Sparkles } from "lucide-rea
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
-import { CameoPanel, CameoShow, playEnding, useCameo } from "@/components/cameo";
+import { CameoPanel, CameoShow, playEnding, useCameo, type Ending } from "@/components/cameo";
 import { Fireworks, Qr, SHELF, Shelf, downloadQr, playUrl, useOrigin, PRODUCTS, type Game } from "@/components/live";
 import { Rep } from "@/components/rep";
 import { fetcher, post } from "@/lib/api";
@@ -37,7 +37,7 @@ export default function LivePage() {
   const cameo = cameoApi.cameo;
   const [panel, setPanel] = useState(false);
   const [show, setShow] = useState(0);              // goes up each time the cameo plays; 0 hides it
-  const ending = useRef<(() => void) | null>(null); // stops the end music
+  const ending = useRef<Ending | null>(null);       // the end music, which plays to its end
 
   const { data, mutate } = useSWR<Game>("/game", fetcher, {
     refreshInterval: every,
@@ -57,8 +57,9 @@ export default function LivePage() {
   useEffect(() => {
     post<Game>("/game/open", { code: wanted }).then((g) => mutate(g, false)).catch((e) => setErr((e as Error).message));
   }, [wanted, mutate]);
-  // leaving the page stops the music
-  useEffect(() => () => ending.current?.(), []);
+  // leaving the page stops the music, and so does switching it off
+  useEffect(() => () => ending.current?.stop(), []);
+  useEffect(() => { if (!cameo.music) ending.current?.stop(); }, [cameo.music]);
   // a clock for the countdown
   useEffect(() => {
     const t = setInterval(() => {
@@ -111,19 +112,14 @@ export default function LivePage() {
     }
     audio.current?.resume().catch(() => {});
   }
-  function quiet() {
-    ending.current?.();
-    ending.current = null;
-    setShow(0);
-  }
+  // the music is never cut off half-way: a new round or another try keeps it going to its end
   function celebrate() {
-    ending.current?.();
-    ending.current = playEnding(audio.current, cameo);
+    if (!ending.current?.playing()) ending.current = playEnding(audio.current, cameo);
     setShow((s) => s + 1);
   }
   function start() {
     wake();
-    quiet();
+    setShow(0);
     act("/game/start");
   }
 
@@ -151,7 +147,7 @@ export default function LivePage() {
         <button className={clsx("finale-btn", panel && "!bg-white/25")} onClick={() => setPanel((o) => !o)} aria-expanded={panel}>
           <Sparkles className="size-3.5" strokeWidth={2} />Cameo
         </button>
-        {state !== "off" && <button className="finale-btn" onClick={() => { quiet(); act("/game/close"); }}><Lock className="size-3.5" strokeWidth={2} />Close</button>}
+        {state !== "off" && <button className="finale-btn" onClick={() => { setShow(0); act("/game/close"); }}><Lock className="size-3.5" strokeWidth={2} />Close</button>}
       </div>
       {panel && <CameoPanel api={cameoApi} onClose={() => setPanel(false)} onTest={() => { wake(); setPanel(false); celebrate(); }} />}
 
@@ -183,7 +179,8 @@ export default function LivePage() {
             </div>
           )}
           {err && <p className="mt-2 text-14 text-[#ffb4a8]">{err}</p>}
-          <div className="mt-auto -ml-4">
+          {/* the cameo takes Rep's corner: he steps aside as it flies in */}
+          <div className={clsx("mt-auto -ml-4", show > 0 && cameo.photo ? "opacity-0 [transition:opacity_0.6s_3.6s]" : "transition-opacity duration-300")}>
             <Rep mood={state === "done" ? "yay" : "idle"} look={null} shake={0} cheer={Math.floor(pct / 10)} size={120} />
           </div>
         </aside>
