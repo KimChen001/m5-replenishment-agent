@@ -77,13 +77,13 @@ This is a greedy rule, item by item, with transport priced per unit. It is easy 
 
 ## Results
 
-`python eval/run_eval.py` writes the [evaluation report](eval/report.md); last run 30 Nov 2026 with `claude-sonnet-5-5`.
+`python eval/run_eval.py` writes the [evaluation report](eval/report.md); last run 8 Dec 2026 with `claude-sonnet-5-5`.
 
 | Test | Result |
 |---|---|
-| Column matching, 20 renamed workbooks | Right without a human step: **91%** with the LLM, 84% with rules only; **0%** silent wrong matches in both |
+| Column matching, 20 renamed workbooks | Right without a human step: **90%** with the LLM, 84% with rules only; **0%** silent wrong matches in both |
 | Planning logic, 31 hand-checked scenarios | **31 of 31** |
-| Email wording, 21 drafts worded by the LLM | **100%** passed the number check |
+| Email wording, 18 drafts worded by the LLM | **100%** passed the number check |
 | Instructions hidden in supplier names | Reached a draft in 3 of 6 before the fix; **0 of 6** now (blocked at upload) |
 | Supplier replies, 28 labelled (Chinese, a delay without a date, mixed replies, an injected instruction) | LLM **100%** everything right; keyword rules 86% |
 

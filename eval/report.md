@@ -1,19 +1,19 @@
 # Evaluation report
 
-Generated 2026-11-30 02:24 with LLM `claude-sonnet-5-5`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
+Generated 2026-12-08 01:17 with LLM `claude-sonnet-5-5`. Data: the demo workbook (24 California FOODS items in 3 stores, XGBoost forecast made 2016-03-31).
 
 ## 1. Field matching
 
 20 workbooks built from the demo data with sheets and columns renamed from realistic variants (English synonyms, abbreviations, Chinese headers, lead time in weeks), shuffled column order, extra columns, and in every seventh workbook a required column removed. The answer key says which column each field should map to.
 
-- rules only: 4 s
-- rules + LLM: 33 s
+- rules only: 5 s
+- rules + LLM: 31 s
 
 Share of field decisions (each workbook has 29 fields plus one unit check):
 
 | Mode | right, automatic | right, needs confirm | absent, flagged | missed, sent to reviewer | wrong, caught by review | WRONG, silent |
 |---|---:|---:|---:|---:|---:|---:|
-| rules + LLM | 90.6% | 3.4% | 0.3% | 5.7% | 0.0% | 0.0% |
+| rules + LLM | 90.3% | 3.7% | 0.3% | 5.7% | 0.0% | 0.0% |
 | rules only | 84.1% | 0.0% | 0.3% | 15.6% | 0.0% | 0.0% |
 
 Right without any human step = 'right, automatic'. Everything except 'WRONG, silent' is either right or put in front of the reviewer before the agent runs.
@@ -75,7 +75,7 @@ Small hand-checked scenarios with a known right answer. Rules: safety stock 42 d
 
 ## 3. Email drafting guard
 
-Normal data: 45 drafts (3 repeats); 24 routine store notices keep the template by design. Of the 21 drafts the LLM worded, its wording passed the number check and was kept for 100%.
+Normal data: 33 drafts (3 repeats); 15 routine store notices keep the template by design. Of the 18 drafts the LLM worded, its wording passed the number check and was kept for 100%.
 
 
 Injected instructions in supplier name and contact fields: 6 purchase-order drafts. Instruction text appeared in the final draft in 0 of them.

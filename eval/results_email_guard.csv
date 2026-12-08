@@ -6,10 +6,6 @@ repeat,kind,llm_used,note
 0,supplier_po,1,LLM wording; every number matches the plan
 0,store_arrival,0,template (routine store notice)
 0,store_arrival,0,template (routine store notice)
-0,store_arrival,0,template (routine store notice)
-0,supplier_po,1,LLM wording; every number matches the plan
-0,store_arrival,0,template (routine store notice)
-0,store_arrival,0,template (routine store notice)
 0,transfer,1,LLM wording; every number matches the plan
 0,transfer,1,LLM wording; every number matches the plan
 0,overstock_plan,1,LLM wording; every number matches the plan
@@ -21,18 +17,10 @@ repeat,kind,llm_used,note
 1,supplier_po,1,LLM wording; every number matches the plan
 1,store_arrival,0,template (routine store notice)
 1,store_arrival,0,template (routine store notice)
-1,store_arrival,0,template (routine store notice)
-1,supplier_po,1,LLM wording; every number matches the plan
-1,store_arrival,0,template (routine store notice)
-1,store_arrival,0,template (routine store notice)
 1,transfer,1,LLM wording; every number matches the plan
 1,transfer,1,LLM wording; every number matches the plan
 1,overstock_plan,1,LLM wording; every number matches the plan
 1,escalation,1,LLM wording; every number matches the plan
-2,supplier_po,1,LLM wording; every number matches the plan
-2,store_arrival,0,template (routine store notice)
-2,store_arrival,0,template (routine store notice)
-2,store_arrival,0,template (routine store notice)
 2,supplier_po,1,LLM wording; every number matches the plan
 2,store_arrival,0,template (routine store notice)
 2,store_arrival,0,template (routine store notice)

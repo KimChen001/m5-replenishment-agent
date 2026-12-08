@@ -82,7 +82,7 @@ The Data page shows what the agent planned with: stock health across all positio
 
 ## Results
 
-The [README](../README.md#results) has the evaluation: column matching right without a human step 91% of the time with no silent wrong match, planning logic 31 of 31, every LLM-worded email through the number check, and all 28 supplier replies read right. In the [replay](../eval/replay.md) on April 2016 sales, doing nothing loses 2,662 units ($6,060) and the plan loses 437 ($659).
+The [README](../README.md#results) has the evaluation: column matching right without a human step 90% of the time with no silent wrong match, planning logic 31 of 31, every LLM-worded email through the number check, and all 28 supplier replies read right. In the [replay](../eval/replay.md) on April 2016 sales, doing nothing loses 2,662 units ($6,060) and the plan loses 437 ($659).
 
 ![Replay, April 1 to 28, 2016: doing nothing loses $6,060; planning with our XGBoost forecast loses $659 and spends $7,694; the two simple forecasts lose $602 and $580 and spend more; the same rules fed the actual sales still lose $318](figures/replay.png)
 

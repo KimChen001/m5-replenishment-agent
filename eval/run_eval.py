@@ -441,14 +441,15 @@ def eval_replies():
         "instruction. 'Question caught': a reply that asks something gets an answer draft, and one that does not, "
         "does not.", "")
     clean = pd.read_excel(CLEAN, sheet_name=None)
-    out = plan(clean, DEFAULTS)
-    lines = out["order_lines"][out["order_lines"].supplier_id == "SUP-C"]
-    items = sorted(lines.item_id.unique())
-    x = items[0]                                  # the labelled item must be on the order in today's plan
-    replies = [(t.replace("FOODS_3_329", x), i, d, {k.replace("FOODS_3_329", x): v for k, v in c.items()})
-               for t, i, d, c in REPLIES]
-    po = out["purchase_orders"].set_index("supplier_id").loc["SUP-C"]
-    facts = {"po_id": po.po_id, "supplier": po.supplier_name, "units": int(po.units), "delivery_by": str(po.delivery_date)}
+    # the order the replies answer: Supplier C's items in the workbook, due after their lead time, as the planner
+    # dates an order. Built from the sheets, not from today's plan, which need not order from Supplier C at all
+    it = clean["items"][clean["items"].supplier_id == "SUP-C"]
+    items = sorted(it.item_id)
+    snap = pd.Timestamp(clean["inventory"].snapshot_date.max())
+    sup = clean["suppliers"].set_index("supplier_id").loc["SUP-C"]
+    facts = {"po_id": f"PO-{snap:%Y%m%d}-SUP-C", "supplier": sup.supplier_name, "units": int(it.moq.sum()),
+             "delivery_by": str((snap + pd.Timedelta(days=int(it.lead_time_days.max()))).date())}
+    replies = REPLIES
     rows = []
     for use_llm in ([False, True] if llm.available() else [False]):
         def one(r):
@@ -459,7 +460,10 @@ def eval_replies():
             ch = {c["item_id"]: c["units"] for c in got["changes"]}
             return {"mode": "LLM" if use_llm else "rules", "reply": text, "expected": "/".join(ok_intents),
                     "got": got["intent"], "intent_ok": got["intent"] in ok_intents,
-                    "date_ok": (got["new_date"] == date) if date else True,
+                    # a reply that restates the order's own date may also be read as "no new date": the workflow
+                    # treats both the same (nothing moves)
+                    "date_ok": (got["new_date"] == date or (got["new_date"] is None and date == facts["delivery_by"]))
+                    if date else True,
                     "changes_ok": (ch == changes) if changes else True,
                     "question_ok": bool(got.get("question")) == asks,
                     "got_date": got["new_date"], "got_changes": ch, "got_question": got.get("question")}
