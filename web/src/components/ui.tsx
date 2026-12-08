@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Loader2, X } from "lucide-react";
+import { ArrowLeftRight, Loader2, Mail, Package, Reply, X, type LucideIcon } from "lucide-react";
 import { useEffect, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { BrandIcon, type Tone } from "./brand-icon";
 import { BRAND_ICONS } from "./brand-icons";
@@ -72,10 +72,19 @@ export type DotTone = "risk" | "warn" | "over" | "ok" | "on";
 export function Dot({ tone, className }: { tone: DotTone; className?: string }) {
   return (
     <span aria-hidden="true" className={clsx("inline-block size-1.5 rounded-full shrink-0",
-      tone === "risk" ? "bg-risk" : tone === "warn" ? "bg-warn" : tone === "over" ? "bg-over" : tone === "on" ? "bg-accent" : "ring-1 ring-inset ring-line-strong",
+      tone === "risk" ? "bg-risk" : tone === "warn" ? "bg-warn" : tone === "over" ? "bg-over" : tone === "ok" ? "bg-ok" : tone === "on" ? "bg-accent" : "ring-1 ring-inset ring-line-strong",
       className)} />
   );
 }
+
+/** What an email or a plan line is, in one colour and icon everywhere: green for a store move, violet for a supplier order
+    (the two pass the colour-blind check, ΔE 23), grey for the rest. tile: icon square; tag: small label; bar: row stripe; soft: group band. */
+export const KIND: Record<"move" | "order" | "reply" | "other", { icon: LucideIcon; tile: string; tag: string; bar: string; soft: string }> = {
+  move: { icon: ArrowLeftRight, tile: "bg-[#dcefe4] text-[#1f6e4c]", tag: "bg-[#e6f3eb] text-[#1f6e4c]", bar: "bg-[#2f8a63]", soft: "bg-[#f2f8f4]" },
+  order: { icon: Package, tile: "bg-[#e7e1fb] text-[#5136c4]", tag: "bg-[#efebfc] text-[#5136c4]", bar: "bg-[#6a4ce2]", soft: "bg-[#f6f4fe]" },
+  reply: { icon: Reply, tile: "bg-[#e9eae5] text-ink-2", tag: "bg-subtle text-ink-2", bar: "bg-ink-4", soft: "bg-subtle" },
+  other: { icon: Mail, tile: "bg-[#e9eae5] text-ink-2", tag: "bg-subtle text-ink-2", bar: "bg-line-strong", soft: "bg-subtle" },
+};
 
 /** A workflow state: grey words with a small dashed ring. Only problems get colour. */
 export function StateTag({ label, className }: { label: string; className?: string }) {

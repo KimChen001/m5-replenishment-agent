@@ -354,7 +354,7 @@ function Working({ a, d }: { a: StockAlert; d: Detail }) {
                 <tr key={r.model} className={clsx("text-14 border-t border-line", r.used ? "text-ink font-medium" : "text-ink-2")}>
                   <td className="py-1 h-7 truncate">{r.model}{r.used && <span className="ml-2 text-12 font-medium text-ink-3">used</span>}</td>
                   <td className="py-1 text-right whitespace-nowrap">
-                    <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 @max-[460px]:hidden", r.used ? "bg-ink" : "bg-ok-fill")} style={{ width: Math.round(((r.wape ?? 0) / maxW) * 80) }} />
+                    <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 @max-[460px]:hidden", r.used ? "bg-ink" : "bg-line-strong")} style={{ width: Math.round(((r.wape ?? 0) / maxW) * 80) }} />
                     {fmt.pct(r.wape)}
                   </td>
                   <td className="py-1 text-right whitespace-nowrap">{daily(r.model) != null ? `${fmt.n2(daily(r.model) ?? 0)}/day` : "–"}</td>

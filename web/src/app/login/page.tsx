@@ -4,7 +4,8 @@ import { ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
-import { Lights, Rep, Snow, type RepMood } from "@/components/rep";
+import { LoginScene, type SceneEvent } from "@/components/holiday";
+import { Lights, Rep, type RepMood } from "@/components/rep";
 import { Button, Mark } from "@/components/ui";
 import { fetcher, post, setToken, switchTo, type DemoAccount } from "@/lib/api";
 
@@ -22,6 +23,13 @@ const LINES = [
   "I never send anything without your OK.",
   "Every number in my emails is checked against the plan.",
 ];
+// what Rep says about the scene on the left
+const SCENE: Record<SceneEvent, string> = {
+  truck: "That truck is full of restocks for the stores.",
+  house: "The store’s lights are on. Shelves full for the holidays!",
+  sleigh: "Santa’s sleigh! The fastest restock there is.",
+  delivered: "Restocked by sleigh, down the chimney. Ho ho ho!",
+};
 const field = "mt-2 w-full h-10 rounded-ctl bg-surface px-3 text-14 outline-none ring-1 ring-inset ring-line-strong hover:ring-ink-4 focus:ring-ink transition-shadow";
 
 // a moment for Rep's jump before the page changes (none with reduced motion)
@@ -46,6 +54,7 @@ export default function Login() {
   const [sorry, setSorry] = useState(false); // the last try failed and nothing was typed since
   const [done, setDone] = useState(false);
   const [line, setLine] = useState(-1);
+  const [scene, setScene] = useState<SceneEvent | null>(null);
 
   function fail(x: unknown) {
     setErr((x as Error).message);
@@ -87,21 +96,23 @@ export default function Login() {
     : sorry ? "Hmm, that didn’t work. Try again?"
     : focus === "p" ? "I’m not looking!"
     : focus === "u" ? (who ? `Hi, ${who}!` : "Who’s signing in today?")
+    : scene ? SCENE[scene]
     : line >= 0 ? LINES[line % LINES.length]
     : "Hi, I’m Rep. Ready to restock for the holidays?";
 
   return (
     <div className="min-h-dvh grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] bg-page">
-      <div className="holiday-panel relative overflow-hidden hidden lg:flex flex-col justify-between p-12 text-white">
-        <Snow />
+      <div className="holiday-panel relative overflow-hidden hidden lg:flex flex-col p-12 text-white">
+        {/* a 3D store and truck in the snow; click the truck, the store or the sky (components/holiday.tsx) */}
+        <LoginScene onScene={setScene} />
         <Lights />
         <div className="relative flex items-center gap-3"><Mark size={32} className="ring-1 ring-white/25" /><span className="text-16 font-semibold">Replenish</span></div>
-        <div className="relative max-w-[520px]">
+        <div className="relative mt-14 [@media(max-height:820px)]:mt-8 max-w-[520px] pointer-events-none">
           <p className="text-14 text-white/65">Replenishment agent</p>
           <h1 className="mt-2 text-40 font-semibold tracking-[-0.025em] text-balance">
             The routine runs itself. <span className="text-white/60">You decide the exceptions.</span>
           </h1>
-          <ol className="mt-8 border-t border-white/15">
+          <ol className="mt-8 border-t border-white/15 [@media(max-height:780px)]:hidden">
             {STEPS.map((s, i) => (
               <li key={s} className="flex items-center gap-3 h-11 border-b border-white/15 text-14 text-white/85">
                 <span className="w-4 text-12 font-semibold text-white/55 tabular-nums">{i + 1}</span>{s}
@@ -109,13 +120,13 @@ export default function Login() {
             ))}
           </ol>
         </div>
-        <div className="relative text-12 text-white/60">15.071 Project 2 · M5 Walmart data · XGBoost forecast</div>
+        <div className="absolute left-12 bottom-3 rounded-full bg-white/70 px-2.5 py-0.5 text-12 font-medium text-[#1f4434] pointer-events-none">15.071 Project 2 · M5 Walmart data · XGBoost forecast</div>
       </div>
       <div className="flex items-center justify-center p-8 max-md:p-6">
         <form onSubmit={submit} className="w-full max-w-[360px]">
           <div className="lg:hidden flex items-center gap-3 mb-8"><Mark size={28} /><span className="text-16 font-semibold">Replenish</span></div>
           <div className="flex items-center gap-4 mb-6">
-            <Rep mood={mood} look={look} shake={fails} onPoke={() => { setSorry(false); setLine((i) => i + 1); }} size={140} />
+            <Rep mood={mood} look={look} shake={fails} onPoke={() => { setSorry(false); setScene(null); setLine((i) => i + 1); }} size={140} />
             <p key={say} aria-hidden="true"
               className="relative animate-fade-in rounded-2xl bg-surface px-3.5 py-2.5 text-14 text-ink-2 ring-1 ring-inset ring-line shadow-ctl">
               <span className="absolute -left-[5px] top-1/2 -translate-y-1/2 size-2.5 rotate-45 bg-surface border-l border-b border-line" />
@@ -127,7 +138,7 @@ export default function Login() {
           <label htmlFor="u" className="block text-12 font-medium text-ink-2">Email or username</label>
           <input id="u" value={u} autoComplete="username" className={field}
             onChange={(e) => { setU(e.target.value); setSorry(false); setLook(caret(e.target)); }}
-            onFocus={(e) => { setFocus("u"); setLook(caret(e.target)); }}
+            onFocus={(e) => { setFocus("u"); setScene(null); setLook(caret(e.target)); }}
             onBlur={() => { setFocus(null); setLook(null); }} />
           <label htmlFor="p" className="block mt-4 text-12 font-medium text-ink-2">Password</label>
           <input id="p" type="password" value={p} autoComplete="current-password" className={field}

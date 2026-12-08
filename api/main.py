@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import re
 import secrets
 import threading
 import time
@@ -332,7 +333,11 @@ def outcome_counts(m: pd.DataFrame, user) -> dict:
             "needs": int(m.status.isin(needs).sum()),
             "waiting": int((m.status.isin(["pending_manager", "approved_waiting", "draft", "returned"])
                             & ~m.status.isin(needs)).sum()),
-            "failed": int((m.status == "send_failed").sum())}
+            "failed": int((m.status == "send_failed").sum()),
+            # approved by a person (sent, with the line manager, or queued to go): the finale's count
+            "by_people": int((m.submitted_by.notna() & (m.submitted_by != "agent")
+                              & m.status.isin(["sent", "pending_manager", "approved_waiting"])).sum()),
+            "with_manager": int((m.status == "pending_manager").sum())}
 
 
 def _n(n: int, one: str, many: str) -> str:
@@ -1382,3 +1387,147 @@ def activity(limit: int = 200, user=Depends(current_user)):
         a = a.assign(username=[x if x == "agent" else names.get(x, "someone" if "@" in str(x) else x)
                                for x in a.username]) if user["role"] != "admin" else             a.assign(username=[x if x == "agent" else names.get(x, x) for x in a.username])
     return records(a)
+
+
+# ---------------- the class game: everyone restocks the shelves from their phone ----------------
+# A QR code on the big screen (/live, and at the end of the finale) opens /play on phones, no sign-in. Each tap is
+# one box; the phones send their taps once a second and the shelves fill as the total grows. Only numbers are kept,
+# in memory (a restart clears them): a random device id and a made-up name such as "Frosty Penguin", nothing else.
+GAME: dict = {"sid": 0, "code": None, "state": "off", "goal": 1500, "fixed_goal": False, "boxes": 0, "players": {},
+              "go_at": 0.0, "done_at": 0.0}
+_GAME_LOCK = threading.Lock()
+GAME_MAX_PLAYERS, GAME_TAPS_PER_S, GAME_COUNTDOWN_S = 300, 15, 3.5
+GAME_PER_PLAYER = 120          # boxes per player: about 20 s if everyone taps 6 times a second, 40 s if half do
+_ADJ = ["Jolly", "Speedy", "Sparkly", "Cozy", "Frosty", "Merry", "Snowy", "Twinkly", "Brave", "Cheery", "Zippy", "Fluffy"]
+_WHO = ["Elf", "Reindeer", "Penguin", "Snowman", "Polar Bear", "Beaver", "Owl", "Fox", "Snow Hare", "Gingerbread"]
+
+
+def _game_dev(d: str) -> str:
+    return re.sub(r"[^A-Za-z0-9-]", "", d or "")[:64]
+
+
+def _game_ok(code: str) -> bool:
+    return bool(GAME["code"]) and hmac.compare_digest(re.sub(r"[^A-Z0-9]", "", (code or "").upper()), GAME["code"])
+
+
+def _game_view(dev: str | None = None, full: bool = False) -> dict:
+    now = time.time()
+    ps = sorted(GAME["players"].values(), key=lambda p: -p["boxes"])
+    out = {"state": GAME["state"], "goal": GAME["goal"], "boxes": min(GAME["boxes"], GAME["goal"]), "players": len(ps),
+           "go_in": round(max(0.0, GAME["go_at"] - now), 2) if GAME["state"] == "play" else None,
+           "took_s": round(GAME["done_at"] - GAME["go_at"], 1) if GAME["state"] == "done" else None,
+           "top": [{"name": p["name"], "boxes": p["boxes"]} for p in ps[:3] if p["boxes"]]}
+    if full:
+        out.update(code=GAME["code"], names=[p["name"] for p in sorted(GAME["players"].values(), key=lambda p: p["at"])][-24:])
+    if dev and dev in GAME["players"]:
+        me = GAME["players"][dev]
+        out["me"] = {"name": me["name"], "boxes": me["boxes"], "rank": 1 + sum(1 for p in ps if p["boxes"] > me["boxes"])}
+    return out
+
+
+class GameOpen(BaseModel):
+    code: str | None = None
+    goal: int | None = None
+
+
+@app.get("/api/game")
+def game_get(user=Depends(current_user)):
+    """The big screen: the code for the QR link, who joined, the boxes so far."""
+    return _game_view(full=True)
+
+
+@app.post("/api/game/open")
+def game_open(body: GameOpen, user=Depends(current_user)):
+    """Open the game for phones to join. A session that is already open stays as it is (the finale and the big screen
+    both call this); the same code reopens a closed one; another code (or none) starts a new one."""
+    code = re.sub(r"[^A-Z0-9]", "", (body.code or "").upper())[:12]
+    if code and len(code) < 4:
+        raise HTTPException(400, "Use 4 to 12 letters or digits for the code.")
+    with _GAME_LOCK:
+        if GAME["state"] != "off" and (not code or code == GAME["code"]):
+            pass
+        elif code and code == GAME["code"]:
+            GAME["state"] = "lobby"
+        else:
+            GAME.update(sid=GAME["sid"] + 1, code=code or "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(5)),
+                        state="lobby", boxes=0, players={}, go_at=0.0, done_at=0.0)
+        if body.goal:
+            GAME.update(goal=max(50, min(20000, int(body.goal))), fixed_goal=True)
+    return _game_view(full=True)
+
+
+@app.post("/api/game/start")
+def game_start(user=Depends(current_user)):
+    """3, 2, 1, go: taps count from the end of the countdown. Starting again after the end plays a new round."""
+    with _GAME_LOCK:
+        if GAME["state"] == "off":
+            raise HTTPException(400, "Open the game first.")
+        for p in GAME["players"].values():
+            p["boxes"] = 0
+        if not GAME["fixed_goal"]:
+            GAME["goal"] = max(300, min(20000, GAME_PER_PLAYER * len(GAME["players"])))
+        GAME.update(state="play", boxes=0, go_at=time.time() + GAME_COUNTDOWN_S, done_at=0.0)
+    return _game_view(full=True)
+
+
+@app.post("/api/game/close")
+def game_close(user=Depends(current_user)):
+    GAME["state"] = "off"
+    return _game_view(full=True)
+
+
+class GameJoin(BaseModel):
+    code: str
+    device: str
+
+
+@app.get("/api/game/public")
+def game_public(c: str = "", d: str = ""):
+    """For phones: the state of the game this link belongs to, and this phone's own boxes."""
+    if not _game_ok(c):
+        return {"state": "unknown"}
+    return _game_view(_game_dev(d))
+
+
+@app.post("/api/game/join")
+def game_join(body: GameJoin):
+    if not _game_ok(body.code) or GAME["state"] == "off":
+        raise HTTPException(403, "The game isn't open right now.")
+    dev = _game_dev(body.device)
+    if not dev:
+        raise HTTPException(400, "Reload the page and try again.")
+    with _GAME_LOCK:
+        if dev not in GAME["players"]:
+            if len(GAME["players"]) >= GAME_MAX_PLAYERS:
+                raise HTTPException(429, "The game is full. Cheer from the side!")
+            taken = {p["name"] for p in GAME["players"].values()}
+            name = next((n for n in (f"{secrets.choice(_ADJ)} {secrets.choice(_WHO)}" for _ in range(12)) if n not in taken),
+                        f"Elf {len(taken) + 1}")
+            GAME["players"][dev] = {"name": name, "boxes": 0, "at": time.time(), "last": 0.0}
+    return _game_view(dev)
+
+
+class GameTap(BaseModel):
+    code: str
+    device: str
+    n: int
+
+
+@app.post("/api/game/tap")
+def game_tap(body: GameTap):
+    """A phone's taps since its last send. At most 15 a second count, so a script can't fill the shelves alone."""
+    dev = _game_dev(body.device)
+    if not _game_ok(body.code) or dev not in GAME["players"]:
+        raise HTTPException(403, "Join the game first.")
+    now = time.time()
+    with _GAME_LOCK:
+        p = GAME["players"][dev]
+        if GAME["state"] == "play" and now >= GAME["go_at"]:
+            window = min(3.0, now - max(p["last"], GAME["go_at"]))
+            n = max(0, min(int(body.n), round(GAME_TAPS_PER_S * window) + 2))
+            p["boxes"] += n
+            GAME["boxes"] += n
+            if GAME["boxes"] >= GAME["goal"]:
+                GAME.update(state="done", done_at=now)
+        p["last"] = now
+    return _game_view(dev)

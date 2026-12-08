@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { agoText, api, approveMany, fetcher, post, type Card as CardT, type Explain, type Me, type Step as PlanStep } from "@/lib/api";
 import { ApprovalChain, chainFor } from "./approval";
+import { clicked, sendGift } from "./holiday";
 import { FilesCard, type FileCard } from "./files";
 import { usePeople } from "./shell";
 import { Button, fmt, Modal, rich, Spinner, StateTag } from "./ui";
@@ -293,10 +294,12 @@ export function MessageView({ id, frame, onChanged, openOrder }: { id: number; f
   const set = (k: keyof Draft, v: string) => setDraft({ ...cur, [k]: v });
 
   async function act(path: string, body: object) {
+    const from = path === "approve" ? clicked() : null;     // the holiday scene's present flies from here
     setBusy(true);
     setMsg(null);
     try {
       const r = await post<{ label?: string; status: string }>(`/messages/${id}/${path}`, { ...body, expect: d?.status });
+      sendGift(from);
       setMsg({ ok: true, text: r.label ?? (r.status === "rejected" ? "Rejected" : "Returned to the operator") });
       setAsk(null);
       setDraft(null);
@@ -433,7 +436,13 @@ export function MessageView({ id, frame, onChanged, openOrder }: { id: number; f
       {/* the decision bar */}
       <div ref={bar} className="shrink-0 relative z-[2] flex items-center gap-2 px-6 py-3 border-t border-line bg-surface transition-shadow @max-[700px]:flex-wrap @max-[560px]:px-4 @max-[700px]:pb-4">
         {open && ask ? (
-          <div className="flex-1 flex items-center gap-2 @max-[560px]:flex-wrap">
+          <div className="flex-1 flex flex-wrap items-center gap-2">
+            {/* a rewrite the agent would not make (a new date or quantity) says why, right above the box */}
+            {msg && !msg.ok && (
+              <p role="status" className="basis-full flex items-start gap-1.5 rounded-ctl bg-warn-soft px-2.5 py-1.5 text-12 text-warn-ink text-pretty">
+                <ShieldCheck className="size-3.5 mt-px shrink-0" strokeWidth={2} /><span>{msg.text}</span>
+              </p>
+            )}
             <input autoFocus value={comment} onChange={(e) => setComment(e.target.value)} aria-label={ask === "tell" ? "What should the agent change?" : "Note"}
               onKeyDown={(e) => {
                 if (e.key === "Escape") { setAsk(null); setComment(""); }
@@ -579,10 +588,12 @@ export function ReplyView({ id, frame, openMessage, openThread, onChanged }: {
   const anyHeld = others.some((f) => f.held && !heldUpdates.includes(f));
   async function approveSplit() {
     if (!sureSplit) { setSureSplit(true); return; }
+    const from = clicked();
     setBusy(true);
     setNote("");
     try {
       setNote((await approveMany(heldUpdates.map((f) => ({ id: f.id, status: f.status })))).text);
+      sendGift(from, heldUpdates.length);
     } catch (e) {
       setNote((e as Error).message);
     } finally {
@@ -594,10 +605,12 @@ export function ReplyView({ id, frame, openMessage, openThread, onChanged }: {
   }
   async function approveAll() {
     if (!sure) { setSure(true); return; }
+    const from = clicked();
     setBusy(true);
     setNote("");
     try {
       setNote((await approveMany(ready.map((f) => ({ id: f.id, status: f.status })))).text);
+      sendGift(from, ready.length);
     } catch (e) {
       setNote((e as Error).message);
     } finally {

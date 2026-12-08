@@ -141,7 +141,7 @@ export type AgentHome = {
   plan?: { orders: number; order_value: string; transfers: number; transfer_saving?: string | null; notices: number; overstock: number;
     already_sent?: number };
   notes?: string[];
-  outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number };
+  outcome?: { auto: number; approved: number; needs: number; waiting: number; failed: number; by_people?: number; with_manager?: number };
   forecast?: { used: string; why: string; models: number; disagree: number } | null;
   dates?: { moved: number; file: string | null };
   auto_enabled?: boolean;

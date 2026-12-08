@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { RepStage } from "./rep3d";
 
-/* Rep, the beaver on the sign-in page, and the holiday panel beside the form (snow and a string of lights).
-   Rep is an original drawing, not MIT's Tim the Beaver and without the MIT logo (both are MIT trademarks).
+/* Rep, the beaver on the sign-in page, and the string of lights across the holiday panel beside the form.
+   Rep is an original character, not MIT's Tim the Beaver and without the MIT logo (both are MIT trademarks).
+   He is drawn in 3D (components/rep3d.ts, three.js) when WebGL works; this flat drawing is the fallback.
    Soft 3D look: no outlines, every shape lit from the top left, drop shadows between the layers.
    He turns his head toward the pointer (face, eyes, hat and ears shift by different amounts), reads along as
    the username is typed, covers his eyes with his paws for the password, shakes his head when sign-in fails
@@ -53,13 +55,75 @@ function Sleeve({ d, w = 18 }: { d: string; w?: number }) {
   );
 }
 
-export function Rep({ mood, look, shake, onPoke, size = 140 }: {
+type RepProps = {
   mood: RepMood;
   look: Pt | null;      // where to look instead of the pointer (the end of the username as it is typed)
   shake: number;        // failed sign-ins so far: he shakes his head each time it goes up
+  cheer?: number;       // each time it goes up he hops and waves, as when clicked (3D only)
   onPoke?: () => void;
   size?: number;
-}) {
+};
+
+/** Rep in 3D, on a snow mound; the flat drawing until three.js is loaded if WebGL fails */
+export function Rep(props: RepProps) {
+  const { mood, look, shake, cheer = 0, onPoke, size = 140 } = props;
+  const gl = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<RepStage | null>(null);
+  const [mode, setMode] = useState<"wait" | "3d" | "flat">("wait");
+  const now = useRef({ mood, look, pointer: null as Pt | null });
+
+  const point = () => {
+    const s = stage.current, n = now.current;
+    if (!s) return;
+    s.mood(n.mood);
+    const p = n.mood === "think" || n.mood === "shy" ? null : n.look ?? n.pointer;
+    if (p) s.aim(p.x, p.y);
+  };
+
+  useEffect(() => {
+    let dead = false, made: RepStage | null = null;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const el = gl.current;
+    const ro = new ResizeObserver(() => { if (el) made?.resize(el.clientWidth, el.clientHeight); });
+    import("./rep3d").then(({ createRep }) => {
+      if (dead || !el) return;
+      made = createRep(el, { reduced });
+      if (!made) { setMode("flat"); return; }
+      stage.current = made;
+      made.resize(el.clientWidth, el.clientHeight);
+      ro.observe(el);
+      point();
+      setMode("3d");
+    }).catch(() => { if (!dead) setMode("flat"); });
+    const move = (e: PointerEvent) => {
+      now.current.pointer = { x: e.clientX, y: e.clientY };
+      const n = now.current;
+      if (!n.look && n.mood !== "think" && n.mood !== "shy") stage.current?.aim(e.clientX, e.clientY);
+    };
+    window.addEventListener("pointermove", move, { passive: true });
+    return () => { dead = true; ro.disconnect(); window.removeEventListener("pointermove", move); made?.dispose(); stage.current = null; };
+  }, []);
+
+  useEffect(() => {
+    now.current.mood = mood;
+    now.current.look = look;
+    point();
+  }, [mood, look]);
+  useEffect(() => { if (shake) stage.current?.shake(); }, [shake]);
+  useEffect(() => { if (cheer) stage.current?.poke(); }, [cheer]);
+
+  if (mode === "flat") return <RepFlat {...props} />;
+  const h = Math.round((size * 250) / 220);
+  return (
+    <div aria-hidden="true" className="rep3d relative shrink-0 cursor-pointer select-none" style={{ width: size, height: h }}
+      onClick={() => { stage.current?.poke(); onPoke?.(); }}>
+      <canvas ref={gl} className={`absolute pointer-events-none transition-opacity duration-500 ${mode === "3d" ? "opacity-100" : "opacity-0"}`}
+        style={{ left: -size * 0.2, top: h - size * 1.5, width: size * 1.4, height: size * 1.5 }} />
+    </div>
+  );
+}
+
+function RepFlat({ mood, look, shake, onPoke, size = 140 }: RepProps) {
   const svg = useRef<SVGSVGElement>(null);
   const pointer = useRef<Pt | null>(null);
   const held = useRef(false);            // reading the username, thinking or covering his eyes: ignore the pointer
@@ -276,36 +340,6 @@ export function Rep({ mood, look, shake, onPoke, size = 140 }: {
         <circle cx="39.5" cy="204" r="3" fill="#b8352d" />
       </g>
     </svg>
-  );
-}
-
-/* the panel's snow: flakes placed from a fixed seed, so the server and the browser draw the same ones */
-const FLAKES = (() => {
-  let s = 11;
-  const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  return Array.from({ length: 44 }, () => {
-    const dur = 9 + r() * 12;
-    return {
-      left: (r() * 100).toFixed(2), size: +(2 + r() * 3.5).toFixed(1), dur: dur.toFixed(2), delay: (-r() * dur).toFixed(2),
-      opacity: +(0.35 + r() * 0.55).toFixed(2), drift: ((r() * 2 - 1) * 36).toFixed(1), y: (r() * 100).toFixed(1),
-    };
-  });
-})();
-
-export function Snow() {
-  return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-      {FLAKES.map((f, i) => (
-        <span key={i} className="rep-snow" style={{
-          left: `${f.left}%`, width: f.size, height: f.size, opacity: f.opacity,
-          animationDuration: `${f.dur}s`, animationDelay: `${f.delay}s`, "--drift": `${f.drift}px`, "--y": `${f.y}%`,
-        } as CSSProperties} />
-      ))}
-      <svg className="absolute inset-x-0 bottom-0 w-full h-28" viewBox="0 0 600 112" preserveAspectRatio="none">
-        <path d="M0 70 C120 40 220 52 320 66 C420 80 500 50 600 58 V112 H0 Z" fill="#fff" opacity="0.06" />
-        <path d="M0 92 C140 72 260 84 380 90 C480 95 540 80 600 82 V112 H0 Z" fill="#fff" opacity="0.09" />
-      </svg>
-    </div>
   );
 }
 

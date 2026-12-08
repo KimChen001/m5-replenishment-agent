@@ -1,9 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { ChevronRight, Lock } from "lucide-react";
+import { Archive, ArrowRight, Bot, Calculator, ChevronRight, History, Lock, Mail, Send, Snowflake, UserCheck, Users, Zap, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import useSWR from "swr";
+import { HolidayBand, useHoliday } from "@/components/holiday";
 import { Button, Spinner } from "@/components/ui";
 import { ago, agoText, fetcher, money, post, put } from "@/lib/api";
 
@@ -19,12 +20,18 @@ type Mailbox = { mode: string; address: string | null; test_inbox: string | null
 
 const ROLE: Record<string, string> = { operator: "Operator · reviews drafts", line_manager: "Line manager · signs off", admin: "Admin · sets the rules" };
 const field = "w-full rounded-ctl bg-surface px-3 h-9 text-14 ring-1 ring-inset ring-line-strong outline-none focus:ring-ink placeholder:text-ink-3";
+// icon tiles, in the colours the other pages use: green = on its own, violet = approvals, blue = planning, amber = mail
+const TONE = {
+  green: "bg-[#dcefe4] text-[#1f6e4c]", violet: "bg-[#e7e1fb] text-[#5136c4]", blue: "bg-[#dfe8fa] text-[#2d5aa8]",
+  amber: "bg-[#fbecd0] text-[#8a5a12]", grey: "bg-[#e9eae5] text-ink-2",
+};
+type Tone = keyof typeof TONE;
 const link = "font-medium text-ink-2 underline decoration-line-strong underline-offset-[3px] hover:text-ink hover:decoration-ink-3";
 
 function Toggle({ on, disabled, onChange, label }: { on: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
-      className={clsx("relative w-9 h-5 rounded-full shrink-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed", on ? "bg-ink" : "bg-line-strong")}>
+      className={clsx("relative w-9 h-5 rounded-full shrink-0 transition-colors disabled:opacity-50 disabled:cursor-not-allowed", on ? "bg-accent" : "bg-line-strong")}>
       <span className={clsx("absolute top-0.5 size-4 rounded-full bg-surface shadow-ctl transition-[left]", on ? "left-[18px]" : "left-0.5")} />
     </button>
   );
@@ -43,16 +50,52 @@ function Num({ value, onChange, disabled, suffix, prefix, step = 1, label }: {
   );
 }
 
-/** A settings section: a quiet heading with one line of help on the left, hairline-separated rows on the right. */
-function Section({ title, help, children, id }: { title: string; help?: ReactNode; children: ReactNode; id?: string }) {
+/** A settings section: a card with a coloured icon tile, its title and one line of help, then hairline-separated rows. */
+function Section({ title, help, icon: Icon, tone, children, id }: { title: string; help?: ReactNode; icon: LucideIcon; tone: Tone; children: ReactNode; id?: string }) {
   return (
-    <section id={id} className="grid grid-cols-[280px_minmax(0,1fr)] max-lg:grid-cols-1 gap-x-12 gap-y-3 py-8 border-t border-line">
-      <div>
-        <h2 className="text-16 font-semibold">{title}</h2>
-        {help && <p className="mt-1 text-14 text-ink-3 text-pretty">{help}</p>}
+    <section id={id} className="scroll-mt-4 rounded-panel bg-surface ring-1 ring-inset ring-line shadow-ctl px-6 max-md:px-4 pt-5 pb-1">
+      <div className="flex items-start gap-3 pb-4">
+        <span className={clsx("size-9 rounded-[10px] grid place-items-center shrink-0", TONE[tone])}><Icon className="size-[18px]" strokeWidth={2} /></span>
+        <div className="min-w-0">
+          <h2 className="text-16 font-semibold leading-6">{title}</h2>
+          {help && <p className="text-14 text-ink-3 text-pretty">{help}</p>}
+        </div>
       </div>
-      <div className="min-w-0 divide-y divide-line [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">{children}</div>
+      <div className="min-w-0 border-t border-line divide-y divide-line">{children}</div>
     </section>
+  );
+}
+
+/** Who approves, as a chip: the agent on its own (green), one person (grey), or a person and then the line manager (violet). */
+function Who({ who, agent }: { who: string; agent: boolean }) {
+  const chip = "inline-flex items-center gap-1.5 h-7 pl-1 pr-2.5 rounded-full text-12 font-medium whitespace-nowrap";
+  const face = (c: string, cls = "bg-surface text-ink-2") => <span className={clsx("size-5 rounded-full grid place-items-center text-[10px] font-semibold", cls)}>{c}</span>;
+  if (agent) return (
+    <span className={clsx(chip, "bg-[#e6f3eb] text-[#1f6e4c]")}>
+      <span className="size-5 rounded-full grid place-items-center bg-surface"><Bot className="size-3" strokeWidth={2} /></span>The agent, on its own
+    </span>
+  );
+  if (/then line manager/.test(who)) return (
+    <span className="inline-flex items-center gap-1 flex-wrap">
+      <span className={clsx(chip, "bg-subtle text-ink-2")}>{face("O")}Operator</span>
+      <ArrowRight className="size-3.5 text-ink-4" strokeWidth={2} />
+      <span className={clsx(chip, "bg-[#efebfc] text-[#5136c4]")}>{face("M", "bg-surface text-[#5136c4]")}Line manager</span>
+    </span>
+  );
+  return <span className={clsx(chip, "bg-subtle text-ink-2")}>{face("O")}{who}</span>;
+}
+
+/** One figure at a glance at the top; a click goes to its section. */
+function Glance({ icon: Icon, tone, label, big, sub, href }: { icon: LucideIcon; tone: Tone; label: string; big: string; sub: string; href: string }) {
+  return (
+    <a href={href} className="group rounded-panel bg-surface ring-1 ring-inset ring-line shadow-ctl p-4 hover:ring-line-strong transition-shadow">
+      <span className="flex items-center gap-2 text-12 font-medium text-ink-3">
+        <span className={clsx("size-6 rounded-[8px] grid place-items-center", TONE[tone])}><Icon className="size-3.5" strokeWidth={2} /></span>{label}
+        <ArrowRight className="ml-auto size-3.5 text-ink-4 opacity-0 group-hover:opacity-100 transition-opacity" strokeWidth={2} />
+      </span>
+      <span className="block mt-3 text-28 max-md:text-20 font-semibold tracking-[-0.022em] tabular-nums">{big}</span>
+      <span className="block mt-0.5 text-12 text-ink-3 text-pretty">{sub}</span>
+    </a>
   );
 }
 function Row({ title, help, control, muted }: { title: ReactNode; help?: ReactNode; control?: ReactNode; muted?: boolean }) {
@@ -160,6 +203,8 @@ export default function SettingsPage() {
   const { data, mutate } = useSWR<Rules>("/rules", fetcher);
   const { data: team } = useSWR<Member[]>("/team", fetcher);
   const { data: fc } = useSWR<{ used?: string; models: { model: string; wape: number | null }[] }>("/data/forecast", fetcher);
+  const { data: mb } = useSWR<Mailbox>("/mailbox", fetcher);
+  const [holiday, toggleHoliday] = useHoliday();
   const [edits, setEdits] = useState<Partial<Settings>>({});
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
@@ -205,19 +250,49 @@ export default function SettingsPage() {
   return (
     <div className="h-full overflow-y-auto thin-scroll">
       <div className="max-w-[1440px] mx-auto px-8 max-md:px-4 pt-6 max-md:pt-4 pb-12">
-        <div className="max-w-[1100px]">
-          <header className="pb-8">
-            <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">Settings</h1>
-            <p className="mt-1 text-14 text-ink-3 text-pretty">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</p>
+        {holiday ? (
+          // the holiday scene: snow, ornaments, a bell to ring and a tree (the snowflake turns it off)
+          <header className="@container holiday-band relative overflow-hidden rounded-panel text-white flex items-end px-6 max-md:px-4 pt-9 pb-5 min-h-[116px]">
+            <HolidayBand kind="settings" onOff={toggleHoliday} />
+            <div data-holiday-title className="relative z-[2] min-w-0 @[720px]:max-w-[calc(100%-260px)]">
+              <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em] [text-shadow:0_1px_12px_rgb(0_0_0/0.35)]">Settings</h1>
+              <p className="mt-1 text-14 text-white/75 text-pretty">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</p>
+            </div>
           </header>
+        ) : (
+          <header className="flex items-start gap-4">
+            <div className="min-w-0">
+              <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">Settings</h1>
+              <p className="mt-1 text-14 text-ink-3 text-pretty">What the agent may do on its own, and who approves the rest.{ro && " Only an admin can change these."}</p>
+            </div>
+            <Button variant="ghost" size="sm" className="ml-auto max-md:hidden px-2" onClick={toggleHoliday} title="Turn on the holiday scene" aria-label="Turn on the holiday scene">
+              <Snowflake className="size-4" strokeWidth={1.75} />
+            </Button>
+          </header>
+        )}
 
-          <Section title="Automatic sending" help="One switch over every rule below.">
+        <div className="mt-4 grid grid-cols-4 max-lg:grid-cols-2 max-sm:grid-cols-1 gap-3">
+          <Glance href="#auto" icon={Zap} tone="green" label="Goes out on its own"
+            big={off ? "Off" : lim > 0 ? `Up to ${money(lim)}` : "Notices only"}
+            sub={off ? "Every email waits for a person." : lim > 0 ? "Purchase orders up to this need no person." : "Every purchase order waits for a person."} />
+          <Glance href="#approve" icon={UserCheck} tone="violet" label="Line manager signs off" big={`Over ${money(s.approval_threshold)}`}
+            sub="And every store transfer and overstock plan." />
+          <Glance href="#plan" icon={Calculator} tone="blue" label="Safety stock" big={`${s.safety_days} days`}
+            sub={`Reorder below this; overstock above ${s.overstock_days} days.`} />
+          <Glance href="#mail" icon={Mail} tone="amber" label="Mailbox" big={!mb ? "…" : mb.mode === "live" ? "Live" : "Test mode"}
+            sub={mb?.mode === "live" ? (mb.test_inbox ? "Real Gmail; every email goes to the test inbox." : "Sends from the agent’s Gmail and reads replies.") : "Emails stay on this computer."} />
+        </div>
+
+        <div className="@container mt-4 flex flex-col gap-4">
+        <div className="grid @[1040px]:grid-cols-2 gap-4 items-start">
+        <div className="flex flex-col gap-4 min-w-0">
+          <Section id="auto" icon={Zap} tone="green" title="Automatic sending" help="One switch over everything the agent sends on its own.">
             <Row title={off ? "The agent sends nothing on its own" : "The agent may send on its own, within the rules below"}
               help={off ? "Everything it drafts waits for a person. Turn this on when you trust the rules." : "Turn this off and every email waits for a person, whatever the rules say."}
               control={<Toggle label="Automatic sending" on={!off} disabled={ro} onChange={(v) => set("auto_enabled", +v)} />} />
           </Section>
 
-          <Section title="Do it without asking" help="What goes out with no person in between.">
+          <Section icon={Send} tone="green" title="What it sends on its own" help="What goes out with no person in between.">
             <Row muted={off} title="Tell stores about deliveries and date changes"
               control={<Toggle label="Tell stores about deliveries" on={!!s.auto_store_notices} disabled={ro} onChange={(v) => set("auto_store_notices", +v)} />} />
             <Row muted={off}
@@ -231,21 +306,23 @@ export default function SettingsPage() {
               control={<Toggle label="Keep the line manager posted" on={!!s.auto_internal} disabled={ro} onChange={(v) => set("auto_internal", +v)} />} />
           </Section>
 
-          <Section title="Who approves what" help={<>Always need a person, whatever the settings: answers to suppliers, store transfers, overstock plans and orders over {money(s.approval_threshold)}.</>}>
+          <Section id="approve" icon={UserCheck} tone="violet" title="Who approves what" help={<>Always need a person, whatever the settings: answers to suppliers, store transfers, overstock plans and orders over {money(s.approval_threshold)}.</>}>
             <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-x-6 py-2 text-12 font-medium text-ink-3"><span>When</span><span>Who approves</span></div>
             {approvals.map(([when, who, byAgent], i) => (
               <div key={i} className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-x-6 items-center min-h-12 py-2 text-14">
                 <span>{when}</span>
-                <span className={clsx(byAgent && !off ? "text-ink" : "text-ink-2")}>{off && byAgent ? "Operator (automatic sending is off)" : who}</span>
+                <span><Who who={off && byAgent ? "Operator (automatic sending is off)" : who} agent={!!byAgent && !off} /></span>
               </div>
             ))}
           </Section>
 
-          <Section title="Email" help="The agent's mailbox: where orders go out from and replies come in.">
+        </div>
+        <div className="flex flex-col gap-4 min-w-0">
+          <Section id="mail" icon={Mail} tone="amber" title="Email" help="The agent's mailbox: where orders go out from and replies come in.">
             <EmailRows admin={!ro} />
           </Section>
 
-          <Section title="Original files" help="Every email and file, sent and received, kept as it was.">
+          <Section icon={Archive} tone="grey" title="Original files" help="Every email and file, sent and received, kept as it was.">
             <Row title={`Keep the original of every email and file for ${s.keep_months} months`}
               help="Filed under the order number. Each file gets a fingerprint, so you can show it wasn't changed."
               control={<span className="inline-flex items-center gap-1 text-12 text-ink-3"><Lock className="size-3.5" strokeWidth={1.75} />Always on</span>} />
@@ -257,7 +334,7 @@ export default function SettingsPage() {
               control={<Toggle label="Ask for a document" on={!!s.ask_for_document} disabled={ro} onChange={(v) => set("ask_for_document", +v)} />} />
           </Section>
 
-          <Section title="Planning" help="How the agent sizes orders and moves.">
+          <Section id="plan" icon={Calculator} tone="blue" title="Planning" help="How the agent sizes orders and moves.">
             {!planning ? (
               <Row title={<span className="text-ink-2">Safety stock {s.safety_days} days · overstock above {s.overstock_days} days · stores give stock above {s.transfer_keep_days ?? 10} days · order size by EOQ ·
                 forecast: {s.forecast_model && s.forecast_model !== "auto" ? s.forecast_model : `best in backtest${fc?.used ? ` (${fc.used})` : ""}`}</span>}
@@ -282,7 +359,7 @@ export default function SettingsPage() {
             )}
           </Section>
 
-          <Section title="Team" help="Who reviews, who signs off and who sets the rules.">
+          <Section icon={Users} tone="grey" title="Team" help="Who reviews, who signs off and who sets the rules.">
             <Row
               title={<span className="inline-flex items-center gap-3">
                 <span className="flex -space-x-1.5">
@@ -310,7 +387,9 @@ export default function SettingsPage() {
               control={<Toggle label="Demo account switch" on={!!s.demo_switch} disabled={ro} onChange={(v) => set("demo_switch", +v)} />} />
           </Section>
 
-          <Section title="History" help="Everything the agent and the team did, newest first.">
+        </div>
+        </div>
+          <Section icon={History} tone="grey" title="History" help="Everything the agent and the team did, newest first.">
             <div className="py-3">
               <button onClick={() => setShowLog(!showLog)} aria-expanded={showLog} className="inline-flex items-center gap-2 text-14 font-medium text-ink-2 hover:text-ink">
                 <ChevronRight className={clsx("size-4 text-ink-3 transition-transform", showLog && "rotate-90")} strokeWidth={2} />

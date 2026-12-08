@@ -1,11 +1,12 @@
 "use client";
 
 import clsx from "clsx";
-import { Check, ChevronDown, Search, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Search, Snowflake, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import useSWR from "swr";
-import { Dot, fmt, Spinner, StateTag, STOCK_LABEL, Tabs, type DotTone } from "@/components/ui";
+import { HolidayBand, useHoliday } from "@/components/holiday";
+import { Button, Dot, fmt, Spinner, StateTag, STOCK_LABEL, Tabs, type DotTone } from "@/components/ui";
 import { fetcher, money } from "@/lib/api";
 
 type StoreRow = { store: string; status: string; on_hand: number; days: number | null; sold_per_day?: number | null; forecast_per_day?: number; spark?: number[] };
@@ -54,7 +55,7 @@ const td = "h-11 px-3 border-b border-line text-14 whitespace-nowrap";
 function Bar({ counts, only, className, label }: { counts: Record<string, number>; only?: string; className?: string; label: string }) {
   const ks = HEALTH.filter((k) => counts[k]);
   return (
-    <div role="img" aria-label={label} className={clsx("flex gap-0.5", className)}>
+    <div role="img" aria-label={label} className={clsx("flex gap-0.5 grow-x", className)}>
       {ks.map((k, i) => (
         <i key={k} title={`${STOCK_LABEL[k]}: ${counts[k]}`} style={{ flex: counts[k] }}
           className={clsx("block h-full transition-opacity", FILL[k], i === 0 && "rounded-l-full", i === ks.length - 1 && "rounded-r-full", only && only !== k && "opacity-25")} />
@@ -63,15 +64,15 @@ function Bar({ counts, only, className, label }: { counts: Record<string, number
   );
 }
 
-function Spark({ v, w = 88, h = 24 }: { v: number[]; w?: number; h?: number }) {
+function Spark({ v, w = 88, h = 24, color }: { v: number[]; w?: number; h?: number; color?: string }) {
   if (v.length < 2) return null;
   const max = Math.max(...v), min = Math.min(...v);
   const pts = v.map((x, i) => [(i / (v.length - 1)) * (w - 6) + 3, h - 4 - ((x - min) / Math.max(max - min, 1)) * (h - 8)]);
   const [lx, ly] = pts[pts.length - 1];
   return (
     <svg width={w} height={h} aria-hidden="true" className="inline-block align-middle">
-      <polyline points={pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")} fill="none" stroke="var(--color-ink-3)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={lx} cy={ly} r={2.5} fill="var(--color-ink-2)" />
+      <polyline points={pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")} fill="none" stroke={color ?? "var(--color-ink-3)"} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={lx} cy={ly} r={2.5} fill={color ?? "var(--color-ink-2)"} />
     </svg>
   );
 }
@@ -89,7 +90,7 @@ function StoreChips({ stores, only }: { stores: StoreRow[]; only: string }) {
   const shown = (["CRITICAL", "REORDER", "OVERSTOCK"] as const).map((k) => [k, by(k)] as const).filter(([, ss]) => ss.length);
   if (!shown.length) {
     const ok = by("OK").length;
-    return <span className="text-12 text-ink-3">{ok === stores.length ? `All ${ok} healthy` : `${ok} of ${stores.length} healthy`}</span>;
+    return <span className="inline-flex items-center gap-1.5 text-12 font-medium text-ok-ink"><Dot tone="ok" />{ok === stores.length ? `All ${ok} healthy` : `${ok} of ${stores.length} healthy`}</span>;
   }
   return (
     <span className="inline-flex flex-wrap gap-1.5 align-middle">
@@ -157,11 +158,11 @@ function Readout({ x, W, children }: { x: number; W: number; children: ReactNode
 }
 
 type DayRow = { date: string; sold?: number; forecast?: number };
-/** Daily sales as columns, then the forecast as a dashed line over a shaded band; hover reads a day. */
+/** Daily sales as green columns, then the forecast as a violet dashed line over a soft band; hover lifts one day. */
 function DemandChart({ rows, model }: { rows: DayRow[]; model: string }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const [cur, setCur] = useState<number | null>(null);
-  const H = 168, P = { l: 36, r: 4, t: 28, b: 24 };
+  const H = 184, P = { l: 36, r: 4, t: 28, b: 24 };
   const n = rows.length;
   const body = () => {
     if (!n || W <= 0) return null;
@@ -172,7 +173,10 @@ function DemandChart({ rows, model }: { rows: DayRow[]; model: string }) {
     if (cut < 0) cut = n;
     const tx = P.l + step * cut;
     const bw = Math.min(6, step * 0.56);
-    const pts = rows.map((r, i) => (r.forecast != null ? `${x(i).toFixed(1)},${y(r.forecast).toFixed(1)}` : null)).filter(Boolean).join(" ");
+    const fc = rows.flatMap((r, i) => (r.forecast != null ? [[x(i), y(r.forecast)] as const] : []));
+    const pts = fc.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(" ");
+    const area = fc.length > 1
+      ? `M${fc[0][0].toFixed(1)},${y(0)} ${fc.map(([a, b]) => `L${a.toFixed(1)},${b.toFixed(1)}`).join(" ")} L${fc[fc.length - 1][0].toFixed(1)},${y(0)} Z` : "";
     const ticks = ([[0, "start"], [cut, "middle"], [n - 1, "end"]] as [number, "start" | "middle" | "end"][])
       .filter(([i], k, all) => i >= 0 && i < n && all.findIndex(([j]) => j === i) === k)
       .filter(([i, a]) => a !== "middle" || (x(i) - P.l > 48 && W - P.r - x(i) > 48));
@@ -185,10 +189,11 @@ function DemandChart({ rows, model }: { rows: DayRow[]; model: string }) {
       <>
         <svg width={W} height={H} role="img" aria-label={`Units sold a day, then the ${model} forecast`} className="block overflow-visible"
           onPointerMove={(e) => setCur(idx(e))} onPointerLeave={() => setCur(null)}>
-          {cut < n && <rect x={tx} y={P.t} width={W - P.r - tx} height={ih} fill="var(--color-subtle)" />}
+          {area && <path d={area} fill="var(--color-chart-fc-soft)" />}
           <YGrid W={W} l={P.l} r={P.r} y={y} yMax={yMax} />
           {rows.map((q, i) => (q.sold == null || q.sold <= 0 ? null
-            : <path key={i} d={barPath(x(i) - bw / 2, y(0), bw, Math.max(1.5, y(0) - y(q.sold)))} fill="var(--color-chart-sold)" />))}
+            : <path key={i} d={barPath(x(i) - bw / 2, y(0), bw, Math.max(1.5, y(0) - y(q.sold)))} fill="var(--color-chart-sold)"
+                opacity={cur == null || cur === i ? 1 : 0.4} className="transition-opacity duration-100" />))}
           {cut < n && <>
             <line x1={tx} x2={tx} y1={P.t - 16} y2={y(0)} stroke="var(--color-line-strong)" />
             <text className="lbl" x={tx + 8} y={P.t - 6}>Today</text>
@@ -197,11 +202,17 @@ function DemandChart({ rows, model }: { rows: DayRow[]; model: string }) {
           {ticks.map(([i, a]) => (
             <text key={i} className="ax" x={a === "start" ? x(i) - step / 2 : a === "end" ? x(i) + step / 2 : x(i)} y={H - 4} textAnchor={a}>{fmt.short(rows[i].date)}</text>
           ))}
-          {cur != null && <line x1={x(cur)} x2={x(cur)} y1={P.t} y2={y(0)} stroke="var(--color-ink)" />}
+          {r && cur != null && <>
+            <line x1={x(cur)} x2={x(cur)} y1={P.t} y2={y(0)} stroke="var(--color-ink)" strokeOpacity={0.5} />
+            {r.forecast != null && <circle cx={x(cur)} cy={y(r.forecast)} r={4.5} fill="var(--color-chart-fc)" stroke="var(--color-surface)" strokeWidth={2} />}
+          </>}
         </svg>
         {r && cur != null && (
           <Readout x={x(cur)} W={W}>
-            {fmt.day(r.date)} · {r.sold != null ? <>sold <b className="font-semibold">{fmt.n0(r.sold)}</b></> : <>forecast <b className="font-semibold">{fmt.n1(r.forecast ?? 0)}</b></>}
+            <span className="inline-flex items-center gap-1.5">
+              <i className={clsx("inline-block size-2 rounded-[2px]", r.sold != null ? "bg-chart-sold" : "bg-chart-fc")} />
+              {fmt.day(r.date)} · {r.sold != null ? <>sold <b className="font-semibold">{fmt.n0(r.sold)}</b></> : <>forecast <b className="font-semibold">{fmt.n1(r.forecast ?? 0)}</b></>}
+            </span>
           </Readout>
         )}
       </>
@@ -210,11 +221,11 @@ function DemandChart({ rows, model }: { rows: DayRow[]; model: string }) {
   return <div ref={ref} className="chart relative w-full" style={{ height: H }}>{body()}</div>;
 }
 
-/** One line: weekly sales over the whole history, every store together; hover reads a week. */
-function WeeklyChart({ rows }: { rows: { week: string; v: number }[] }) {
+/** Weekly sales as a green line over a soft area; hover reads a week. */
+function WeeklyChart({ rows, label }: { rows: { week: string; v: number }[]; label: string }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const [cur, setCur] = useState<number | null>(null);
-  const H = 128, P = { l: 36, r: 4, t: 28, b: 24 };
+  const H = 136, P = { l: 36, r: 4, t: 28, b: 24 };
   const n = rows.length;
   const body = () => {
     if (n < 2 || W <= 0) return null;
@@ -222,22 +233,24 @@ function WeeklyChart({ rows }: { rows: { week: string; v: number }[] }) {
     const iw = W - P.l - P.r, ih = H - P.t - P.b;
     const x = (i: number) => P.l + (iw * i) / (n - 1), y = (v: number) => P.t + ih * (1 - v / yMax);
     const pts = rows.map((r, i) => `${x(i).toFixed(1)},${y(r.v).toFixed(1)}`).join(" ");
+    const area = `M${x(0)},${y(0)} ${rows.map((r, i) => `L${x(i).toFixed(1)},${y(r.v).toFixed(1)}`).join(" ")} L${x(n - 1)},${y(0)} Z`;
     const idx = (e: React.PointerEvent<SVGSVGElement>) => {
       const b = e.currentTarget.getBoundingClientRect();
       return Math.max(0, Math.min(n - 1, Math.round(((e.clientX - b.left - P.l) / iw) * (n - 1))));
     };
     return (
       <>
-        <svg width={W} height={H} role="img" aria-label="Weekly units sold, all stores" className="block overflow-visible"
+        <svg width={W} height={H} role="img" aria-label={`Weekly units sold, ${label}`} className="block overflow-visible"
           onPointerMove={(e) => setCur(idx(e))} onPointerLeave={() => setCur(null)}>
+          <path d={area} fill="var(--color-chart-sold-soft)" />
           <YGrid W={W} l={P.l} r={P.r} y={y} yMax={yMax} />
-          <polyline points={pts} fill="none" stroke="var(--color-ink)" strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+          <polyline points={pts} fill="none" stroke="var(--color-chart-sold)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           {[0, n - 1].map((i) => (
             <text key={i} className="ax" x={x(i)} y={H - 4} textAnchor={i === 0 ? "start" : "end"}>Week of {fmt.short(rows[i].week)}</text>
           ))}
           {cur != null && <>
-            <line x1={x(cur)} x2={x(cur)} y1={P.t} y2={y(0)} stroke="var(--color-ink)" />
-            <circle cx={x(cur)} cy={y(rows[cur].v)} r={4} fill="var(--color-ink)" stroke="var(--color-surface)" strokeWidth={2} />
+            <line x1={x(cur)} x2={x(cur)} y1={P.t} y2={y(0)} stroke="var(--color-ink)" strokeOpacity={0.5} />
+            <circle cx={x(cur)} cy={y(rows[cur].v)} r={4.5} fill="var(--color-chart-sold)" stroke="var(--color-surface)" strokeWidth={2} />
           </>}
         </svg>
         {cur != null && <Readout x={x(cur)} W={W}>Week of {fmt.day(rows[cur].week)} · <b className="font-semibold">{fmt.n0(rows[cur].v)}</b> sold</Readout>}
@@ -247,25 +260,39 @@ function WeeklyChart({ rows }: { rows: { week: string; v: number }[] }) {
   return <div ref={ref} className="chart relative w-full" style={{ height: H }}>{body()}</div>;
 }
 
+/** Status words in the store table: soft coloured pills, healthy in green. */
+const PILL: Record<string, string> = {
+  CRITICAL: "bg-risk-soft text-risk-ink", REORDER: "bg-warn-soft text-warn-ink", OK: "bg-ok-soft text-ok-ink", OVERSTOCK: "bg-over-soft text-over-ink",
+};
+const DAYS_FILL: Record<string, string> = { CRITICAL: "bg-risk", REORDER: "bg-warn", OK: "bg-ok", OVERSTOCK: "bg-over" };
+const SPARK: Record<string, string> = { CRITICAL: "var(--color-risk)", REORDER: "var(--color-warn)", OVERSTOCK: "var(--color-over)" };
+
 // ---------- one SKU, opened from the table ----------
 function SkuPanel({ id, row, onClose }: { id: string; row?: Sku; onClose: () => void }) {
   const { data: d } = useSWR<SkuDetail>(`/data/skus/${id}`, fetcher);
+  const [pick, setPick] = useState<string | null>(null);     // one store in the charts, or all of them
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   const stores = d?.stores ?? (d?.weekly.length ? Object.keys(d.weekly[0]).filter((k) => k !== "week") : []);
-  const sum = (r: Record<string, string | number>) => stores.reduce((a, s) => a + Number(r[s] ?? 0), 0);
+  const shown = pick && stores.includes(pick) ? [pick] : stores;
+  const sum = (r: Record<string, string | number>) => shown.reduce((a, s) => a + Number(r[s] ?? 0), 0);
   const daily: DayRow[] = d ? [
     ...d.recent.map((r) => ({ date: String(r.date), sold: sum(r) })),
     ...(d.forecast ?? []).map((r) => ({ date: String(r.date), forecast: Math.round(sum(r) * 10) / 10 })),
   ] : [];
   const weekly = d ? d.weekly.map((r) => ({ week: String(r.week), v: sum(r) })) : [];
+  const sold28 = daily.filter((r) => r.sold != null).slice(-28).reduce((a, r) => a + (r.sold ?? 0), 0);
+  const fc28 = daily.reduce((a, r) => a + (r.forecast ?? 0), 0);
   const spark = new Map((row?.stores ?? []).map((s) => [s.store, s.spark ?? []]));
+  const statusOf = new Map((d?.positions ?? []).map((p) => [String(p.store_id), String(p.status)]));
   const model = d?.forecast_name ?? "uploaded";
-  const facts: [string, string][] = d ? [
-    ["Unit cost", money(Number(d.item?.unit_cost), 2)], ["Shelf price", d.price == null ? "–" : money(d.price, 2)],
+  const where = pick ? `at ${pick}` : "all stores";
+  const cost = Number(d?.item?.unit_cost), margin = d?.price && cost ? (d.price - cost) / d.price : null;
+  const facts: [string, string, string?][] = d ? [
+    ["Unit cost", money(cost, 2)], ["Shelf price", d.price == null ? "–" : money(d.price, 2), margin != null ? `${Math.round(margin * 100)}% margin` : undefined],
     ["Lead time", `${d.item?.lead_time_days ?? "–"} days`], ["Minimum · case", `${d.item?.moq ?? "–"} · ${d.item?.case_pack ?? "–"}`],
   ] : [];
   return (
@@ -276,36 +303,54 @@ function SkuPanel({ id, row, onClose }: { id: string; row?: Sku; onClose: () => 
           <div className="min-w-0">
             <div className="text-12 font-medium text-ink-2">SKU{d?.dept ? <> · {d.dept}</> : null}{row ? <> · {row.supplier}</> : null}</div>
             <h2 className="mt-1 text-20 font-semibold tracking-[-0.01em]">{id}</h2>
+            {row && <div className="mt-2"><StoreChips stores={row.stores} only="" /></div>}
           </div>
           <button onClick={onClose} aria-label="Close" className="size-8 rounded-ctl grid place-items-center text-ink-3 hover:bg-subtle hover:text-ink"><X className="size-4" /></button>
         </div>
         {!d ? <Spinner /> : (
           <div className="px-6 max-md:px-4 pt-6 pb-10 space-y-10">
-            <dl className="grid grid-cols-4 @max-[560px]:grid-cols-2 border-y border-line">
-              {facts.map(([l, v], i) => (
-                <div key={l} className={clsx("py-3 pr-3", i > 0 && "pl-4 border-l border-line", i === 2 && "@max-[560px]:border-l-0 @max-[560px]:pl-0", i >= 2 && "@max-[560px]:border-t @max-[560px]:border-line")}>
-                  <dt className="text-12 text-ink-3">{l}</dt><dd className="mt-1 text-16 font-medium">{v}</dd>
+            <dl className="grid grid-cols-4 @max-[560px]:grid-cols-2 gap-2">
+              {facts.map(([l, v, sub]) => (
+                <div key={l} className="rounded-[10px] bg-subtle px-4 py-3">
+                  <dt className="text-12 text-ink-3">{l}</dt>
+                  <dd className="mt-1 text-16 font-medium">{v}{sub && <span className="ml-2 text-12 font-medium text-accent-ink">{sub}</span>}</dd>
                 </div>
               ))}
             </dl>
 
             <section>
-              <h3 className="text-14 font-semibold">{d.has_sales ? "Last 8 weeks and the next 28 days" : "The next 28 days"}</h3>
+              {/* one store or all of them: the charts follow; a row in the table picks a store too */}
+              {stores.length > 1 && (
+                <div role="radiogroup" aria-label="Stores in the charts" className="-mt-2 mb-5 flex flex-wrap gap-1.5">
+                  {[null, ...stores].map((s) => {
+                    const on = pick === s, st = s ? statusOf.get(s) : undefined;
+                    return (
+                      <button key={s ?? "all"} type="button" role="radio" aria-checked={on} onClick={() => setPick(s)}
+                        className={clsx("inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-12 font-medium transition-colors",
+                          on ? "bg-ink text-on-ink" : "text-ink-2 ring-1 ring-inset ring-line-strong hover:bg-subtle hover:text-ink")}>
+                        {st && TONE[st] ? <Dot tone={TONE[st]} /> : null}
+                        {s ? <span className="font-mono">{s}</span> : "All stores"}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <h3 className="text-14 font-semibold">{d.has_sales ? "Last 8 weeks and the next 28 days" : "The next 28 days"}, {where}</h3>
               <p className="mt-1 text-12 text-ink-3 text-pretty">
-                Units a day, all stores · {d.has_sales ? "actual sales from your file, then " : ""}the {model} forecast the plan uses, from the stock count of {fmt.day(d.snapshot)}
+                Units a day · {d.has_sales ? "actual sales from your file, then " : ""}the {model} forecast the plan uses, from the stock count of {fmt.day(d.snapshot)}
               </p>
-              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-12 text-ink-3">
-                {d.has_sales && <span className="inline-flex items-center gap-2"><i className="inline-block w-2 h-3 rounded-t-[2px] bg-chart-sold" />Sold</span>}
-                <span className="inline-flex items-center gap-2"><i className="inline-block w-4 border-t-2 border-dashed border-chart-fc" />{model} forecast</span>
+              <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-12 text-ink-3">
+                {d.has_sales && <span className="inline-flex items-center gap-2"><i className="inline-block w-2 h-3 rounded-t-[2px] bg-chart-sold" />Sold<span className="text-ink-2">· last 28 days <b className="font-semibold text-ink">{fmt.n0(sold28)}</b></span></span>}
+                <span className="inline-flex items-center gap-2"><i className="inline-block w-4 border-t-2 border-dashed border-chart-fc" />{model} forecast<span className="text-ink-2">· next 28 days <b className="font-semibold text-ink">{fmt.n0(fc28)}</b></span></span>
               </div>
               <div className="mt-2"><DemandChart rows={daily} model={model} /></div>
             </section>
 
             {weekly.length > 1 && (
               <section>
-                <h3 className="text-14 font-semibold">Weekly sales, all stores</h3>
-                <p className="mt-1 text-12 text-ink-3">Each store&apos;s last 12 weeks are in the table below.</p>
-                <div className="mt-3"><WeeklyChart rows={weekly} /></div>
+                <h3 className="text-14 font-semibold">Weekly sales, {where}</h3>
+                <p className="mt-1 text-12 text-ink-3">Pick a store above or in the table to see its own weeks.</p>
+                <div className="mt-3"><WeeklyChart rows={weekly} label={where} /></div>
               </section>
             )}
 
@@ -316,42 +361,69 @@ function SkuPanel({ id, row, onClose }: { id: string; row?: Sku; onClose: () => 
                   <thead>
                     <tr className="text-12 font-medium text-ink-3 border-b border-line">
                       {["Store", "Status", "On hand", "On order", "Sells a day", "Days left", "Order", "Moved in", "12 weeks"].map((h, i) => (
-                        <th key={h} className={clsx("py-2 pl-3 first:pl-0 font-medium whitespace-nowrap", i < 2 ? "text-left" : "text-right")}>{h}</th>
+                        <th key={h} className={clsx("py-2 pl-3 first:pl-2 font-medium whitespace-nowrap", i < 2 ? "text-left" : "text-right")}>{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {d.positions?.map((p) => {
-                      const st = String(p.status);
+                      const st = String(p.status), s = String(p.store_id), on = pick === s;
+                      const days = p.days_of_supply == null ? null : Number(p.days_of_supply);
                       return (
-                        <tr key={String(p.store_id)} className="border-b border-line text-14">
-                          <td className="py-2"><span className="code">{p.store_id}</span></td>
-                          <td className="py-2 pl-3 whitespace-nowrap"><span className="inline-flex items-center gap-2">{TONE[st] ? <Dot tone={TONE[st]} /> : null}<span className={st === "OK" ? "text-ink-3" : "text-ink-2"}>{STOCK_LABEL[st] ?? st}</span></span></td>
-                          <td className="py-2 pl-3 text-right">{fmt.n0(Number(p.on_hand))}</td>
-                          <td className="py-2 pl-3 text-right">{Number(p.on_order) ? fmt.n0(Number(p.on_order)) : "–"}</td>
-                          <td className="py-2 pl-3 text-right">{p.avg_daily_forecast == null ? "–" : fmt.n1(Number(p.avg_daily_forecast))}</td>
-                          <td className={clsx("py-2 pl-3 text-right", st === "CRITICAL" && "text-risk-ink font-medium")}>{p.days_of_supply == null ? "–" : fmt.days(Number(p.days_of_supply))}</td>
-                          <td className="py-2 pl-3 text-right">{Number(p.order_units) ? fmt.n0(Number(p.order_units)) : "–"}</td>
-                          <td className="py-2 pl-3 text-right">{Number(p.transfer_in) ? fmt.n0(Number(p.transfer_in)) : "–"}</td>
-                          <td className="py-2 pl-3 text-right"><Spark v={spark.get(String(p.store_id)) ?? []} w={72} h={20} /></td>
+                        <tr key={s} onClick={() => setPick(on ? null : s)} aria-selected={on}
+                          className={clsx("border-b border-line text-14 cursor-pointer transition-colors", on ? "bg-accent-soft" : "hover:bg-subtle")}>
+                          <td className={clsx("py-2 pl-2 border-l-2", on ? "border-accent" : "border-transparent")}><span className="code">{s}</span></td>
+                          <td className="py-2 pl-3 whitespace-nowrap">
+                            {PILL[st] ? (
+                              <span className={clsx("inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-12 font-medium", PILL[st])}><Dot tone={TONE[st]} />{STOCK_LABEL[st] ?? st}</span>
+                            ) : <span className="inline-flex items-center gap-2 px-2 text-12 text-ink-3"><Dot tone="ok" />{STOCK_LABEL[st] ?? st}</span>}
+                          </td>
+                          <td className="py-2 pl-3 text-right tabular-nums">{fmt.n0(Number(p.on_hand))}</td>
+                          <td className="py-2 pl-3 text-right tabular-nums">{Number(p.on_order) ? fmt.n0(Number(p.on_order)) : "–"}</td>
+                          <td className="py-2 pl-3 text-right tabular-nums">{p.avg_daily_forecast == null ? "–" : fmt.n1(Number(p.avg_daily_forecast))}</td>
+                          <td className="py-2 pl-3 text-right">
+                            <span className="inline-flex items-center justify-end gap-2">
+                              {days != null && (
+                                <span aria-hidden="true" className="w-12 h-1.5 rounded-full bg-line overflow-hidden">
+                                  <i className={clsx("block h-full rounded-full", DAYS_FILL[st] ?? "bg-ink-4")} style={{ width: `${Math.max(4, Math.min(100, (days / 90) * 100))}%` }} />
+                                </span>
+                              )}
+                              <span className={clsx("tabular-nums min-w-[2.5em]", st === "CRITICAL" && "text-risk-ink font-semibold")}>{fmt.days(days)}</span>
+                            </span>
+                          </td>
+                          <td className="py-2 pl-3 text-right tabular-nums">{Number(p.order_units) ? fmt.n0(Number(p.order_units)) : "–"}</td>
+                          <td className="py-2 pl-3 text-right tabular-nums">{Number(p.transfer_in) ? <span className="text-accent-ink font-medium">+{fmt.n0(Number(p.transfer_in))}</span> : "–"}</td>
+                          <td className="py-2 pl-3 text-right"><Spark v={spark.get(s) ?? []} w={72} h={20} color={SPARK[st]} /></td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
+              <p className="mt-2 text-12 text-ink-3">Days left: the bar is full at 90 days of stock. Click a store to see it in the charts.</p>
             </section>
 
             {!!d.transfers?.length && (
               <section>
                 <h3 className="text-14 font-semibold">Store moves in this plan</h3>
-                <ul className="mt-3 border-t border-line">
-                  {d.transfers.map((t, i) => (
-                    <li key={i} className="flex items-baseline justify-between gap-4 py-2 border-b border-line text-14">
-                      <span><span className="code">{t.from_store}</span> → <span className="code">{t.to_store}</span><span className="ml-3 font-medium">{fmt.n0(t.units)} units</span></span>
-                      <span className="text-12 text-ink-3 whitespace-nowrap">{money(t.transport_cost)} to move, vs {money(t.buy_cost)} to buy</span>
-                    </li>
-                  ))}
+                <ul className="mt-3 space-y-2">
+                  {d.transfers.map((t, i) => {
+                    const save = t.buy_cost - t.transport_cost;
+                    return (
+                      <li key={i} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] bg-subtle px-4 py-2.5 text-14">
+                        <span className="inline-flex items-center gap-2">
+                          <span className="code">{t.from_store}</span>
+                          <ArrowRight className="size-3.5 text-accent" strokeWidth={2} />
+                          <span className="code">{t.to_store}</span>
+                          <span className="ml-2 font-medium">{fmt.n0(t.units)} units</span>
+                        </span>
+                        <span className="inline-flex items-center gap-2 text-12 text-ink-3 whitespace-nowrap">
+                          {money(t.transport_cost)} to move, vs {money(t.buy_cost)} to buy
+                          {save > 0 && <span className="h-6 px-2 inline-flex items-center rounded-full bg-accent-soft text-accent-ink font-medium">saves {money(save)}</span>}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             )}
@@ -368,6 +440,26 @@ function SkuPanel({ id, row, onClose }: { id: string; row?: Sku; onClose: () => 
       </div>
     </div>
   );
+}
+
+/** A number that counts up to its value when it first shows (straight to it with reduced motion). */
+function CountUp({ v }: { v: number }) {
+  const [n, setN] = useState(0);
+  const at = useRef(0);
+  useEffect(() => {
+    const from = at.current, t0 = performance.now(), ms = 700;
+    const fast = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let raf = 0;
+    const step = (now: number) => {
+      const u = fast ? 1 : Math.min(1, (now - t0) / ms), e = 1 - (1 - u) ** 3;
+      at.current = Math.round(from + (v - from) * e);
+      setN(at.current);
+      if (u < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [v]);
+  return <>{fmt.n0(n)}</>;
 }
 
 // ---------- SKUs ----------
@@ -388,7 +480,7 @@ function Health({ counts, store, only, onOnly, snapshot }: {
             title={only === k ? "Show every status again" : `Show only SKUs that are “${STOCK_LABEL[k]}”${store ? ` at ${store}` : " in some store"}`}
             className={clsx("text-left -m-2 p-2 rounded-ctl transition-colors", only === k ? "bg-selected" : "hover:bg-subtle")}>
             <span className="flex items-center gap-2 text-12 font-medium text-ink-3"><Dot tone={TONE[k]} />{STOCK_LABEL[k]}</span>
-            <span className="block mt-1 text-20 font-semibold tracking-[-0.01em]">{fmt.n0(counts[k] ?? 0)}
+            <span className="block mt-1 text-20 font-semibold tracking-[-0.01em] tabular-nums"><CountUp v={counts[k] ?? 0} />
               <span className="ml-2 text-14 font-normal tracking-normal text-ink-3">{Math.round(((counts[k] ?? 0) / total) * 100)}%</span></span>
           </button>
         ))}
@@ -473,7 +565,7 @@ function Skus({ initStore = "" }: { initStore?: string }) {
                     {store ? (x ? (
                       <span className="inline-flex items-center gap-2">
                         {TONE[x.status] && <Dot tone={TONE[x.status]} />}
-                        <span className={x.status === "OK" ? "text-ink-3" : "text-ink-2"}>{STOCK_LABEL[x.status] ?? x.status}</span>
+                        <span className={x.status === "OK" ? "text-ok-ink" : "text-ink-2"}>{STOCK_LABEL[x.status] ?? x.status}</span>
                         {x.days != null && <span className="text-12 text-ink-3">{fmt.days(x.days)} days</span>}
                       </span>
                     ) : <span className="text-ink-3">not stocked</span>) : <StoreChips stores={s.stores} only={only} />}
@@ -699,7 +791,7 @@ function Forecast() {
                     <td className={clsx(td, "text-right")}>
                       {m.wape == null ? <span className="text-ink-3">not backtested</span> : (
                         <>
-                          <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 max-md:hidden", m.used ? "bg-ink" : "bg-ok-fill")} style={{ width: Math.round((m.wape / maxW) * 160) }} />
+                          <span className={clsx("inline-block align-middle h-1.5 rounded-full mr-3 max-md:hidden", m.used ? "bg-ink" : "bg-line-strong")} style={{ width: Math.round((m.wape / maxW) * 160) }} />
                           {pct(m.wape)}
                         </>
                       )}
@@ -772,6 +864,7 @@ export default function DataPage() {
   const { data: skus } = useSWR<{ items: Sku[] }>("/data/skus", fetcher);
   const { data: stores } = useSWR<{ stores: StoreT[] }>("/data/stores", fetcher);
   const { data: sups } = useSWR<{ suppliers: SupplierT[] }>("/data/suppliers", fetcher);
+  const [holiday, toggleHoliday] = useHoliday();
   function pick(k: TabKey, store = "") {
     setPicked(k);
     setAtStore(store);
@@ -780,10 +873,26 @@ export default function DataPage() {
   return (
     <div className="h-full overflow-y-auto thin-scroll">
       <div className="max-w-[1440px] mx-auto px-8 max-md:px-4 pt-6 max-md:pt-4 pb-12">
-        <header>
-          <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">Data</h1>
-          <p className="mt-1 text-14 text-ink-3 text-pretty">What the agent plans with, from your file: sales, prices, the forecast, stock and suppliers.</p>
-        </header>
+        {holiday ? (
+          // the holiday scene: snow, ornaments, a tree and a snow globe to shake (the snowflake turns it off)
+          <header className="@container holiday-band relative overflow-hidden rounded-panel text-white flex items-end px-6 max-md:px-4 pt-9 pb-5 min-h-[116px]">
+            <HolidayBand kind="data" onOff={toggleHoliday} />
+            <div data-holiday-title className="relative z-[2] min-w-0 @[720px]:max-w-[calc(100%-200px)]">
+              <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em] [text-shadow:0_1px_12px_rgb(0_0_0/0.35)]">Data</h1>
+              <p className="mt-1 text-14 text-white/75 text-pretty">What the agent plans with, from your file: sales, prices, the forecast, stock and suppliers.</p>
+            </div>
+          </header>
+        ) : (
+          <header className="flex items-start gap-4">
+            <div className="min-w-0">
+              <h1 className="text-28 max-md:text-20 font-semibold tracking-[-0.022em]">Data</h1>
+              <p className="mt-1 text-14 text-ink-3 text-pretty">What the agent plans with, from your file: sales, prices, the forecast, stock and suppliers.</p>
+            </div>
+            <Button variant="ghost" size="sm" className="ml-auto max-md:hidden px-2" onClick={toggleHoliday} title="Turn on the holiday scene" aria-label="Turn on the holiday scene">
+              <Snowflake className="size-4" strokeWidth={1.75} />
+            </Button>
+          </header>
+        )}
         <Tabs label="Data" className="mt-4" on={tab} onChange={(k) => pick(k)} tabs={[
           { key: "skus", label: "SKUs", n: skus?.items.length ?? null },
           { key: "stores", label: "Stores", n: stores?.stores.length ?? null },

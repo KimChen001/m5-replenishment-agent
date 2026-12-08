@@ -1,15 +1,16 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowRight, Check, Loader2, Upload } from "lucide-react";
+import { ArrowRight, Check, Loader2, Snowflake, Upload } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { AlertDetail, groupAlerts, keyOf } from "@/components/alerts";
 import { AskBar, ChatPanel, type Turn } from "@/components/chat";
+import { GIFT_EVENT, HolidayBand, SantaHat, useHoliday, type SantaLine } from "@/components/holiday";
 import { takeUploadFlag, UPLOAD_EVENT, usePeople } from "@/components/shell";
 import { UploadModal, type RunBody, type RunResult } from "@/components/upload";
-import { Button, Dot, fmt, plural, rich } from "@/components/ui";
+import { Button, Dot, fmt, KIND, plural, rich } from "@/components/ui";
 import { approveOne, download, fetcher, post, type AgentHome, type Alerts, type ChatReply, type Me, type StockAlert } from "@/lib/api";
 
 // Home is the agent's logic laid out as four columns, left to right:
@@ -41,6 +42,8 @@ export default function HomePage() {
   const { data: me } = useSWR<Me>("/me", fetcher);
   const { mutate: refresh } = useSWRConfig();
   const people = usePeople();
+  const [holiday, toggleHoliday] = useHoliday();
+  const [celebrate, setCelebrate] = useState(0);     // goes up when a new plan is on screen: Santa delivers presents
 
   const [upload, setUpload] = useState(false);
   const [step, setStep] = useState<number | null>(null);      // the run in progress: 0..4
@@ -99,6 +102,7 @@ export default function HomePage() {
       setLowAll(false);
       setStep(null);
       setReveal(true);
+      setCelebrate((c) => c + 1);
       return r;
     } catch (e) {
       clearTimeout(t);
@@ -172,26 +176,37 @@ export default function HomePage() {
     sub = <span className="cursor-default" title={tip}>Stock count {fmt.day(data.run.snapshot)} · {data.run.source}</span>;
   }
   const o = data.outcome, p = data.plan;
+  const santa = santaLines({ running, empty, mgr, data, crit: groups.CRITICAL, needs: todo ? todo.items.length : o?.needs ?? 0 });
 
   return (
     <div className="h-full flex flex-col overflow-y-auto xl:overflow-hidden thin-scroll bg-[#f6f4ef]">
-      <header className={clsx("shrink-0 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 px-8 max-md:px-4 pt-6 max-md:pt-4 pb-5", reveal && "animate-rise")}>
-        <div className="min-w-0">
-          <h1 key={title} className="text-28 max-md:text-20 font-semibold tracking-[-0.022em] text-balance animate-fade-in">{title}</h1>
-          <p className="mt-1 text-14 text-ink-3 text-pretty flex items-center gap-2">
+      <header className={clsx("relative shrink-0 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 px-8 max-md:px-4 pt-6 max-md:pt-4 pb-5",
+        holiday && "@container holiday-band overflow-hidden text-white pb-7 mb-4 min-[1032px]:min-h-[150px]", reveal && "animate-rise")}>
+        {/* the holiday scene: snow, ornaments and Santa behind the title (the snowflake turns it off) */}
+        {holiday && <HolidayBand lines={santa} celebrate={celebrate} ride={ready} onAsk={me?.llm && (ready || empty) ? ask : undefined} onOff={toggleHoliday} />}
+        <div data-holiday-title className={clsx("relative z-[2] min-w-0", holiday && "@[960px]:max-w-[calc(100%-310px)]")}>
+          <h1 key={title} className={clsx("text-28 max-md:text-20 font-semibold tracking-[-0.022em] text-balance animate-fade-in", holiday && "[text-shadow:0_1px_12px_rgb(0_0_0/0.35)]")}>{title}</h1>
+          <p className={clsx("mt-1 text-14 text-pretty flex items-center gap-2", holiday ? "text-white/75" : "text-ink-3")}>
             {running && <Loader2 className="size-3.5 animate-spin shrink-0" />}{sub}
           </p>
-          {runErr && <p className="mt-1 text-14 text-risk-ink">{runErr}</p>}
-          {ready && data.notes?.map((n) => <p key={n} className="mt-1 text-12 text-warn-ink">{n}</p>)}
+          {runErr && <p className={clsx("mt-1 text-14", holiday ? "text-[#ffb4ab]" : "text-risk-ink")}>{runErr}</p>}
+          {ready && data.notes?.map((n) => <p key={n} className={clsx("mt-1 text-12", holiday ? "text-[#ffd98a]" : "text-warn-ink")}>{n}</p>)}
         </div>
-        {ready && canRun && (
-          <Button className="max-md:hidden" onClick={() => setUpload(true)}><Upload className="size-4" strokeWidth={1.75} />Upload this week’s Excel</Button>
+        {!holiday && (
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" className="max-md:hidden px-2" onClick={toggleHoliday} title="Turn on the holiday scene" aria-label="Turn on the holiday scene">
+              <Snowflake className="size-4" strokeWidth={1.75} />
+            </Button>
+            {ready && canRun && (
+              <Button className="max-md:hidden" onClick={() => setUpload(true)}><Upload className="size-4" strokeWidth={1.75} />Upload this week’s Excel</Button>
+            )}
+          </div>
         )}
       </header>
 
       <div className="flex-1 min-h-0 px-8 max-md:px-4 pb-4 grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-4">
         {/* 1 your stock count */}
-        <Column busy={running} n={1} state={state(0)} title={COLS[0]}
+        <Column hat={holiday} busy={running} n={1} state={state(0)} title={COLS[0]}
           big={ready ? fmt.n0(data.summary?.positions ?? 0) : undefined} unit="item-store positions"
           line={ready ? `${storeCount(plan)} stores · ${itemCount(plan)} items · ${(data.pipeline?.nodes[0]?.headline ?? "").split(";")[0]}` : undefined}
           idle={empty ? "Stock on hand for every item at every store. Upload it as Excel; the agent matches your columns." : "Reading the sheets and matching your columns."}
@@ -209,7 +224,7 @@ export default function HomePage() {
         </Column>
 
         {/* 2 what will run out */}
-        <Column busy={running} n={2} state={state(1)} title={COLS[1]}
+        <Column hat={holiday} busy={running} n={2} state={state(1)} title={COLS[1]}
           big={ready ? fmt.n0(groups.CRITICAL.length) : undefined} unit={ready ? runOutWhen(data, groups.CRITICAL) : ""}
           line={ready ? (groups.REORDER.length ? `${plural(groups.REORDER.length, "more is", "more are")} getting low (below ${al?.safety_days ?? 42} days of supply)` : "Nothing else is getting low") : undefined}
           idle={empty ? `The agent forecasts each item’s daily sales with ${MODEL} and counts how many days the stock lasts.` : `Forecasting with ${MODEL}, day by day, for every item at every store.`}>
@@ -232,7 +247,7 @@ export default function HomePage() {
         </Column>
 
         {/* 3 the fix */}
-        <Column busy={running} n={3} state={state(2)} title={COLS[2]}
+        <Column hat={holiday} busy={running} n={3} state={state(2)} title={COLS[2]}
           big={ready ? fmt.n0((p?.transfers ?? 0) + (p?.orders ?? 0)) : undefined}
           unit={(p?.transfers ?? 0) + (p?.orders ?? 0) === 1 ? "replenishment plan proposed" : "replenishment plans proposed"}
           line={ready ? `${plural(p?.transfers ?? 0, "store move")} · ${plural(p?.orders ?? 0, "supplier order")}` : undefined}
@@ -242,14 +257,14 @@ export default function HomePage() {
         </Column>
 
         {/* 4 your approval */}
-        <Column busy={running} n={4} state={step != null ? state(3) : empty ? "todo" : (o?.needs ?? 0) > 0 ? "now" : "done"} title={COLS[3]}
+        <Column hat={holiday} busy={running} n={4} state={step != null ? state(3) : empty ? "todo" : (o?.needs ?? 0) > 0 ? "now" : "done"} title={COLS[3]}
           big={ready ? fmt.n0(todo ? todo.items.length : o?.needs ?? 0) : undefined}
           unit={mgr ? "emails for your sign-off" : "emails for your review"}
           line={ready ? pendingMoney(todo?.items ?? []) : undefined}
           idle={empty ? "Every order and store move becomes an email. You read it and approve; only then is it sent." : "Writing an email for each order and store move, and checking every number."}
           foot={ready ? (
-            <Link href="/inbox" className="flex items-center justify-center gap-2 h-9 rounded-ctl bg-accent text-on-accent text-14 font-medium shadow-ctl hover:bg-accent-hover">
-              Open the Inbox<ArrowRight className="size-4" strokeWidth={2} />
+            <Link href="/inbox" className="flex items-center justify-center gap-1 h-7 px-3 rounded-ctl bg-surface text-ink text-12 font-medium shadow-ctl ring-1 ring-inset ring-line-strong hover:bg-subtle transition-colors">
+              Open the Inbox<ArrowRight className="size-3.5" strokeWidth={1.75} />
             </Link>) : null}>
           {ready && <TodoRows items={todo?.items ?? []} onDone={() => { reTodo(); reloadAll(); }} />}
         </Column>
@@ -286,8 +301,8 @@ const PILLAR = [
   { c: "#17694a", on: "#ffffff", ink: "#145e42", head: "#e2efe7", body: "#f1f7f3" },   // 4 your approval: the accent green of Approve
 ];
 
-function Column({ busy, n, state, title, big, unit, line, idle, foot, children }: {
-  busy?: boolean; n: number; state: ColState; title: string; big?: string; unit?: string; line?: string; idle?: string; foot?: ReactNode; children?: ReactNode;
+function Column({ hat, busy, n, state, title, big, unit, line, idle, foot, children }: {
+  hat?: boolean; busy?: boolean; n: number; state: ColState; title: string; big?: string; unit?: string; line?: string; idle?: string; foot?: ReactNode; children?: ReactNode;
 }) {
   const c = PILLAR[n - 1];
   const working = !!busy && state === "now" && big == null;   // a spinner only while a run is in flight
@@ -298,9 +313,12 @@ function Column({ busy, n, state, title, big, unit, line, idle, foot, children }
         style={{ background: off ? "#efeee9" : c.body }}>
         <div className="shrink-0 h-12 px-4 flex items-center gap-2.5 border-t-[3px] transition-colors duration-300"
           style={{ background: off ? "#e7e6e1" : c.head, borderTopColor: off ? "#c9c8c2" : c.c }}>
-          <span className="size-6 rounded-full grid place-items-center text-12 font-semibold shrink-0 transition-colors duration-300"
-            style={{ background: off ? "#b3b2ac" : c.c, color: off ? "#ffffff" : c.on }}>
-            {working ? <Loader2 className="size-3.5 animate-spin" /> : state === "done" && big == null ? <Check className="size-3.5" strokeWidth={2.5} /> : n}
+          <span className="relative shrink-0">
+            <span data-gift-target={n} className="size-6 rounded-full grid place-items-center text-12 font-semibold transition-colors duration-300"
+              style={{ background: off ? "#b3b2ac" : c.c, color: off ? "#ffffff" : c.on }}>
+              {working ? <Loader2 className="size-3.5 animate-spin" /> : state === "done" && big == null ? <Check className="size-3.5" strokeWidth={2.5} /> : n}
+            </span>
+            {hat && <SantaHat className="absolute -top-[12px] -left-[8px] w-[23px] -rotate-[20deg] pointer-events-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.25)]" />}
           </span>
           <span className={clsx("text-14 font-semibold truncate", off ? "text-ink-3" : "text-ink")}>{title}</span>
           {big != null && <span className="ml-auto h-6 min-w-6 px-2 rounded-full bg-white grid place-items-center text-12 font-semibold tabular-nums" style={{ color: c.ink }}>{big}</span>}
@@ -418,10 +436,10 @@ function FixRows({ plan }: { plan: Plan }) {
     moves.set(t.from_store, m);
   });
   const mv = [...moves.entries()].sort((a, b) => b[1].units - a[1].units);
-  const Tag = ({ children, tone }: { children: ReactNode; tone: "move" | "order" }) => (
-    <span className={clsx("px-2 py-0.5 rounded-full text-12 font-medium",
-      tone === "move" ? "bg-subtle text-ink-2 ring-1 ring-inset ring-line" : "bg-warn-soft text-warn-ink")}>{children}</span>
-  );
+  const Tag = ({ children, tone }: { children: ReactNode; tone: "move" | "order" }) => {
+    const K = KIND[tone];
+    return <span className={clsx("inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-12 font-medium", K.tag)}><K.icon className="size-3" strokeWidth={2} />{children}</span>;
+  };
   return (
     <>
       {mv.map(([from, m]) => (
@@ -449,13 +467,15 @@ function TodoRows({ items, onDone }: { items: Todo[]; onDone: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
   if (!items.length) return <Tile><p className="text-14 text-ink-3">Nothing waits for you.</p></Tile>;
-  async function approve(t: Todo) {
+  async function approve(t: Todo, el: HTMLElement) {
     const k = `${t.type}${t.id}`;
     if (sure !== k) { setSure(k); return; }
     setBusy(k);
     setErr("");
     try {
+      const r = el.getBoundingClientRect();
       await approveOne(Number(t.id), t.status);
+      window.dispatchEvent(new CustomEvent(GIFT_EVENT, { detail: { from: { x: r.left + r.width / 2, y: r.top + r.height / 2 } } }));
       onDone();
     } catch (e) {
       setErr((e as Error).message);
@@ -481,7 +501,7 @@ function TodoRows({ items, onDone }: { items: Todo[]; onDone: () => void }) {
             </Link>
             {!reply && t.ask === "approve" && (
               <div className="mt-2 flex items-center gap-2">
-                <Button size="sm" variant={sure === k ? "primary" : undefined} loading={busy === k} onClick={() => approve(t)}>
+                <Button size="sm" variant={sure === k ? "primary" : undefined} loading={busy === k} onClick={(e) => approve(t, e.currentTarget)}>
                   {sure === k ? "Confirm: approve" : "Approve"}
                 </Button>
                 {sure === k && <button onClick={() => setSure(null)} className="text-12 text-ink-3 hover:text-ink">Cancel</button>}
@@ -492,6 +512,31 @@ function TodoRows({ items, onDone }: { items: Todo[]; onDone: () => void }) {
       })}
     </>
   );
+}
+
+/** Ask Santa on the holiday band: a question chip each, his answer, and the column (col) his present lands on. */
+function santaLines({ running, empty, mgr, data, crit, needs }: {
+  running: boolean; empty: boolean; mgr: boolean; data: AgentHome; crit: StockAlert[]; needs: number;
+}): SantaLine[] {
+  if (running) return [{ text: "Checking my list twice…" }];
+  if (empty) return mgr
+    ? [{ q: "What will I get?", text: "When this week’s stock count is in, I’ll bring you what needs your sign-off.", col: 4 }]
+    : [{ q: "How do I start?", text: "Upload this week’s stock count and I’ll check my list.", col: 1 },
+      { q: "No file at hand?", text: "Try it with the sample data: it’s in the first column.", col: 1 }];
+  const p = data.plan, n = crit.length;
+  const out: SantaLine[] = [{
+    q: "What runs out?", ask: "Which items run out first, and is each one covered by the plan?",
+    text: !n ? "Nothing runs out before its next delivery. Ho ho ho!"
+      : (data.summary?.covered ?? 0) >= n ? `Store moves reach all ${plural(n, "item")} that would run out. They are in the red column.`
+      : `There is a fix planned for each of the ${plural(n, "item")} that would run out. They are in the red column.`,
+    col: 2,
+  }];
+  if (p) out.push({ q: "What’s the fix?", ask: "What is the plan: which store moves and supplier orders, and why?", text: `${plural(p.transfers ?? 0, "store move")} and ${plural(p.orders ?? 0, "supplier order")} are ready.`, col: 3 });
+  if (p?.transfer_saving) out.push({ q: "How much do we save?", ask: "How much does moving stock between stores save compared with ordering from suppliers?", text: `Moving stock between stores instead of buying saves ${p.transfer_saving}.`, col: 3 });
+  out.push(needs
+    ? { q: "What’s waiting for me?", ask: "Which emails are waiting for my approval, and what does each one commit?", text: `${plural(needs, "email is", "emails are")} waiting for ${mgr ? "your sign-off" : "your review"}. Nothing goes out until it is approved.`, col: 4 }
+    : { q: "What’s waiting for me?", text: "Nothing is waiting for you. Merry Christmas!", col: 4 });
+  return out;
 }
 
 /** Questions about this plan's own items and suppliers. */
