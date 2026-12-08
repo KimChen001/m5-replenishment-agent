@@ -204,7 +204,8 @@ export default function HomePage() {
         )}
       </header>
 
-      <div className="flex-1 min-h-0 px-8 max-md:px-4 pb-4 grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-4">
+      {/* below xl the page scrolls: the cards keep their height instead of being squeezed into the screen */}
+      <div className="flex-1 max-xl:flex-none min-h-0 px-8 max-md:px-4 pb-4 grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-4">
         {/* 1 your stock count */}
         <Column hat={holiday} busy={running} n={1} state={state(0)} title={COLS[0]}
           big={ready ? fmt.n0(data.summary?.positions ?? 0) : undefined} unit="item-store positions"
