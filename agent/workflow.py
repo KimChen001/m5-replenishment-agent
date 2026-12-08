@@ -1145,9 +1145,20 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
     # told a date yet, so nothing moves and a draft asks the supplier which lines arrive when
     vague_split = (cls["intent"] == "delay" and applies == "partial" and not named and not items_named
                    and not cls["changes"])
-    move_only = named if partial and named else None     # "CA_1's delivery moves": the other stores keep their date
+    # "CA_1's delivery moves": the other stores keep their date. A store named only to keep its date ("TX_1 is
+    # confirmed for the 14th") doesn't move; when every store they name keeps its date, the new date is for the others.
+    stays = inbox.kept_stores(reading["body"], named, cls["new_date"], {st: {last_told(st), planned(st)} for st in named}) \
+        if cls["new_date"] and named else set()
+    move_only = ((named - stays) or (set(stores_) - stays)) if partial and named else None
+    rest = {c["item_id"]: c["rest_date"] for c in cls["changes"] if c.get("rest_date")}   # lines whose rest comes later
+    rest_case = bool(cls["new_date"]) and cls["new_date"] in rest.values()
+    if rest_case:                                 # "200 now, the remaining 166 on the 19th": the new date is for the rest
+        tied_ = {str(c.get("store_id")) for c in cls["changes"]
+                 if c.get("rest_date") and str(c.get("store_id") or "") in stores_}
+        loose_ = [c["item_id"] for c in cls["changes"] if c.get("rest_date") and str(c.get("store_id") or "") not in stores_]
+        move_only = named - stays - tied_ - set(lines[lines.item_id.isin(loose_)].store_id.astype(str))
     date_moved = (bool(cls["new_date"]) and not vague_split
-                  and any(cls["new_date"] != last_told(st) for st in (move_only or stores_)))
+                  and any(cls["new_date"] != last_told(st) for st in (stores_ if move_only is None else move_only)))
     if cls["intent"] == "delay" and cls["new_date"] and not date_moved and not cls["changes"] and not vague_split:
         cls["intent"] = "confirmed"               # the date every store already has: nothing moves
     can_ship = {c["item_id"]: c["units"] for c in cls["changes"]}
@@ -1202,6 +1213,9 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
                   "Held: the supplier didn't say which stores get the units of " + ", ".join(split_guessed)
                   + "; I split them by which store runs out first. Check the split before the stores are told."
                   if split_guessed else
+                  f"Held: part of {', '.join(rest)} ships now and the rest on {', '.join(sorted(set(rest.values())))}; "
+                  "check the split before the stores are told."
+                  if rest else
                   f"Held: the reply is about part of the order ({', '.join(sorted(named | items_named)) or 'part'}); "
                   "check which stores and lines move before they are told."
                   if partial else
@@ -1218,8 +1232,11 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             if not moved_here and (g.units == g.order_units).all():
                 continue                          # nothing changes for this store
             notes = []
+            rest_here = {i: rest[i] for i, u, o in zip(g.item_id, g.units, g.order_units) if u < o and rest.get(i)}
             for i, u, o in zip(g.item_id, g.units, g.order_units):
-                n = "" if u == o else ("not coming" if u == 0 else f"short: {u} of {o}")
+                n = "" if u == o else (f"{u} now, {o - u} on {rest_here[i]}" if u and i in rest_here else
+                                         f"all {o} on {rest_here[i]}" if i in rest_here else
+                                         "not coming" if u == 0 else f"short: {u} of {o}")
                 cv = None                         # the approved transfer's Cc tells the store; no promise here
                 notes.append(n.strip("; "))
             tbl = pd.DataFrame({"Item": g.item_id, "Units": g.units})
@@ -1230,14 +1247,18 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             f = {"store": st_id, "po_id": m["ref"], "supplier": supplier, "old_date": store_date,
                  "new_date": when, "units": int(g.units.sum()), "ordered_units": int(g.order_units.sum()),
                  "changes": cls["changes"],
-                 "lines": [{"item_id": i, "ordered": int(o), "units": int(u)}
+                 "lines": [{"item_id": i, "ordered": int(o), "units": int(u),
+                            **({"later": int(o) - int(u), "later_date": rest_here[i]} if i in rest_here else {})}
                            for i, u, o in zip(g.item_id, g.units, g.order_units) if int(u) != int(o)]}
-            subject = (f"{st_id}: nothing to receive on {m['ref']}" if int(g.units.sum()) == 0 else
+            subject = (f"{st_id}: part of {m['ref']} from {supplier} comes later" if rest_here and not moved_here else
+                       f"{st_id}: nothing to receive on {m['ref']}" if int(g.units.sum()) == 0 else
                        f"{st_id}: {supplier} delivery moved to {when} ({m['ref']})" if moved_here else
                        f"{st_id}: {supplier} is delivering less on {m['ref']}")
             addr, name = emails.find_contact(contacts, "store_team", st_id)
             opening = (f"Hi {name},\n\n"
-                       + (f"Nothing on {m['ref']} is coming to {st_id} now; see the note for each item. " if f["units"] == 0 else
+                       + (f"{supplier} ships part of {m['ref']} on {when} and the rest later; the note on each item says "
+                          "when. " if rest_here and not moved_here else
+                          f"Nothing on {m['ref']} is coming to {st_id} now; see the note for each item. " if f["units"] == 0 else
                           f"{supplier} now expects to deliver {m['ref']} on {when} instead of {store_date}. " if moved_here else
                           f"{supplier} cannot ship everything on {m['ref']} (due {when}). ")
                        + ("" if f["units"] == 0 else f"Please plan receiving for the {f['units']} units below. "
@@ -1267,7 +1288,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
         for i in dict.fromkeys(c["item_id"] for c in cls["changes"]):
             rows = list(lines[lines.item_id == i].itertuples())
             ch[i] = int(sum(alloc.get((i, r.store_id), int(r.order_units)) for r in rows))
-            where[i] = ", ".join(f"{r.store_id} {alloc[(i, r.store_id)]} of {int(r.order_units)}" for r in rows
+            where[i] = ", ".join(f"{r.store_id} {alloc[(i, r.store_id)]} of {int(r.order_units)}"
+                                 + (f" now, the rest on {rest[i]}" if rest.get(i) else "") for r in rows
                                  if alloc.get((i, r.store_id), int(r.order_units)) < int(r.order_units))
         tbl = pd.DataFrame({"Item": ordered.index, "Ordered": ordered.astype(int).values})
         if ch:                                    # only the lines that change
@@ -1288,7 +1310,8 @@ def process_reply(user, reply: dict, source: str = "imap", use_llm: bool = True,
             facts=f, table_html=h, table_text=t,
             subject=f"{m['ref']}: {supplier} {STATUS_TEXT[cls['intent']]}",
             opening=(f"Hi {name},\n\n{supplier} replied to {m['ref']}: \u201c{cls['summary']}\u201d"
-                     + (f" The new delivery date is {cls['new_date']}." if cls["new_date"] else "")
+                     + ((f" The rest follows on {cls['new_date']}." if rest_case else
+                         f" The new delivery date is {cls['new_date']}.") if cls["new_date"] else "")
                      + (" The lines on the order are below." if cls["intent"] == "delay" else " The affected items are below.")
                      + (f" Still in force from what they wrote before: {kept}." if kept else "")
                      + which

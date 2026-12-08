@@ -235,9 +235,12 @@ def describe(r: dict, s: dict | None = None) -> dict:
                  why=f"“{f.get('question', '')[:160]}” I don't answer for the company: write the answer and I'll send it.")
     elif k in ("store_arrival", "store_update"):
         moved = f.get("new_date") and str(f.get("new_date")) != str(f.get("old_date"))
+        rows_ = f.get("lines") if isinstance(f.get("lines"), list) else []     # a delivery notice keeps a count here
+        later = sorted({str(x["later_date"]) for x in rows_ if isinstance(x, dict) and x.get("later_date")})
         c.update(icon="store", why=f"{f.get('units', '')} units from {f.get('supplier', '')}"
                                    + (f", now on {f.get('new_date')}" if moved else
-                                      f", arriving {f.get('arrival') or f.get('new_date') or ''}"))
+                                      f", arriving {f.get('arrival') or f.get('new_date') or ''}")
+                                   + (f", the rest on {', '.join(later)}" if later else ""))
     elif k == "supplier_issue":
         c.update(icon="alert", why=str(f.get("summary", "")))
     elif k == "supplier_reminder":

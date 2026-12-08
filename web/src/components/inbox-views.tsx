@@ -30,9 +30,9 @@ export type MessageDetail = CardT & {
 };
 type FollowUp = { id: number; kind: string; title: string; why: string; status: string; status_label: string; counterpart: string; by_agent: boolean; value: string;
   can_approve?: boolean; held?: boolean; hold_reason?: string | null; store?: string; units?: number; ordered_units?: number;
-  new_date?: string; old_date?: string; lines?: { item_id: string; ordered: number; units: number }[] | null };
+  new_date?: string; old_date?: string; lines?: { item_id: string; ordered: number; units: number; later?: number; later_date?: string }[] | null };
 type ReplyDetail = InCard & {
-  subject: string; body: string; method: string; changes: { item_id: string; units: number }[]; follow: FollowUp[];
+  subject: string; body: string; method: string; changes: { item_id: string; units: number; rest_date?: string }[]; follow: FollowUp[];
   files: FileCard[]; po_value: string | null; po_supplier_status: string | null;
 };
 type Ev = { at: string; direction: "in" | "out"; label: string; id?: number; reply_id?: number; title: string; why?: string; body?: string;
@@ -646,10 +646,10 @@ export function ReplyView({ id, frame, openMessage, openThread, onChanged }: {
       <div className="pt-6 text-14 leading-6 whitespace-pre-wrap">{d.body || <span className="text-ink-3">(no text; see the attached file)</span>}</div>
       {(d.new_date || !!d.changes.length) && (
         <ul className="mt-4 border-t border-line">
-          {d.new_date && <li className="flex justify-between gap-4 py-2 border-b border-line text-14"><span className="text-ink-2">New delivery date</span><span className="font-medium">{d.new_date}</span></li>}
+          {d.new_date && <li className="flex justify-between gap-4 py-2 border-b border-line text-14"><span className="text-ink-2">{d.changes.some((c) => c.rest_date === d.new_date) ? "The rest comes on" : "New delivery date"}</span><span className="font-medium">{d.new_date}</span></li>}
           {d.changes.map((c) => (
             <li key={c.item_id} className="flex justify-between gap-4 py-2 border-b border-line text-14">
-              <span className="code text-ink">{c.item_id}</span><span className="font-medium text-warn-ink">can ship {fmt.n0(c.units)}</span>
+              <span className="code text-ink">{c.item_id}</span><span className="font-medium text-warn-ink">can ship {fmt.n0(c.units)}{c.rest_date ? `, the rest on ${c.rest_date}` : ""}</span>
             </li>
           ))}
         </ul>
@@ -657,7 +657,7 @@ export function ReplyView({ id, frame, openMessage, openThread, onChanged }: {
 
       {!!heldUpdates.length && (
         <section className="mt-8">
-          <h3 className="text-14 font-semibold">Check the {heldUpdates.length} store updates once, then send them together</h3>
+          <h3 className="text-14 font-semibold">{heldUpdates.length === 1 ? "Check the store update, then send it" : `Check the ${heldUpdates.length} store updates once, then send them together`}</h3>
           {!!reasons.length && <p className="mt-1 text-12 text-warn-ink text-pretty">{reasons.map((x) => cap(x!)).join(" ")}</p>}
           <div className="mt-3 overflow-x-auto thin-scroll">
             <table className="w-full text-14">
@@ -675,7 +675,7 @@ export function ReplyView({ id, frame, openMessage, openThread, onChanged }: {
                     <td className={clsx("py-2 pl-3 text-right", f.units !== f.ordered_units && "text-warn-ink font-medium")}>{f.units}</td>
                     <td className="py-2 pl-3 text-right text-ink-3">{f.ordered_units}</td>
                     <td className="py-2 pl-4 whitespace-nowrap">{f.new_date}{f.old_date && f.new_date !== f.old_date ? <span className="text-ink-3"> (was {f.old_date})</span> : ""}</td>
-                    <td className="py-2 pl-3 text-ink-3">{f.lines?.length ? f.lines.map((l) => `${l.item_id}: ${l.units} of ${l.ordered}`).join("; ") : "date only"}</td>
+                    <td className="py-2 pl-3 text-ink-3">{f.lines?.length ? f.lines.map((l) => l.later_date ? `${l.item_id}: ${l.units} now, ${l.later} on ${l.later_date}` : `${l.item_id}: ${l.units} of ${l.ordered}`).join("; ") : "date only"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -683,9 +683,10 @@ export function ReplyView({ id, frame, openMessage, openThread, onChanged }: {
           </div>
           <div className="flex flex-wrap items-center gap-3 mt-3">
             <Button variant={sureSplit ? "confirm" : primaryHeld ? "primary" : "secondary"} loading={busy} onClick={approveSplit}>
-              {sureSplit ? `Confirm: send ${heldUpdates.length} store updates` : `Looks right: approve all ${heldUpdates.length}`}
+              {heldUpdates.length === 1 ? (sureSplit ? "Confirm: send the store update" : "Looks right: approve it")
+                : sureSplit ? `Confirm: send ${heldUpdates.length} store updates` : `Looks right: approve all ${heldUpdates.length}`}
             </Button>
-            <span className="text-12 text-ink-3">To change one store, click its row.</span>
+            <span className="text-12 text-ink-3">{heldUpdates.length === 1 ? "To change it, click the row." : "To change one store, click its row."}</span>
           </div>
         </section>
       )}

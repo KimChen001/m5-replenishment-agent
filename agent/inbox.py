@@ -265,6 +265,31 @@ def stated(date: str, text: str) -> bool:
     return any(re.search(p, t) for p in pats)
 
 
+SENTENCE = r"(?<=[.!?])\s+|[。！？\n]+"
+# the rest of a line coming later; not "the rest of the order" or "the remaining lines", which move other lines
+REST = re.compile(r"\b(?:remaining|remainder|rest|balance)\b(?!\s+(?:of\s+(?:the|your|this)\s+(?:order|delivery|shipment|po)"
+                  r"|lines|items|products|stores|orders)\b)|其余|剩余|剩下", re.I)
+LATE = re.compile(r"\b(?:late|later|delay(?:ed|s)?|postpon\w*|push(?:ed)? back|mov(?:e|es|ed|ing)|reschedul\w*|"
+                  r"follow(?:s|ing)?)\b|延迟|推迟|延期|晚", re.I)
+
+
+def kept_stores(body: str, stores, new_date: str, own: dict) -> set:
+    """The stores a reply names only to keep their date ("FOODS_3_363 for TX_1 is confirmed for 2026-12-14"): every
+    part of a sentence that names the store writes the store's own date, not the new one, and says nothing about
+    being late. Such a store keeps its date when another part of the order moves. Words alone ("CA_3 stays at 252",
+    "as ordered") don't count: they are as often about quantities."""
+    parts = [p for p in re.split(r"(?<=[.!?])\s+|[。！？；;，\n]+|,\s*(?=(?:but|while|whereas)\b)|\s+(?=but\b)", body)
+             if p and p.strip()]
+    out = set()
+    for st in stores:
+        pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(st)}(?![0-9_])")
+        mine = [p for p in parts if pat.search(p)]
+        if mine and all(not stated(new_date, p) and not LATE.search(p)
+                        and any(stated(d, p) for d in own.get(st, ()) if d) for p in mine):
+            out.add(st)
+    return out
+
+
 def _our_dates(f: dict) -> set:
     """The delivery dates our own order already carries (its lines and its latest date)."""
     lines = {str(x[3])[:10] for x in f.get("line_sig") or [] if len(x) > 3}
@@ -308,6 +333,11 @@ def classify(body: str, po_facts: dict, po_items: list[str], use_llm: bool = Tru
         st = str(raw.get("store_id") or "")
         if re.fullmatch(r"[A-Z]{2}_\d+", st):
             c["store_id"] = st
+    if nd:                                        # "200 now; the remaining 166 follow on the 19th": the new date is
+        for c in changes:                         # for the rest of that line, not for the whole delivery
+            item = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(c['item_id'])}(?![0-9_])")
+            if any(item.search(x) and REST.search(x) and stated(nd, x) for x in re.split(SENTENCE, body)):
+                c["rest_date"] = nd
     ap = r.get("applies_to")
     ap = ([str(x) for x in ap if re.fullmatch(r"[A-Z]{2}_\d+", str(x))] or "all") if isinstance(ap, list) else \
         ("partial" if str(ap).lower() == "partial" else "all")
