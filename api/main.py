@@ -1410,10 +1410,16 @@ def _game_ok(code: str) -> bool:
     return bool(GAME["code"]) and hmac.compare_digest(re.sub(r"[^A-Z0-9]", "", (code or "").upper()), GAME["code"])
 
 
+def _auto_goal() -> int:
+    return max(300, min(20000, GAME_PER_PLAYER * len(GAME["players"])))
+
+
 def _game_view(dev: str | None = None, full: bool = False) -> dict:
     now = time.time()
     ps = sorted(GAME["players"].values(), key=lambda p: -p["boxes"])
-    out = {"state": GAME["state"], "goal": GAME["goal"], "boxes": min(GAME["boxes"], GAME["goal"]), "players": len(ps),
+    # before the start the goal grows with every elf who joins; it is fixed when the game starts
+    goal = GAME["goal"] if GAME["fixed_goal"] or GAME["state"] in ("play", "done") else _auto_goal()
+    out = {"state": GAME["state"], "goal": goal, "boxes": min(GAME["boxes"], goal), "players": len(ps),
            "go_in": round(max(0.0, GAME["go_at"] - now), 2) if GAME["state"] == "play" else None,
            "took_s": round(GAME["done_at"] - GAME["go_at"], 1) if GAME["state"] == "done" else None,
            "top": [{"name": p["name"], "boxes": p["boxes"]} for p in ps[:3] if p["boxes"]]}
@@ -1447,10 +1453,12 @@ def game_open(body: GameOpen, user=Depends(current_user)):
         if GAME["state"] != "off" and (not code or code == GAME["code"]):
             pass
         elif code and code == GAME["code"]:
-            GAME["state"] = "lobby"
+            for p in GAME["players"].values():
+                p["boxes"] = 0
+            GAME.update(state="lobby", boxes=0, go_at=0.0, done_at=0.0)
         else:
             GAME.update(sid=GAME["sid"] + 1, code=code or "".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(5)),
-                        state="lobby", boxes=0, players={}, go_at=0.0, done_at=0.0)
+                        state="lobby", goal=1500, fixed_goal=False, boxes=0, players={}, go_at=0.0, done_at=0.0)
         if body.goal:
             GAME.update(goal=max(50, min(20000, int(body.goal))), fixed_goal=True)
     return _game_view(full=True)
@@ -1465,7 +1473,7 @@ def game_start(user=Depends(current_user)):
         for p in GAME["players"].values():
             p["boxes"] = 0
         if not GAME["fixed_goal"]:
-            GAME["goal"] = max(300, min(20000, GAME_PER_PLAYER * len(GAME["players"])))
+            GAME["goal"] = _auto_goal()
         GAME.update(state="play", boxes=0, go_at=time.time() + GAME_COUNTDOWN_S, done_at=0.0)
     return _game_view(full=True)
 
