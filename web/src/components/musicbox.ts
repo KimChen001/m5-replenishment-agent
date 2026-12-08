@@ -1,6 +1,7 @@
-/* A music box playing "Silent Night" (Franz Gruber, 1818: public domain), synthesised with the Web Audio API for
-   the finale. No audio file: each note is a sine with two soft overtones and a quick pluck, through a small
-   generated reverb. play() returns a stop function that fades it out. */
+/* A music box, synthesised with the Web Audio API: no audio files. Each note is a sine with two soft overtones and a
+   quick pluck, through a small generated reverb. It plays "Silent Night" (Franz Gruber, 1818) for the finale and
+   "Jingle Bells" (James Lord Pierpont, 1857) at the end of the class game: both public domain. Each returns a stop
+   function that fades it out. */
 
 // [MIDI note, beats]; 3/4 time, in C major
 const SILENT_NIGHT: [number, number][] = [
@@ -20,6 +21,18 @@ const SILENT_NIGHT: [number, number][] = [
 // a soft chord under the first beat of each bar group: [beat, MIDI notes]
 const BASS: [number, number[]][] = [[0, [48, 55]], [6, [48, 55]], [12, [43, 50]], [18, [48, 55]], [24, [53, 57]], [30, [48, 55]],
   [36, [53, 57]], [42, [48, 55]], [48, [43, 50]], [54, [48, 52]], [60, [43, 50]], [66, [48, 55]]];
+
+// "Jingle Bells", the chorus: E E E, E E E, E G C D E ...
+const E = 76, G = 79, C = 72, D = 74, F = 77;
+const CHORUS: [number, number][] = [
+  [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
+  [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [E, 1], [D, 1], [D, 1], [E, 1], [D, 2], [G, 2],
+  [E, 1], [E, 1], [E, 2], [E, 1], [E, 1], [E, 2], [E, 1], [G, 1], [C, 1.5], [D, 0.5], [E, 4],
+  [F, 1], [F, 1], [F, 1.5], [F, 0.5], [F, 1], [E, 1], [E, 1], [E, 0.5], [E, 0.5], [G, 1], [G, 1], [F, 1], [D, 1], [C, 4],
+];
+// one soft chord a bar (4 beats)
+const JINGLE_BASS: [number, number[]][] = [[48, 55], [48, 55], [48, 55], [48, 55], [53, 57], [48, 55], [50, 54], [43, 50],
+  [48, 55], [48, 55], [48, 55], [48, 55], [53, 57], [48, 55], [43, 53], [48, 55]].map(([a, b], bar): [number, number[]] => [bar * 4, [a, b]]);
 
 const hz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
@@ -49,29 +62,56 @@ function pluck(ctx: AudioContext, out: AudioNode, f: number, at: number, gain: n
   }
 }
 
-/** Plays the melody once from now; beat in seconds. The returned function fades it out and closes the context. */
-export function playMusicBox(ctx: AudioContext, beat = 0.46): () => void {
+/** A box with its own volume and reverb; the stop function fades it out (and closes the context if asked) */
+function box(ctx: AudioContext, close: boolean) {
   const master = ctx.createGain();
   master.gain.value = 0.0001;
   master.gain.exponentialRampToValueAtTime(0.5, ctx.currentTime + 0.4);
   const wet = ctx.createGain();
   wet.gain.value = 0.38;
-  const rv = reverb(ctx);
   master.connect(ctx.destination);
-  master.connect(rv).connect(wet).connect(ctx.destination);
-  const t0 = ctx.currentTime + 0.25;
-  let b = 0;
-  for (const [m, d] of SILENT_NIGHT) {
-    // a touch of rubato: the end of each phrase breathes
-    pluck(ctx, master, hz(m), t0 + b * beat, 0.22, d >= 3 ? 2.4 : 1.5);
-    b += d;
-  }
-  for (const [at, notes] of BASS) for (const m of notes) pluck(ctx, master, hz(m), t0 + at * beat, 0.07, 3.2);
-  return () => {
+  master.connect(reverb(ctx)).connect(wet).connect(ctx.destination);
+  const stop = () => {
     const now = ctx.currentTime;
     master.gain.cancelScheduledValues(now);
     master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
     master.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
-    setTimeout(() => { ctx.close().catch(() => {}); }, 1000);
+    setTimeout(() => { master.disconnect(); if (close) ctx.close().catch(() => {}); }, 1000);
   };
+  return { master, stop };
+}
+
+function tune(ctx: AudioContext, out: AudioNode, t0: number, beat: number, melody: [number, number][], bass: [number, number[]][]) {
+  let b = 0;
+  for (const [m, d] of melody) {
+    // a touch of rubato: the end of each phrase breathes
+    pluck(ctx, out, hz(m), t0 + b * beat, 0.22, d >= 3 ? 2.4 : 1.5);
+    b += d;
+  }
+  for (const [at, notes] of bass) for (const m of notes) pluck(ctx, out, hz(m), t0 + at * beat, 0.07, 3.2);
+  return b;
+}
+
+/** "Silent Night" once from now; beat in seconds. The returned function fades it out and closes the context. */
+export function playMusicBox(ctx: AudioContext, beat = 0.46): () => void {
+  const { master, stop } = box(ctx, true);
+  tune(ctx, master, ctx.currentTime + 0.25, beat, SILENT_NIGHT, BASS);
+  return stop;
+}
+
+/** "Jingle Bells", slow and soft, twice through the chorus (about 45 s); the context stays open for the next round */
+export function playJingleBox(ctx: AudioContext, beat = 0.36): () => void {
+  const { master, stop } = box(ctx, false);
+  const t0 = ctx.currentTime + 0.25;
+  const once = tune(ctx, master, t0, beat, CHORUS, JINGLE_BASS);
+  tune(ctx, master, t0 + once * beat, beat * 1.06, CHORUS, JINGLE_BASS);
+  return stop;
+}
+
+/** A little sparkle: four notes up, like a music box being wound */
+export function playChime(ctx: AudioContext): () => void {
+  const { master, stop } = box(ctx, false);
+  const t0 = ctx.currentTime + 0.05;
+  [84, 88, 91, 96].forEach((m, i) => pluck(ctx, master, hz(m), t0 + i * 0.09, 0.16, 1.8));
+  return stop;
 }

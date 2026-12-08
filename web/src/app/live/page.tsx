@@ -2,14 +2,15 @@
 
 /* The big screen for the class game: scan the QR code, then everyone taps on their phone and each tap is a box that
    flies onto the shelf. Full shelves: fireworks and Silent Night. Signed-in only (it opens and starts the game); the
-   phones use /play, no sign-in. /live?code=XMAS26 opens it with a fixed code, so a QR code on a slide keeps working. */
+   phones use /play, no sign-in. /live?code=XMAS26 opens it with a fixed code, so a QR code on a slide keeps working.
+   The cameo (components/cameo.tsx): a face, a line and a song for the end, picked on this computer and kept here. */
 import clsx from "clsx";
-import { ArrowLeft, Download, Lock, Play, RotateCcw } from "lucide-react";
+import { ArrowLeft, Download, Lock, Play, RotateCcw, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
+import { CameoPanel, CameoShow, playEnding, useCameo } from "@/components/cameo";
 import { Fireworks, Qr, SHELF, Shelf, downloadQr, playUrl, useOrigin, PRODUCTS, type Game } from "@/components/live";
-import { playMusicBox } from "@/components/musicbox";
 import { Rep } from "@/components/rep";
 import { fetcher, post } from "@/lib/api";
 
@@ -32,6 +33,11 @@ export default function LivePage() {
   const [now, setNow] = useState(0);
   const [boom, setBoom] = useState(0);
   const [err, setErr] = useState("");
+  const cameoApi = useCameo();
+  const cameo = cameoApi.cameo;
+  const [panel, setPanel] = useState(false);
+  const [show, setShow] = useState(0);              // goes up each time the cameo plays; 0 hides it
+  const ending = useRef<(() => void) | null>(null); // stops the end music
 
   const { data, mutate } = useSWR<Game>("/game", fetcher, {
     refreshInterval: every,
@@ -41,7 +47,7 @@ export default function LivePage() {
       if (p && d.boxes > p.boxes) boxes(p.boxes, d.boxes, d.goal);
       if (p && p.state === "play" && d.state === "done") {
         setBoom((b) => b + 1);
-        if (audio.current) playMusicBox(audio.current);
+        celebrate();
       }
       prev.current = { boxes: d.boxes, state: d.state };
     },
@@ -51,6 +57,8 @@ export default function LivePage() {
   useEffect(() => {
     post<Game>("/game/open", { code: wanted }).then((g) => mutate(g, false)).catch((e) => setErr((e as Error).message));
   }, [wanted, mutate]);
+  // leaving the page stops the music
+  useEffect(() => () => ending.current?.(), []);
   // a clock for the countdown
   useEffect(() => {
     const t = setInterval(() => {
@@ -96,12 +104,26 @@ export default function LivePage() {
       setErr((e as Error).message);
     }
   }
-  function start() {
-    // the music box needs a click before it may play: make its audio here, play it when the shelves are full
+  /** the browser lets sound play only after a click: make the audio on the click, play it when the shelves are full */
+  function wake() {
     if (!audio.current) {
       try { audio.current = new AudioContext(); } catch { /* no audio */ }
     }
     audio.current?.resume().catch(() => {});
+  }
+  function quiet() {
+    ending.current?.();
+    ending.current = null;
+    setShow(0);
+  }
+  function celebrate() {
+    ending.current?.();
+    ending.current = playEnding(audio.current, cameo);
+    setShow((s) => s + 1);
+  }
+  function start() {
+    wake();
+    quiet();
     act("/game/start");
   }
 
@@ -126,8 +148,12 @@ export default function LivePage() {
       <div className="absolute top-4 right-4 z-40 flex items-center gap-2">
         <Link href="/" className="finale-btn"><ArrowLeft className="size-3.5" strokeWidth={2} />Back to the app</Link>
         {url && <button className="finale-btn" onClick={() => downloadQr(url, `restock-${data?.code}.png`)}><Download className="size-3.5" strokeWidth={2} />QR for slides</button>}
-        {state !== "off" && <button className="finale-btn" onClick={() => act("/game/close")}><Lock className="size-3.5" strokeWidth={2} />Close</button>}
+        <button className={clsx("finale-btn", panel && "!bg-white/25")} onClick={() => setPanel((o) => !o)} aria-expanded={panel}>
+          <Sparkles className="size-3.5" strokeWidth={2} />Cameo
+        </button>
+        {state !== "off" && <button className="finale-btn" onClick={() => { quiet(); act("/game/close"); }}><Lock className="size-3.5" strokeWidth={2} />Close</button>}
       </div>
+      {panel && <CameoPanel api={cameoApi} onClose={() => setPanel(false)} onTest={() => { wake(); setPanel(false); celebrate(); }} />}
 
       <div className="relative h-full grid grid-cols-[minmax(260px,0.62fr)_minmax(0,1.6fr)] gap-[3.5vw] px-[3.5vw] pt-[7vh] pb-[3vh]">
         <aside className="flex flex-col min-h-0">
@@ -205,6 +231,7 @@ export default function LivePage() {
         <div className="absolute inset-0 z-30 grid place-items-center pointer-events-none"><span className="live-count finale-serif">Tap!</span></div>
       )}
       {state === "done" && <div className="absolute inset-0 z-30 pointer-events-none"><Fireworks run={boom} /></div>}
+      {show > 0 && <CameoShow key={show} photo={cameo.photo} words={cameo.say} />}
     </div>
   );
 }
