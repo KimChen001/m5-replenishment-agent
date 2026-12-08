@@ -41,11 +41,13 @@ export default function LivePage() {
 
   const { data, mutate } = useSWR<Game>("/game", fetcher, {
     refreshInterval: every,
+    refreshWhenHidden: true,    // the presenter may be looking at their phone, or another window may cover this one
     onSuccess: (d) => {
       const p = prev.current;
       if (d.state === "play" && d.go_in != null) goIn.current = d.go_in;
       if (p && d.boxes > p.boxes) boxes(p.boxes, d.boxes, d.goal);
-      if (p && p.state === "play" && d.state === "done") {
+      // full shelves: celebrate once, even if this screen missed the round being played (it was in the background)
+      if (p && p.state !== "done" && d.state === "done") {
         setBoom((b) => b + 1);
         celebrate();
       }
@@ -114,6 +116,7 @@ export default function LivePage() {
   }
   // the music is never cut off half-way: a new round or another try keeps it going to its end
   function celebrate() {
+    wake();
     if (!ending.current?.playing()) ending.current = playEnding(audio.current, cameo);
     setShow((s) => s + 1);
   }
@@ -133,7 +136,8 @@ export default function LivePage() {
   const elves = (n = data?.players ?? 0) => `${n} ${n === 1 ? "elf" : "elves"}`;
 
   return (
-    <div className="fixed inset-0 overflow-hidden text-white select-none">
+    // any click on the big screen readies the sound, so the end music can play
+    <div className="fixed inset-0 overflow-hidden text-white select-none" onPointerDown={wake}>
       <div className="absolute inset-0 finale-sky" />
       <div className="absolute inset-x-0 top-0 h-[60%] finale-aurora pointer-events-none" />
       <div className="absolute inset-0 live-snow pointer-events-none" />

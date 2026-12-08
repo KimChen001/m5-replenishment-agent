@@ -1,15 +1,17 @@
 "use client";
 
 /* A cameo for the end of the class game: when the shelves are full a face pops onto the big screen with a comic
-   speech bubble, and soft music plays. The presenter picks the photo, the words and (if they like) a song file from
-   their own computer. All of it stays in this browser (IndexedDB and localStorage): nothing is uploaded and nothing is
-   in the code. With no song file the music box plays "Jingle Bells"; the music can be switched off. */
+   speech bubble, and soft music plays. The photo, the words and the music switch are set once and kept on the server
+   (api/main.py, "the cameo": data/cameo/, not in the code; signed-in users only), so every big screen has them. A song
+   file, if the presenter picks one, stays in that browser (IndexedDB). With no song file the music box plays
+   "Jingle Bells". */
 import clsx from "clsx";
 import { ImagePlus, Music, Play, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { api, getToken, put } from "@/lib/api";
 import { jingleSeconds, playChime, playJingleBox } from "./musicbox";
 
-const DB = "replenish-cameo", STORE = "files", SETTINGS = "replenish.cameo";
+const DB = "replenish-cameo", STORE = "files", SETTINGS = "replenish.cameo.song";
 
 function open(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
@@ -33,6 +35,12 @@ const delFile = (k: string) => idb<undefined>("readwrite", (s) => s.delete(k));
 
 type Settings = { say: string; music: boolean; songName: string; songStart: number };
 const DEFAULTS: Settings = { say: "Amazing!", music: true, songName: "", songStart: 0 };
+type Server = { say: string; music: boolean; photo: number | null };
+
+async function serverPhoto(): Promise<Blob | null> {
+  const r = await fetch("/api/game/cameo/photo", { headers: { Authorization: `Bearer ${getToken() ?? ""}` } });
+  return r.ok ? r.blob() : null;
+}
 
 /** The photo as a 360 px square JPEG (the middle of the picture), so it stays small */
 async function square(file: File): Promise<Blob> {
@@ -58,9 +66,10 @@ export function useCameo() {
     (async () => {
       let saved: Partial<Settings> = {};
       try { saved = JSON.parse(localStorage.getItem(SETTINGS) || "{}"); } catch { /* start fresh */ }
-      const [p, m] = await Promise.all([getFile("photo").catch(() => undefined), getFile("song").catch(() => undefined)]);
+      const [srv, m] = await Promise.all([api<Server>("/game/cameo").catch(() => null), getFile("song").catch(() => undefined)]);
+      const p = srv?.photo ? await serverPhoto().catch(() => null) : null;
       if (dead) return;
-      setS({ ...DEFAULTS, ...saved });
+      setS({ ...DEFAULTS, songName: saved.songName ?? "", songStart: saved.songStart ?? 0, ...(srv ? { say: srv.say, music: srv.music } : {}) });
       if (p) setPhoto(url(p));
       if (m) setSong(url(m));
     })();
@@ -68,16 +77,26 @@ export function useCameo() {
     return () => { dead = true; list.forEach((u) => URL.revokeObjectURL(u)); };
   }, []);
 
-  const save = (next: Partial<Settings>) => setS((old) => {
-    const v = { ...old, ...next };
-    localStorage.setItem(SETTINGS, JSON.stringify(v));
-    return v;
-  });
+  // the words and the music switch go to the server; the song file's name and start stay here
+  const save = (next: Partial<Settings>) => {
+    setS((old) => {
+      const v = { ...old, ...next };
+      localStorage.setItem(SETTINGS, JSON.stringify({ songName: v.songName, songStart: v.songStart }));
+      return v;
+    });
+    if (next.say !== undefined || next.music !== undefined) put("/game/cameo", { say: next.say, music: next.music }).catch(() => {});
+  };
   return {
     cameo: { ...s, photo, song } as Cameo,
     save,
-    async setPhotoFile(f: File) { const b = await square(f); await putFile("photo", b); setPhoto(url(b)); },
-    async clearPhoto() { await delFile("photo"); setPhoto(null); },
+    async setPhotoFile(f: File) {
+      const b = await square(f);
+      const form = new FormData();
+      form.append("file", b, "photo.jpg");
+      await api("/game/cameo/photo", { method: "POST", body: form });
+      setPhoto(url(b));
+    },
+    async clearPhoto() { await api("/game/cameo/photo", { method: "DELETE" }); setPhoto(null); },
     async setSongFile(f: File) { await putFile("song", f); setSong(url(f)); save({ songName: f.name }); },
     async clearSong() { await delFile("song"); setSong(null); save({ songName: "", songStart: 0 }); },
   };
@@ -158,7 +177,7 @@ export function CameoPanel({ api, onTest, onClose }: { api: ReturnType<typeof us
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-15 font-semibold">The cameo</p>
-          <p className="text-12 text-white/60 text-pretty">Pops up when the shelves are full. Kept only in this browser: nothing is uploaded.</p>
+          <p className="text-12 text-white/60 text-pretty">Pops up when the shelves are full, on every big screen. Kept on this site for signed-in people only; a song file stays in this browser.</p>
         </div>
         <button onClick={onClose} aria-label="Close the cameo panel" className="size-7 shrink-0 grid place-items-center rounded-full hover:bg-white/10"><X className="size-4" /></button>
       </div>

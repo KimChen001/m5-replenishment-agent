@@ -1539,3 +1539,83 @@ def game_tap(body: GameTap):
                 GAME.update(state="done", done_at=now)
         p["last"] = now
     return _game_view(dev)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The cameo for the end of the class game: a photo and the words of a speech bubble, set once by a signed-in presenter
+# and shown on every big screen. Kept in data/cameo/ on the server (not in the code); only signed-in users can read it.
+# A song file, if any, stays in the presenter's browser.
+CAMEO_DIR = ROOT / "data" / "cameo"
+CAMEO_MAX_BYTES = 2_000_000
+_CAMEO_DEFAULT = {"say": "Amazing!", "music": True}
+
+
+def _cameo_photo() -> Path | None:
+    for ext in ("jpg", "png", "webp"):
+        f = CAMEO_DIR / f"photo.{ext}"
+        if f.exists():
+            return f
+    return None
+
+
+def _cameo_view() -> dict:
+    try:
+        s = {**_CAMEO_DEFAULT, **json.loads((CAMEO_DIR / "cameo.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        s = dict(_CAMEO_DEFAULT)
+    f = _cameo_photo()
+    return {"say": str(s["say"])[:40], "music": bool(s["music"]), "photo": int(f.stat().st_mtime) if f else None}
+
+
+class CameoSettings(BaseModel):
+    say: str | None = None
+    music: bool | None = None
+
+
+@app.get("/api/game/cameo")
+def cameo_get(user=Depends(current_user)):
+    return _cameo_view()
+
+
+@app.put("/api/game/cameo")
+def cameo_put(body: CameoSettings, user=Depends(current_user)):
+    s = _cameo_view()
+    if body.say is not None:
+        s["say"] = body.say.strip()[:40]
+    if body.music is not None:
+        s["music"] = body.music
+    CAMEO_DIR.mkdir(parents=True, exist_ok=True)
+    (CAMEO_DIR / "cameo.json").write_text(json.dumps({"say": s["say"], "music": s["music"]}), encoding="utf-8")
+    return _cameo_view()
+
+
+@app.get("/api/game/cameo/photo")
+def cameo_photo(user=Depends(current_user)):
+    f = _cameo_photo()
+    if not f:
+        raise HTTPException(404, "No cameo photo.")
+    kind = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[f.suffix[1:]]
+    return Response(f.read_bytes(), media_type=kind, headers={"Cache-Control": "private, no-cache"})
+
+
+@app.post("/api/game/cameo/photo")
+def cameo_photo_put(file: UploadFile = File(...), user=Depends(current_user)):
+    data = file.file.read(CAMEO_MAX_BYTES + 1)
+    if len(data) > CAMEO_MAX_BYTES:
+        raise HTTPException(413, "Use a photo under 2 MB.")
+    ext = "jpg" if data[:3] == b"\xff\xd8\xff" else "png" if data[:8] == b"\x89PNG\r\n\x1a\n" \
+        else "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
+    if not ext:
+        raise HTTPException(400, "Use a JPEG, PNG or WebP photo.")
+    CAMEO_DIR.mkdir(parents=True, exist_ok=True)
+    for old in CAMEO_DIR.glob("photo.*"):
+        old.unlink()
+    (CAMEO_DIR / f"photo.{ext}").write_bytes(data)
+    return _cameo_view()
+
+
+@app.delete("/api/game/cameo/photo")
+def cameo_photo_delete(user=Depends(current_user)):
+    for old in CAMEO_DIR.glob("photo.*"):
+        old.unlink()
+    return _cameo_view()

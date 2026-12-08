@@ -9,6 +9,7 @@ data/.app_secret
 web/scripts/__pycache__/
 data/.mail.json
 data/files/
+data/cameo/
 
 # video renders
 video/out/
