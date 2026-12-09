@@ -1398,7 +1398,7 @@ GAME: dict = {"sid": 0, "code": None, "state": "off", "goal": 1500, "fixed_goal"
 _GAME_LOCK = threading.Lock()
 GAME_MAX_PLAYERS, GAME_TAPS_PER_S, GAME_COUNTDOWN_S = 300, 15, 3.5
 GAME_PER_PLAYER = 120          # boxes per player: about 20 s if everyone taps 6 times a second, 40 s if half do
-GAME_MIN_GOAL = 1000           # a small room still has a goal that takes a while
+GAME_MIN_GOAL = 300            # the goal in a small room
 _ADJ = ["Jolly", "Speedy", "Sparkly", "Cozy", "Frosty", "Merry", "Snowy", "Twinkly", "Brave", "Cheery", "Zippy", "Fluffy"]
 _WHO = ["Elf", "Reindeer", "Penguin", "Snowman", "Polar Bear", "Beaver", "Owl", "Fox", "Snow Hare", "Gingerbread"]
 
